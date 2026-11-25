@@ -17,6 +17,10 @@ from pydantic import (
 )
 from ruamel.yaml import YAML
 
+from frigate.activity_contexts import (
+    available_activity_context_names,
+    resolve_activity_context,
+)
 from frigate.const import REGEX_JSON
 from frigate.detectors import ModelConfig
 from frigate.detectors.detector_config import DEFAULT_SCENE
@@ -1146,9 +1150,37 @@ class FrigateConfig(FrigateBaseModel):
                         if k in allowed_fields_map[section]
                     }
 
-            merged_config = deep_merge(
-                camera.model_dump(exclude_unset=True), modified_global_config
-            )
+            camera_raw_config = camera.model_dump(exclude_unset=True)
+
+            # A camera that selects an activity context template should not
+            # inherit a custom prompt defined globally, because the custom
+            # prompt takes precedence over the selected template.
+            camera_genai = camera_raw_config.get("review", {}).get("genai")
+
+            if (
+                isinstance(camera_genai, dict)
+                and camera_genai.get("activity_context")
+                and "activity_context_prompt" not in camera_genai
+            ):
+                global_review = modified_global_config.get("review")
+
+                if isinstance(global_review, dict):
+                    global_genai = global_review.get("genai")
+
+                    if (
+                        isinstance(global_genai, dict)
+                        and "activity_context_prompt" in global_genai
+                    ):
+                        modified_global_config["review"] = {
+                            **global_review,
+                            "genai": {
+                                key: value
+                                for key, value in global_genai.items()
+                                if key != "activity_context_prompt"
+                            },
+                        }
+
+            merged_config = deep_merge(camera_raw_config, modified_global_config)
             camera_config: CameraConfig = CameraConfig.model_validate(
                 {"name": name, **merged_config}
             )
@@ -1393,6 +1425,30 @@ class FrigateConfig(FrigateBaseModel):
                         f"Camera '{cam_name}' references profile '{profile_name}' "
                         f"which is not defined in the top-level 'profiles' section"
                     )
+
+        # Validate activity contexts resolve for every camera
+        for cam_name, cam_config in self.cameras.items():
+            genai_config = cam_config.review.genai
+
+            if genai_config.activity_context_prompt:
+                continue
+
+            activity_context = resolve_activity_context(
+                genai_config.activity_context,
+                genai_config.activity_context_templates,
+            )
+
+            if activity_context is None or not activity_context.prompt.strip():
+                available = ", ".join(
+                    available_activity_context_names(
+                        genai_config.activity_context_templates
+                    )
+                )
+                raise ValueError(
+                    f"Camera '{cam_name}' references activity context "
+                    f"'{genai_config.activity_context}' which is not defined. "
+                    f"Available activity contexts: {available}"
+                )
 
         # set names on classification configs
         for name, config in self.classification.custom.items():

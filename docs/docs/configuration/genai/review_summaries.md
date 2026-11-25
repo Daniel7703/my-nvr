@@ -30,16 +30,30 @@ This will show in multiple places in the UI to give additional context about eac
 
 ### Defining Typical Activity
 
-Each installation and even camera can have different parameters for what is considered suspicious activity. Frigate allows the `activity_context_prompt` to be defined globally and at the camera level, which allows you to define more specifically what should be considered normal activity. It is important that this is not overly specific as it can sway the output of the response.
+Each installation and even camera can have different parameters for what is considered suspicious activity. Frigate ships a set of activity context templates for common scenes, and each camera can select the template that matches what it observes. It is important that the context is not overly specific, as it can sway the output of the response.
 
-To configure the activity context prompt:
+#### Built-in Activity Contexts
+
+| Name | Intended scene | Default concerns |
+| --- | --- | --- |
+| `residential_exterior` | Homes, driveways, porches, yards | none |
+| `indoor_office` | Offices, coworking spaces, workstations | 3 |
+| `indoor_home` | Inside a home: rooms, hallways, entryways | 3 |
+| `retail` | Shops, shelves, checkout areas | 3 |
+| `parking_lot` | Vehicle areas, garages, driveways | 3 |
+| `warehouse` | Storage, loading docks, restricted areas | 3 |
+| `generic` | Any scene, without assumptions | none |
+
+Each template defines what counts as normal, suspicious, and critical activity for that scene, and some templates also provide default concerns. Those default concerns are only used when `additional_concerns` is empty, and they are what allows review reports to surface more than threats.
+
+To select a template:
 
 <ConfigTabs>
 <TabItem value="ui">
 
 Navigate to <NavPath path="Settings > Global configuration > Review" />.
 
-- Set **GenAI config > Activity context prompt** to your custom activity context text
+- Set **GenAI config > Activity context** to the template that matches the scene
 
 </TabItem>
 <TabItem value="yaml">
@@ -47,17 +61,66 @@ Navigate to <NavPath path="Settings > Global configuration > Review" />.
 ```yaml
 review:
   genai:
-    activity_context_prompt: |
-      ### Normal Activity Indicators (Level 0)
-      - Known/verified people in any zone at any time
-      ...
+    activity_context: indoor_office
 ```
 
 </TabItem>
 </ConfigTabs>
 
+#### Using different contexts per camera
+
+`activity_context` can be set globally and overridden per camera, so a single Frigate instance can cover several scenes at once:
+
+```yaml
+review:
+  genai:
+    activity_context: generic
+
+cameras:
+  driveway:
+    ffmpeg: ...
+    review:
+      genai:
+        activity_context: residential_exterior
+  office:
+    ffmpeg: ...
+    review:
+      genai:
+        activity_context: indoor_office
+```
+
+A camera that selects its own template does not inherit a custom `activity_context_prompt` that was defined globally, because a custom prompt always takes precedence over the selected template.
+
+#### Using custom activity context text
+
+Set `activity_context_prompt` to replace the selected template with your own text. It takes precedence over `activity_context` when both are set:
+
+```yaml
+review:
+  genai:
+    activity_context_prompt: |
+      This camera overlooks a shared office kitchen. Normal activity is ...
+```
+
+#### Defining your own templates
+
+`activity_context_templates` registers your own named templates as a name to prompt text mapping. Built-in names take precedence, so custom names cannot replace them:
+
+```yaml
+review:
+  genai:
+    activity_context: office_kitchen
+    activity_context_templates:
+      office_kitchen: |
+        ### Normal Activity Indicators (Level 0)
+        - Employees preparing food or drinks during working hours
+        ...
+```
+
+An unknown template name fails at startup with an error that lists the available names, so a typo is caught before review descriptions are generated.
+
 <details>
-  <summary>Default Activity Context Prompt</summary>
+  <summary>Default Activity Context Prompt (residential_exterior)</summary>
 
 ```yaml
 review:

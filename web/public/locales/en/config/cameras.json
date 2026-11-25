@@ -689,9 +689,17 @@
         "label": "Response style",
         "description": "Writing style preset for generated review descriptions. Presets adjust the tone and level of detail of the user-facing title, summary, and scene description; 'default' leaves the built-in prompt unchanged."
       },
+      "activity_context": {
+        "label": "Activity context",
+        "description": "Scene template that describes typical activity for the camera. Built-in options: residential_exterior, indoor_office, indoor_home, retail, parking_lot, warehouse, generic. Custom names can be defined in activity context templates."
+      },
+      "activity_context_templates": {
+        "label": "Activity context templates",
+        "description": "Custom activity context templates as a name to prompt text mapping. Built-in template names take precedence over custom ones."
+      },
       "activity_context_prompt": {
         "label": "Activity context prompt",
-        "description": "Custom prompt describing what is and is not suspicious activity to provide context for GenAI summaries."
+        "description": "Custom activity context text. When set, it takes precedence over the selected activity context template."
       }
     }
   },

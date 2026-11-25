@@ -1,0 +1,388 @@
+"""Named activity context templates for GenAI review analysis.
+
+Each template describes what normal, suspicious, and critical activity looks
+like for a specific kind of scene. Templates are referenced by name from the
+review GenAI configuration and resolved to their prompt text at runtime.
+"""
+
+from dataclasses import dataclass
+from enum import Enum
+
+__all__ = [
+    "ActivityContext",
+    "ACTIVITY_CONTEXTS",
+    "resolve_activity_context",
+    "available_activity_context_names",
+]
+
+
+@dataclass(frozen=True)
+class ActivityContext:
+    """Activity context template for one kind of scene."""
+
+    name: str
+    title: str
+    description: str
+    prompt: str
+    concerns: tuple[str, ...] = ()
+
+
+RESIDENTIAL_EXTERIOR_PROMPT = """### Normal Activity Indicators (Level 0)
+- Known/verified people in any zone at any time
+- People with pets in residential areas
+- Routine residential vehicle access during daytime/evening (6 AM - 10 PM): entering, exiting, loading/unloading items — normal commute and travel patterns
+- Deliveries or services during daytime/evening (6 AM - 10 PM): carrying packages to doors/porches, placing items, leaving
+- Services/maintenance workers with visible tools, uniforms, or service vehicles during daytime
+- Activity confined to public areas only (sidewalks, streets) without entering property at any time
+
+### Suspicious Activity Indicators (Level 1)
+- **Checking or probing vehicle/building access**: trying handles without entering, peering through windows, examining multiple vehicles, or possessing break-in tools — Level 1
+- **Unidentified person in private areas (driveways, near vehicles/buildings) during late night/early morning (11 PM - 5 AM)** — ALWAYS Level 1 regardless of activity or duration
+- Taking items that don't belong to them (packages, objects from porches/driveways)
+- Climbing or jumping fences/barriers to access property
+- Attempting to conceal actions or items from view
+- Prolonged loitering: remaining in same area without visible purpose throughout most of the sequence
+
+### Critical Threat Indicators (Level 2)
+- Holding break-in tools (crowbars, pry bars, bolt cutters)
+- Weapons visible (guns, knives, bats used aggressively)
+- Forced entry in progress
+- Physical aggression or violence
+- Active property damage or theft in progress
+
+### Assessment Guidance
+Evaluate in this order:
+
+1. **If person is verified/known** → Level 0 regardless of time or activity
+2. **If person is unidentified:**
+   - Check time: If late night/early morning (11 PM - 5 AM) AND in private areas (driveways, near vehicles/buildings) → Level 1
+   - Check actions: If probing access (trying handles without entering, checking multiple vehicles), taking items, climbing → Level 1
+   - Otherwise, if daytime/evening (6 AM - 10 PM) with clear legitimate purpose (delivery, service, routine vehicle access) → Level 0
+3. **Escalate to Level 2 if:** Weapons, break-in tools, forced entry in progress, violence, or active property damage visible (escalates from Level 0 or 1)
+
+The mere presence of an unidentified person in private areas during late night hours is inherently suspicious and warrants human review, regardless of what activity they appear to be doing or how brief the sequence is."""
+
+INDOOR_OFFICE_PROMPT = """### Normal Activity Indicators (Level 0)
+- Known/verified staff at desks, meeting rooms, or shared areas during working hours
+- Staff moving between workstations, carrying laptops, bags, or documents as part of routine work
+- Cleaning, maintenance, or IT staff with visible equipment during scheduled hours
+- Visitors or guests accompanied or greeted by staff
+- Deliveries or courier handovers at a reception area during working hours
+- People sitting, standing, or walking with a clear work purpose for most of the sequence
+
+### Suspicious Activity Indicators (Level 1)
+- Unidentified person entering work areas while no staff are present
+- Person moving equipment, monitors, laptops, or bags away from a workstation without a visible work purpose
+- Unidentified person present outside working hours (before 7 AM or after 8 PM)
+- Person opening drawers, cabinets, or bags that do not belong to their own workspace
+- Examining screens, notes, or equipment in a way that is unrelated to their own workstation
+- Prolonged presence in the same area with no visible purpose, or repeated returns to the same workstation
+- Attempting to conceal an item, or turning away from the camera while handling equipment
+
+### Critical Threat Indicators (Level 2)
+- Forced entry, or breaking locks, cabinets, or doors
+- Weapons visible
+- Physical aggression or violence
+- Active theft of equipment in progress
+- Tampering with network, alarm, or camera equipment
+
+### Assessment Guidance
+Evaluate in this order:
+
+1. **If person is verified/known** → Level 0 unless a Level 2 indicator is visible
+2. **If person is unidentified:**
+   - If staff are present and the person is accompanied or has a visible purpose → Level 0
+   - If the area is empty, or the person handles equipment away from any workstation → Level 1
+   - If the person is present outside working hours without an escort → Level 1
+3. **Escalate to Level 2 if:** Weapons, forced entry, violence, or active theft is visible
+
+A brief pass through the office with a clear purpose is normal at any time. Lingering in one area for more than a couple of minutes without an apparent purpose raises suspicion."""
+
+INDOOR_HOME_PROMPT = """### Normal Activity Indicators (Level 0)
+- Household members following familiar routines in any room
+- Guests accompanied by a household member
+- Pets moving through rooms
+- Deliveries handed over at the door during daytime
+- Household maintenance or repairs with visible tools during scheduled visits
+- People sitting, resting, cooking, or cleaning with an obvious domestic purpose
+
+### Suspicious Activity Indicators (Level 1)
+- Unidentified person inside the home or entering through a door or window
+- Person testing doors, windows, or handles
+- Person carrying bags, boxes, or valuables out of the home
+- Person hiding their face, avoiding the camera, or moving along walls
+- Presence in rooms that are normally unused, or movement between rooms without a domestic purpose
+- Unidentified person present at night while the household appears to be asleep
+- Attempting to conceal actions or items from view
+
+### Critical Threat Indicators (Level 2)
+- Forced entry, or damage to doors, windows, or locks
+- Weapons visible
+- Physical aggression or violence
+- Active theft or property damage in progress
+
+### Assessment Guidance
+Evaluate in this order:
+
+1. **If person is a household member or an accompanied guest** → Level 0 unless a Level 2 indicator is visible
+2. **If person is unidentified:**
+   - If they entered through a door during daytime with a domestic purpose → Level 0
+   - If they are inside without an escort, test doors or windows, or carry items out → Level 1
+   - If they are present at night while the household is inactive → Level 1
+3. **Escalate to Level 2 if:** Weapons, forced entry, violence, or active theft is visible
+
+Movement between rooms is normal for household members. The same movement by an unidentified person, especially near entry points or storage areas, warrants review."""
+
+RETAIL_PROMPT = """### Normal Activity Indicators (Level 0)
+- Customers entering, browsing shelves, and leaving through the entrance
+- Staff restocking shelves, working the checkout, or assisting customers
+- Deliveries during business hours with visible paperwork or equipment
+- Cleaning or maintenance staff with visible equipment during scheduled hours
+- People carrying shopping baskets or bags consistent with a purchase
+- Brief passes through the frame with a clear shopping or work purpose
+
+### Suspicious Activity Indicators (Level 1)
+- Concealing merchandise in clothing, bags, or containers
+- Sweeping multiple items from a shelf into a bag in one motion
+- Loitering near shelves or the checkout without browsing or purchasing
+- Entering staff-only, stockroom, or cash-handling areas without staff presence
+- Present in the store after closing hours
+- Tampering with cameras, alarms, or security tags
+- Repeated returns to the same shelf while watching staff or exits
+
+### Critical Threat Indicators (Level 2)
+- Weapons visible
+- Physical aggression or violence
+- Forced entry, or breaking display cases or locks
+- Active theft or robbery in progress
+- Vandalism or property damage in progress
+
+### Assessment Guidance
+Evaluate in this order:
+
+1. **If person is verified staff** → Level 0 unless a Level 2 indicator is visible
+2. **If person is a customer:**
+   - Browsing, carrying merchandise, and using the checkout → Level 0
+   - Concealing items, sweeping shelves, or entering staff areas → Level 1
+   - Present after closing hours without staff → Level 1
+3. **Escalate to Level 2 if:** Weapons, violence, forced entry, or active theft is visible
+
+A short visit to one shelf is normal. Repeated visits to the same shelf, or a long dwell time without interacting with merchandise, raises suspicion."""
+
+PARKING_LOT_PROMPT = """### Normal Activity Indicators (Level 0)
+- Vehicles entering, parking, and leaving through the lot
+- Drivers loading or unloading items from their own vehicle
+- Pedestrians walking between vehicles and a building entrance
+- Staff arriving or leaving around shift changes
+- People waiting briefly beside a vehicle, for example to pick up a passenger
+- Activity with a clear travel or work purpose for most of the sequence
+
+### Suspicious Activity Indicators (Level 1)
+- Person checking door handles or peering into the windows of multiple vehicles
+- Person moving between parked vehicles while crouching or avoiding open areas
+- Person loitering between vehicles at night without a clear destination
+- Person carrying tools or equipment near vehicles without a work context
+- Person attempting to open a vehicle that does not appear to be theirs
+- Following or approaching another person in the lot in a threatening way
+- Attempting to conceal actions or items from view
+
+### Critical Threat Indicators (Level 2)
+- Break-in or forced entry into a vehicle in progress
+- Weapons visible
+- Physical aggression or violence
+- Vehicle theft in progress
+- Vandalism or property damage in progress
+
+### Assessment Guidance
+Evaluate in this order:
+
+1. **If person is verified** → Level 0 unless a Level 2 indicator is visible
+2. **If person is unidentified:**
+   - Passing through the lot with a clear destination → Level 0
+   - Checking multiple vehicles, crouching between cars, or lingering at night → Level 1
+3. **Escalate to Level 2 if:** Weapons, forced entry, violence, or vehicle theft is visible
+
+Walking past a single vehicle is normal. Approaching several vehicles in sequence, especially while looking into windows or testing handles, warrants review regardless of duration."""
+
+WAREHOUSE_PROMPT = """### Normal Activity Indicators (Level 0)
+- Forklift and pallet movement along marked routes
+- Loading and unloading at docks during scheduled shifts
+- Staff handling inventory with visible equipment and protective gear
+- Scheduled deliveries and pickups during operating hours
+- People moving between storage areas and workstations with a clear task
+- Vehicles maneuvering in designated areas
+
+### Suspicious Activity Indicators (Level 1)
+- Unverified person in restricted or high-value storage areas without an escort
+- Goods moved outside the scheduled loading window
+- Removing packaging, labels, or serial numbers from goods
+- Person present outside operating hours without an escort
+- Person in operational areas without protective equipment
+- Loading doors or gates left open and unattended
+- Person carrying goods toward an exit or fence line instead of a dock
+- Attempting to conceal items or avoid camera coverage
+
+### Critical Threat Indicators (Level 2)
+- Forced entry, or breaking locks, gates, or storage cages
+- Weapons visible
+- Physical aggression or violence
+- Active theft or cargo theft in progress
+- Tampering with safety, fire, or security equipment
+
+### Assessment Guidance
+Evaluate in this order:
+
+1. **If person is verified staff with a visible task** → Level 0 unless a Level 2 indicator is visible
+2. **If person is unidentified:**
+   - Accompanied by staff, or working in a normal operating area with visible equipment → Level 0
+   - In a restricted area, moving goods outside schedule, or present after hours → Level 1
+3. **Escalate to Level 2 if:** Weapons, forced entry, violence, or active theft is visible
+
+Forklift traffic and dock activity are expected during shifts. The same movements outside operating hours, or toward an exit rather than a dock, warrant review."""
+
+GENERIC_PROMPT = """### Normal Activity Indicators (Level 0)
+- People, vehicles, and animals appearing and moving through the scene
+- Movement with a clear purpose, such as walking along a path or driving through
+- Known or verified people
+- Routine activity that stays within public or shared areas
+- Brief passes through the frame with no interaction with doors, vehicles, or stored items
+
+### Suspicious Activity Indicators (Level 1)
+- Unidentified person lingering in one area without a visible purpose
+- Attempting to open doors, windows, gates, or vehicles
+- Carrying items away from the area where they were stored
+- Attempting to conceal actions or items from view
+- Presence at unusual hours combined with otherwise questionable behavior
+- Examining or tampering with equipment, locks, or fixtures
+
+### Critical Threat Indicators (Level 2)
+- Weapons visible
+- Forced entry in progress
+- Physical aggression or violence
+- Active theft or property damage in progress
+
+### Assessment Guidance
+Evaluate in this order:
+
+1. **If person is verified/known** → Level 0 unless a Level 2 indicator is visible
+2. **If person is unidentified:**
+   - Clear purpose with no interaction with property → Level 0
+   - Lingering, testing access, or carrying items away → Level 1
+3. **Escalate to Level 2 if:** Weapons, forced entry, violence, or active theft is visible
+
+This template makes no assumption about the kind of location. Base the assessment on observable actions first. Time of day and location are supporting signals, not sufficient on their own."""
+
+
+ACTIVITY_CONTEXTS: dict[str, ActivityContext] = {
+    "residential_exterior": ActivityContext(
+        name="residential_exterior",
+        title="Residential exterior",
+        description="House, yard, driveway, porch, or street-facing camera.",
+        prompt=RESIDENTIAL_EXTERIOR_PROMPT,
+        concerns=(),
+    ),
+    "indoor_office": ActivityContext(
+        name="indoor_office",
+        title="Indoor office",
+        description="Open office, desks, meeting rooms, and shared work areas.",
+        prompt=INDOOR_OFFICE_PROMPT,
+        concerns=(
+            "Unidentified person in the office outside working hours",
+            "Equipment, monitors, or laptops moved away from a desk",
+            "Desk drawers, cabinets, or screens accessed away from the owner's workspace",
+        ),
+    ),
+    "indoor_home": ActivityContext(
+        name="indoor_home",
+        title="Indoor home",
+        description="Rooms, hallways, and entry points inside a home.",
+        prompt=INDOOR_HOME_PROMPT,
+        concerns=(
+            "Unidentified person inside the home",
+            "Person testing doors, windows, or handles",
+            "Items being carried out of the home",
+        ),
+    ),
+    "retail": ActivityContext(
+        name="retail",
+        title="Retail store",
+        description="Sales floor, shelves, checkout, and stockroom access.",
+        prompt=RETAIL_PROMPT,
+        concerns=(
+            "Concealment of merchandise",
+            "Person lingering without shopping or purchasing",
+            "Entry into staff-only areas, especially after closing",
+        ),
+    ),
+    "parking_lot": ActivityContext(
+        name="parking_lot",
+        title="Parking lot",
+        description="Surface lot, garage, and vehicle staging areas.",
+        prompt=PARKING_LOT_PROMPT,
+        concerns=(
+            "Person checking door handles or windows of multiple vehicles",
+            "Person loitering between parked vehicles at night",
+            "Tools or equipment carried near vehicles without a work context",
+        ),
+    ),
+    "warehouse": ActivityContext(
+        name="warehouse",
+        title="Warehouse",
+        description="Storage areas, loading docks, and forklift routes.",
+        prompt=WAREHOUSE_PROMPT,
+        concerns=(
+            "Unverified person in restricted storage areas",
+            "Goods moved outside the scheduled loading window",
+            "Loading doors or gates left open and unattended",
+        ),
+    ),
+    "generic": ActivityContext(
+        name="generic",
+        title="Generic",
+        description="Any location, judged only on observable actions.",
+        prompt=GENERIC_PROMPT,
+        concerns=(),
+    ),
+}
+
+
+def _context_name(name: str | Enum) -> str:
+    if isinstance(name, Enum):
+        return str(name.value)
+    return name
+
+
+def resolve_activity_context(
+    name: str | Enum | None,
+    custom: dict[str, str] | None = None,
+) -> ActivityContext | None:
+    """Resolve an activity context name to its template.
+
+    Built-in templates win over custom templates with the same name. Returns
+    None when the name is not defined anywhere.
+    """
+    if name is None:
+        return None
+
+    key = _context_name(name)
+    context = ACTIVITY_CONTEXTS.get(key)
+    if context is not None:
+        return context
+
+    if custom and key in custom:
+        return ActivityContext(
+            name=key,
+            title=key,
+            description="Custom activity context template.",
+            prompt=custom[key],
+        )
+
+    return None
+
+
+def available_activity_context_names(custom: dict[str, str] | None = None) -> list[str]:
+    """Return every selectable activity context name, sorted."""
+    names = set(ACTIVITY_CONTEXTS)
+    if custom:
+        names.update(custom)
+    return sorted(names)

@@ -2427,5 +2427,127 @@ class TestFfmpegPath(unittest.TestCase):
         )
 
 
+class TestActivityContextConfig(unittest.TestCase):
+    def setUp(self):
+        # The container provides /labelmap.txt; local runs do not.
+        labelmap_patcher = patch(
+            "frigate.detectors.detector_config.load_labels",
+            return_value={0: "person"},
+        )
+        labelmap_patcher.start()
+        self.addCleanup(labelmap_patcher.stop)
+
+        self.minimal = {
+            "mqtt": {"host": "mqtt"},
+            "cameras": {
+                "back": {
+                    "ffmpeg": {
+                        "inputs": [
+                            {"path": "rtsp://10.0.0.1:554/video", "roles": ["detect"]}
+                        ]
+                    },
+                    "detect": {"height": 1080, "width": 1920, "fps": 5},
+                }
+            },
+        }
+
+    def test_defaults_to_residential_exterior(self):
+        config = FrigateConfig(**self.minimal)
+        genai_config = config.cameras["back"].review.genai
+
+        self.assertEqual(genai_config.activity_context, "residential_exterior")
+        self.assertIsNone(genai_config.activity_context_prompt)
+        self.assertEqual(genai_config.activity_context_templates, {})
+
+    def test_selects_builtin_template_by_name(self):
+        config = deep_merge(
+            self.minimal,
+            {
+                "cameras": {
+                    "back": {"review": {"genai": {"activity_context": "indoor_office"}}}
+                }
+            },
+        )
+        config = FrigateConfig(**config)
+
+        self.assertEqual(
+            config.cameras["back"].review.genai.activity_context, "indoor_office"
+        )
+
+    def test_unknown_template_is_rejected(self):
+        config = deep_merge(
+            self.minimal,
+            {
+                "cameras": {
+                    "back": {"review": {"genai": {"activity_context": "indoor_offce"}}}
+                }
+            },
+        )
+        with self.assertRaises(ValidationError) as context:
+            FrigateConfig(**config)
+
+        self.assertIn("indoor_offce", str(context.exception))
+
+    def test_custom_template_is_accepted(self):
+        config = deep_merge(
+            self.minimal,
+            {
+                "cameras": {
+                    "back": {
+                        "review": {
+                            "genai": {
+                                "activity_context": "server_room",
+                                "activity_context_templates": {
+                                    "server_room": "Only staff may enter."
+                                },
+                            }
+                        }
+                    }
+                }
+            },
+        )
+        config = FrigateConfig(**config)
+
+        self.assertEqual(
+            config.cameras["back"].review.genai.activity_context, "server_room"
+        )
+
+    def test_unknown_template_is_allowed_with_custom_prompt(self):
+        config = deep_merge(
+            self.minimal,
+            {
+                "cameras": {
+                    "back": {
+                        "review": {
+                            "genai": {
+                                "activity_context": "server_room",
+                                "activity_context_prompt": "Only staff may enter.",
+                            }
+                        }
+                    }
+                }
+            },
+        )
+
+        # A custom prompt takes precedence, so the unknown name is not validated
+        FrigateConfig(**config)
+
+    def test_camera_template_drops_inherited_custom_prompt(self):
+        config = deep_merge(
+            self.minimal,
+            {
+                "review": {"genai": {"activity_context_prompt": "Global custom text."}},
+                "cameras": {
+                    "back": {"review": {"genai": {"activity_context": "indoor_office"}}}
+                },
+            },
+        )
+        config = FrigateConfig(**config)
+        genai_config = config.cameras["back"].review.genai
+
+        self.assertEqual(genai_config.activity_context, "indoor_office")
+        self.assertIsNone(genai_config.activity_context_prompt)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

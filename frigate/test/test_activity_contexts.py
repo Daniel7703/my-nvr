@@ -1,0 +1,80 @@
+"""Tests for the built-in activity context templates."""
+
+import unittest
+
+from frigate.activity_contexts import (
+    ACTIVITY_CONTEXTS,
+    available_activity_context_names,
+    resolve_activity_context,
+)
+from frigate.config.camera.review import ActivityContextEnum
+
+
+class TestActivityContexts(unittest.TestCase):
+    def test_every_enum_member_has_a_template(self):
+        for member in ActivityContextEnum:
+            with self.subTest(context=member.value):
+                self.assertIn(member.value, ACTIVITY_CONTEXTS)
+
+    def test_every_template_has_a_prompt(self):
+        for name, context in ACTIVITY_CONTEXTS.items():
+            with self.subTest(context=name):
+                self.assertTrue(context.prompt.strip())
+                self.assertEqual(context.name, name)
+                self.assertTrue(context.title)
+                self.assertTrue(context.description)
+
+    def test_generic_template_has_no_residential_vocabulary(self):
+        prompt = ACTIVITY_CONTEXTS["generic"].prompt.lower()
+
+        for word in ("driveway", "porch", "package", "fence"):
+            with self.subTest(word=word):
+                self.assertNotIn(word, prompt)
+
+    def test_resolves_builtin_by_name(self):
+        context = resolve_activity_context("indoor_office")
+
+        self.assertIsNotNone(context)
+        self.assertEqual(context.name, "indoor_office")
+        self.assertEqual(context.prompt, ACTIVITY_CONTEXTS["indoor_office"].prompt)
+
+    def test_resolves_builtin_by_enum(self):
+        context = resolve_activity_context(ActivityContextEnum.indoor_home)
+
+        self.assertIsNotNone(context)
+        self.assertEqual(context.name, "indoor_home")
+
+    def test_resolves_custom_template(self):
+        context = resolve_activity_context(
+            "server_room", {"server_room": "Only staff may enter the server room."}
+        )
+
+        self.assertIsNotNone(context)
+        self.assertEqual(context.prompt, "Only staff may enter the server room.")
+
+    def test_builtin_wins_over_custom_template(self):
+        context = resolve_activity_context(
+            "retail", {"retail": "A custom retail prompt."}
+        )
+
+        self.assertIsNotNone(context)
+        self.assertEqual(context.prompt, ACTIVITY_CONTEXTS["retail"].prompt)
+
+    def test_unknown_name_returns_none(self):
+        self.assertIsNone(resolve_activity_context("indoor_offce"))
+
+    def test_none_name_returns_none(self):
+        self.assertIsNone(resolve_activity_context(None))
+
+    def test_available_names_are_sorted_and_include_custom(self):
+        names = available_activity_context_names({"zebra_zone": "text"})
+
+        self.assertEqual(names, sorted(names))
+        self.assertIn("zebra_zone", names)
+
+        for name in ACTIVITY_CONTEXTS:
+            self.assertIn(name, names)
+
+
+if __name__ == "__main__":
+    unittest.main()

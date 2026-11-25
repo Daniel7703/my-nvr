@@ -2,6 +2,7 @@
 
 import unittest
 
+from frigate.activity_contexts import ACTIVITY_CONTEXTS
 from frigate.config.camera.review import ReviewResponseStyleEnum
 from frigate.genai.prompts import (
     REVIEW_DESCRIPTION_FIELD_GUIDELINES,
@@ -131,6 +132,35 @@ class TestReviewResponseStyle(unittest.TestCase):
             REVIEW_RESPONSE_STYLES["natural"]["shortSummary"],
             prompt,
         )
+
+
+class TestActivityContextPrompt(unittest.TestCase):
+    def _build_prompt(self, activity_context_prompt: str) -> str:
+        review_data = {
+            "camera": "Front Door",
+            "start": "Monday, 09:30 AM",
+            "duration": 25,
+            "zones": [],
+            "unified_objects": ["person"],
+        }
+        return build_review_description_prompt(
+            review_data,
+            [b"fake-image"],
+            [],
+            None,
+            activity_context_prompt,
+        )
+
+    def test_template_prompt_is_injected_verbatim(self):
+        prompt = ACTIVITY_CONTEXTS["indoor_office"].prompt
+        self.assertIn(prompt.strip(), self._build_prompt(prompt))
+
+    def test_every_template_is_injected(self):
+        for name, context in ACTIVITY_CONTEXTS.items():
+            with self.subTest(context=name):
+                self.assertIn(
+                    context.prompt.strip(), self._build_prompt(context.prompt)
+                )
 
 
 class TestClassificationStateChanges(unittest.TestCase):

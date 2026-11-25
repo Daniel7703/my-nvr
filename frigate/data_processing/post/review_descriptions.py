@@ -15,6 +15,7 @@ from peewee import DoesNotExist
 from playhouse.shortcuts import model_to_dict
 from titlecase import titlecase
 
+from frigate.activity_contexts import ACTIVITY_CONTEXTS, resolve_activity_context
 from frigate.comms.embeddings_updater import EmbeddingsRequestEnum
 from frigate.comms.inter_process import InterProcessRequestor
 from frigate.config import FrigateConfig
@@ -851,13 +852,31 @@ def run_analysis(
         )
     )
 
+    activity_context = resolve_activity_context(
+        genai_config.activity_context,
+        genai_config.activity_context_templates,
+    )
+
+    if activity_context is None or not activity_context.prompt.strip():
+        logger.error(
+            "Unable to resolve activity context %s for camera %s",
+            genai_config.activity_context,
+            camera_config.name,
+        )
+        activity_context = ACTIVITY_CONTEXTS["generic"]
+
+    concerns = genai_config.additional_concerns or list(activity_context.concerns)
+    activity_context_prompt = (
+        genai_config.activity_context_prompt or activity_context.prompt
+    )
+
     metadata = genai_client.generate_review_description(
         analytics_data,
         thumbs,
-        genai_config.additional_concerns,
+        concerns,
         genai_config.preferred_language,
         genai_config.debug_save_thumbnails,
-        genai_config.activity_context_prompt,
+        activity_context_prompt,
         genai_config.response_style,
         frame_captions,
     )
