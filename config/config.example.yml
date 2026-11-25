@@ -1,0 +1,209 @@
+# Example configuration for a local, single-machine setup.
+#
+# Secrets (API keys, gateway hosts) are placeholders here. Copy this file to
+# config/config.yml and fill in your own values. config/config.yml itself is
+# ignored by git, so local edits never get committed.
+mqtt:
+  enabled: false
+
+ffmpeg:
+  path: /usr
+
+  apple_compatibility: false
+cameras:
+  # Demo camera backed by a looped local file, useful for testing without hardware.
+  demo:
+    enabled: false
+    ffmpeg:
+      inputs:
+        - path: /media/frigate/demo.mp4
+          input_args: -stream_loop -1 -re
+          roles:
+            - detect
+            - record
+    detect:
+      enabled: true
+      width: 768
+      height: 432
+      fps: 5
+    record:
+      enabled: true
+      continuous:
+        days: 1
+      motion:
+        days: 0
+    objects:
+      track:
+        - person
+        - car
+        - cat
+        - dog
+  cam2:
+    enabled: false
+    ffmpeg:
+      inputs:
+        - path: /media/frigate/demo2.mp4
+          input_args: -stream_loop -1 -re
+          roles:
+            - detect
+            - record
+    detect:
+      enabled: true
+      width: 768
+      height: 432
+      fps: 5
+    record:
+      enabled: true
+      continuous:
+        days: 1
+      motion:
+        days: 0
+    objects:
+      track:
+        - person
+        - car
+  webcam:
+    enabled: true
+    ffmpeg:
+      inputs:
+        # go2rtc restreams the local USB camera here. The port must match the
+        # rtsp listener in .devrun/go2rtc.yaml, otherwise ffmpeg retries forever
+        # and the live view stays black with camera_fps 0.
+        - path: rtsp://127.0.0.1:8554/webcam
+          roles:
+            - record
+            - detect
+            - audio
+          input_args: -avoid_negative_ts make_zero -fflags +genpts+discardcorrupt -rtsp_transport tcp -timeout 5000000 -use_wallclock_as_timestamps 1
+    detect:
+      enabled: true
+      width: 1280
+      height: 720
+      fps: 5
+    record:
+      enabled: true
+      continuous:
+        days: 1
+      motion:
+        days: 0
+    objects:
+      track:
+        - person
+        - car
+        - cat
+        - dog
+      genai:
+        enabled: true
+        use_snapshot: true
+        objects:
+          - person
+    lpr:
+      enabled: true
+      enhancement: 5
+    notifications:
+      enabled: true
+    zones:
+      zone_a6845fd0:
+        coordinates: 0.184,0.172,0.844,0.167,0.855,0.984,0.183,0.978
+        enabled: true
+        objects:
+          - person
+        inertia: 3
+        loitering_time: 0
+        friendly_name: Office
+    # Face recognition is off per camera by default, enabling it globally is not
+    # enough. min_area is in pixels: small boxes (hands, cups) otherwise reach the
+    # recognizer and produce useless low confidence attempts.
+    face_recognition:
+      min_area: 5000
+version: 0.19-0
+auth:
+  roles:
+    camera_limited:
+      - cam2
+detect:
+  enabled: true
+snapshots:
+  enabled: true
+  timestamp: true
+  crop: true
+models:
+  - scene: default
+    devices:
+      - cpu
+    path: /cpu_model.tflite
+    # An empty value here parses as null, load_labels(None) returns an empty
+    # mapping, and then every camera's objects.track is treated as unsupported
+    # and cleared. Always point it at a real label map.
+    labelmap_path: /labelmap.txt
+    width: 320
+    height: 320
+    input_tensor: nhwc
+    input_pixel_format: rgb
+    input_dtype: int
+    model_type: ssd
+objects:
+  track:
+    - person
+    - cup
+    - car
+  # A person sitting close to the camera can score around 0.695, below the
+  # default 0.7 filter, which drops the detection entirely and with it every
+  # downstream feature (events, face recognition).
+  filters:
+    person:
+      min_score: 0.6
+      threshold: 0.6
+review:
+  alerts:
+    labels:
+      - person
+      - car
+      - cup
+  detections:
+    labels:
+      - person
+  genai:
+    enabled: true
+    detections: true
+    preferred_language: CN
+semantic_search:
+  enabled: true
+record:
+  enabled: true
+genai:
+  bailian:
+    # Replace with your own Alibaba Cloud Bailian API key.
+    api_key: <your-bailian-api-key>
+    # The OpenAI compatible endpoint must include /compatible-mode, a bare /v1
+    # returns 404.
+    base_url: https://<your-bailian-host>/compatible-mode/v1
+    provider: openai
+    model: qwen-audio-3.0-asr-flash
+    roles:
+      - transcribe
+  volce:
+    # Replace with your own gateway API key.
+    api_key: <your-volce-api-key>
+    # Replace with your own gateway endpoint.
+    base_url: https://<your-volce-gateway>/v1
+    provider: openai
+    model: qwen4-max
+    roles:
+      - embeddings
+      - descriptions
+      - chat
+# Face and LPR models are downloaded into config/model_cache. ArcFace (large) is
+# noticeably slower than the default FaceNet (small) but more accurate; the
+# plate models are small enough that the iGPU is slower than the CPU.
+face_recognition:
+  enabled: true
+  model_size: large
+  device: GPU
+lpr:
+  enabled: true
+  device: CPU
+audio_transcription:
+  model: bailian
+live:
+  quality: 5
