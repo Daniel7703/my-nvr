@@ -42,6 +42,7 @@ Each installation and even camera can have different parameters for what is cons
 | `retail` | Shops, shelves, checkout areas | 3 |
 | `parking_lot` | Vehicle areas, garages, driveways | 3 |
 | `warehouse` | Storage, loading docks, restricted areas | 3 |
+| `subway_station` | Subway platforms, gates, passages, track areas | 4 |
 | `generic` | Any scene, without assumptions | none |
 
 Each template defines what counts as normal, suspicious, and critical activity for that scene, and some templates also provide default concerns. Those default concerns are only used when `additional_concerns` is empty, and they are what allows review reports to surface more than threats.

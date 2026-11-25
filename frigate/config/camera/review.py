@@ -47,6 +47,7 @@ class ActivityContextEnum(str, Enum):
     retail = "retail"
     parking_lot = "parking_lot"
     warehouse = "warehouse"
+    subway_station = "subway_station"
     generic = "generic"
 
 

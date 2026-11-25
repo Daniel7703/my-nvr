@@ -240,6 +240,46 @@ Evaluate in this order:
 
 Forklift traffic and dock activity are expected during shifts. The same movements outside operating hours, or toward an exit rather than a dock, warrant review."""
 
+SUBWAY_STATION_PROMPT = """### Normal Activity Indicators (Level 0)
+- Passengers waiting on platforms and boarding or leaving trains during service hours
+- Crowds moving through gates, stairs, escalators, and transfer passages
+- Commuting with bags, luggage, strollers, or bicycles in permitted areas
+- Staff in uniform working in booths, on platforms, or in service corridors
+- Cleaning and maintenance work with visible equipment during scheduled hours
+- People using ticket machines, information desks, or accessibility services
+- Vendors and deliveries at designated commercial areas during service hours
+
+### Suspicious Activity Indicators (Level 1)
+- Person standing or walking along the platform edge after repeated warnings or beyond the safety line
+- Person lingering on a platform or in a passage for a long time without boarding or leaving
+- Person moving through the station in a way that suggests avoiding staff or cameras
+- Climbing over gates, barriers, or turnstiles instead of using them
+- Person carrying another person's bag or item away from where it was placed
+- Items left unattended on a platform, bench, or passage for an extended period
+- Person entering staff-only rooms, equipment areas, or service corridors without authorization
+- Group gathering that blocks evacuation routes or platform edges
+
+### Critical Threat Indicators (Level 2)
+- Person on the tracks, in the tunnel, or beyond the platform edge into the track area
+- Weapons visible
+- Physical aggression, fighting, or pushing near the platform edge
+- Forced entry into restricted rooms or equipment cabinets
+- Tampering with signals, emergency equipment, or platform screen doors
+- Active theft or robbery in progress
+- Deliberate damage to station property
+
+### Assessment Guidance
+Evaluate in this order:
+
+1. **Platform edge and track area:** anyone entering the track area, the tunnel, or the space beyond the platform edge is Level 2 regardless of time.
+2. **Restricted areas:** staff-only rooms, equipment areas, and service corridors are Level 1 unless forced entry or damage is visible.
+3. **Station status:** after the station closes, any person remaining inside is Level 1 even without other behavior.
+4. **Behavior:** unattended items, climbing barriers, avoidance of staff or cameras, and carrying away items are Level 1.
+5. **Escalate to Level 2** for weapons, violence, active theft, or deliberate damage.
+
+Normal crowds, waiting, boarding, and commuting are not suspicious. Judge a person by observable actions, not by how many people are present.
+"""
+
 GENERIC_PROMPT = """### Normal Activity Indicators (Level 0)
 - People, vehicles, and animals appearing and moving through the scene
 - Movement with a clear purpose, such as walking along a path or driving through
@@ -334,6 +374,18 @@ ACTIVITY_CONTEXTS: dict[str, ActivityContext] = {
             "Unverified person in restricted storage areas",
             "Goods moved outside the scheduled loading window",
             "Loading doors or gates left open and unattended",
+        ),
+    ),
+    "subway_station": ActivityContext(
+        name="subway_station",
+        title="Subway station",
+        description="Platforms, gates, passages, and track areas of a transit station.",
+        prompt=SUBWAY_STATION_PROMPT,
+        concerns=(
+            "Person on the tracks or beyond the platform edge",
+            "Person remaining inside the station after closing",
+            "Unattended item left on a platform or in a passage",
+            "Person entering staff-only rooms, tunnels, or equipment areas",
         ),
     ),
     "generic": ActivityContext(

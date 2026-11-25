@@ -66,6 +66,25 @@ class TestActivityContexts(unittest.TestCase):
     def test_none_name_returns_none(self):
         self.assertIsNone(resolve_activity_context(None))
 
+    def test_subway_station_template_covers_transit_hazards(self):
+        context = resolve_activity_context("subway_station")
+
+        self.assertIsNotNone(context)
+        self.assertEqual(context.name, "subway_station")
+        self.assertIn("platform", context.prompt.lower())
+        self.assertIn("track", context.prompt.lower())
+
+        concerns = " ".join(context.concerns).lower()
+        self.assertIn("track", concerns)
+        self.assertIn("closing", concerns)
+        self.assertIn("unattended", concerns)
+
+    def test_subway_station_is_resolvable_from_enum(self):
+        context = resolve_activity_context(ActivityContextEnum.subway_station)
+
+        self.assertIsNotNone(context)
+        self.assertEqual(context, ACTIVITY_CONTEXTS["subway_station"])
+
     def test_available_names_are_sorted_and_include_custom(self):
         names = available_activity_context_names({"zebra_zone": "text"})
 
