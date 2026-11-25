@@ -146,7 +146,6 @@ objects:
   track:
     - person
     - cup
-    - car
   # A person sitting close to the camera can score around 0.695, below the
   # default 0.7 filter, which drops the detection entirely and with it every
   # downstream feature (events, face recognition).
@@ -158,15 +157,16 @@ review:
   alerts:
     labels:
       - person
-      - car
-      - cup
   detections:
     labels:
       - person
   genai:
     enabled: true
     detections: true
-    preferred_language: CN
+    activity_context: indoor_office
+    frame_mode: annotated_frames
+    response_style: concise
+    preferred_language: Chinese (Simplified)
 semantic_search:
   enabled: true
 record:
@@ -190,7 +190,6 @@ genai:
     provider: openai
     model: qwen4-max
     roles:
-      - embeddings
       - descriptions
       - chat
 # Face and LPR models are downloaded into config/model_cache. ArcFace (large) is
