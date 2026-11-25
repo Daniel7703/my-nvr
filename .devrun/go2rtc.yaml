@@ -1,0 +1,16 @@
+api:
+  origin: "*"
+log:
+  format: text
+  level: info
+rtsp:
+  listen: ":8554"
+webrtc:
+  listen: ":8555"
+streams:
+  demo: exec:ffmpeg -stream_loop -1 -re -i /media/frigate/demo.mp4 -c:v copy -an -f rtsp {output}
+  cam2: exec:ffmpeg -stream_loop -1 -re -ss 12 -i /media/frigate/demo2.mp4 -c:v copy -an -f rtsp {output}
+  # 电脑摄像头：V4L2 输出 MJPEG，录像是 h264 直存，所以由 go2rtc 转码一路 h264
+  # 用 exec 而不是 ffmpeg: 源，因为 ffmpeg: 源不会把 v4l2 专用参数传给输入
+  # 沙箱内设备固定为 /dev/video0，换彩色/红外由 up.sh 的 WEBCAM_DEV 决定
+  webcam: exec:/opt/frigate/.devrun/webcam-src.sh {output}
