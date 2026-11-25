@@ -2578,6 +2578,25 @@ paths:
       security:
         - frigateAdminAuth: []
       x-required-role: admin
+  /genai/activity_contexts:
+    get:
+      tags:
+        - App
+      summary: List built-in activity context templates
+      description: |-
+        **Access:** Admin role required.
+
+        Returns the prompt text and default concerns for every built-in GenAI review activity context template, so the configuration UI can show what a selected template sends to the model.
+      operationId: genai_activity_contexts_genai_activity_contexts_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
   /genai/roles:
     get:
       tags:

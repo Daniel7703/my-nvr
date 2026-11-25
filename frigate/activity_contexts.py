@@ -11,6 +11,7 @@ from enum import Enum
 __all__ = [
     "ActivityContext",
     "ACTIVITY_CONTEXTS",
+    "activity_context_catalog",
     "resolve_activity_context",
     "available_activity_context_names",
 ]
@@ -402,6 +403,24 @@ def _context_name(name: str | Enum) -> str:
     if isinstance(name, Enum):
         return str(name.value)
     return name
+
+
+def activity_context_catalog() -> list[dict[str, object]]:
+    """Return the built-in templates in registration order for the config UI.
+
+    The prompt text is only defined here, so the UI can show exactly what will
+    be sent to the model instead of keeping a second copy in the frontend.
+    """
+    return [
+        {
+            "name": context.name,
+            "title": context.title,
+            "description": context.description,
+            "prompt": context.prompt,
+            "concerns": list(context.concerns),
+        }
+        for context in ACTIVITY_CONTEXTS.values()
+    ]
 
 
 def resolve_activity_context(

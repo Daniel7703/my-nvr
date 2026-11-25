@@ -162,6 +162,7 @@ const review: SectionConfigOverrides = {
             enumI18nPrefix: "review.activityContext",
             enumI18nOptional: true,
           },
+          "ui:after": { render: "ActivityContextPreview" },
         },
       },
     },

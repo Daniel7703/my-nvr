@@ -1989,6 +1989,13 @@
       "warehouse": "Warehouse",
       "subway_station": "Subway station",
       "generic": "Generic"
+    },
+    "activityContextPreview": {
+      "title": "{{name}} prompt",
+      "englishOnly": "Template prompts are written in English because they are sent to the model as-is.",
+      "defaultConcerns": "Default concerns",
+      "overrideNote": "A custom activity context prompt is set, so it takes precedence and this template text is not sent to the model.",
+      "undefinedTemplate": "No prompt is defined for \"{{name}}\" yet. Add it to activity context templates or choose another option."
     }
   },
   "logger": {

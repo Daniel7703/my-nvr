@@ -122,6 +122,8 @@ An unknown template name fails at startup with an error that lists the available
 
 In the configuration UI, **GenAI config > Activity context** is a list instead of a free-text field. A name typed into **Activity context templates** appears in that list immediately, before the section is saved, so a new template can be selected as soon as it is defined. Built-in template names are translated to the interface language, while custom names are shown as written.
 
+Selecting a template shows its prompt text and default concerns below the list, so the exact text sent to the model can be reviewed before saving. The preview is read-only and updates while the section is being edited. When `activity_context_prompt` is set, the preview notes that the custom text takes precedence instead.
+
 <details>
   <summary>Default Activity Context Prompt (residential_exterior)</summary>
 

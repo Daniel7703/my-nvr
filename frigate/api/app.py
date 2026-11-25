@@ -23,6 +23,7 @@ from markupsafe import escape
 from peewee import SQL, fn, operator
 from pydantic import ValidationError
 
+from frigate.activity_contexts import activity_context_catalog
 from frigate.api.auth import (
     allow_any_authenticated,
     allow_public,
@@ -199,6 +200,20 @@ def metrics(request: Request):
 )
 def genai_models(request: Request):
     return JSONResponse(content=request.app.genai_manager.list_models())
+
+
+@router.get(
+    "/genai/activity_contexts",
+    dependencies=[Depends(allow_any_authenticated())],
+    summary="List built-in activity context templates",
+    description=(
+        "Returns the prompt text and default concerns for every built-in "
+        "GenAI review activity context template, so the configuration UI can "
+        "show what a selected template sends to the model."
+    ),
+)
+def genai_activity_contexts():
+    return JSONResponse(content=activity_context_catalog())
 
 
 @router.get(

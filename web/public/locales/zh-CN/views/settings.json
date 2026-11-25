@@ -2029,6 +2029,13 @@
       "warehouse": "仓库",
       "subway_station": "地铁站",
       "generic": "通用"
+    },
+    "activityContextPreview": {
+      "title": "“{{name}}”提示词",
+      "englishOnly": "模板提示词会原样发送给模型，因此这里保持英文原文。",
+      "defaultConcerns": "默认关注事项",
+      "overrideNote": "已填写“活动上下文提示”，运行时会优先使用该提示，不会发送下面的模板正文。",
+      "undefinedTemplate": "“{{name}}”还没有定义提示词。请在“活动上下文模板”中补充，或换一个选项。"
     }
   },
   "logger": {

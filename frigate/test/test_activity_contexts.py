@@ -4,6 +4,7 @@ import unittest
 
 from frigate.activity_contexts import (
     ACTIVITY_CONTEXTS,
+    activity_context_catalog,
     available_activity_context_names,
     resolve_activity_context,
 )
@@ -93,6 +94,24 @@ class TestActivityContexts(unittest.TestCase):
 
         for name in ACTIVITY_CONTEXTS:
             self.assertIn(name, names)
+
+    def test_catalog_lists_every_template_in_registration_order(self):
+        catalog = activity_context_catalog()
+
+        self.assertEqual([entry["name"] for entry in catalog], list(ACTIVITY_CONTEXTS))
+
+        for entry in catalog:
+            with self.subTest(context=entry["name"]):
+                self.assertEqual(
+                    set(entry), {"name", "title", "description", "prompt", "concerns"}
+                )
+                self.assertTrue(str(entry["prompt"]).strip())
+                self.assertTrue(str(entry["title"]).strip())
+                self.assertTrue(str(entry["description"]).strip())
+                self.assertIsInstance(entry["concerns"], list)
+                self.assertTrue(
+                    all(isinstance(concern, str) for concern in entry["concerns"])
+                )
 
 
 if __name__ == "__main__":
