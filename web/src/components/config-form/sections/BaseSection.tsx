@@ -23,6 +23,8 @@ import {
   getEffectiveDefaultsForSection,
   sanitizeOverridesForSection,
   synthesizeMissingFilters,
+  buildActivityContextChoices,
+  withActivityContextChoices,
 } from "./section-special-cases";
 import { getSectionValidation } from "../section-validations";
 import { useConfigOverride } from "@/hooks/use-config-override";
@@ -652,6 +654,26 @@ export function ConfigSection({
   const currentFormData = pendingData || formData;
   const effectiveBaselineFormData = baselineSnapshot;
 
+  // Activity context choices also follow unsaved template edits, so a name
+  // typed into activity_context_templates is selectable before saving. Built-in
+  // names come from the unmodified section schema; the current value is always
+  // kept so a template removed from the map does not blank the select.
+  const liveSchema = useMemo(() => {
+    if (sectionPath !== "review" || !modifiedSchema) return modifiedSchema;
+
+    const genai = get(currentFormData, "genai");
+    const genaiData = isJsonObject(genai) ? genai : undefined;
+
+    return withActivityContextChoices(
+      modifiedSchema,
+      buildActivityContextChoices(
+        sectionSchema ?? undefined,
+        genaiData?.activity_context_templates,
+        genaiData?.activity_context,
+      ),
+    );
+  }, [sectionPath, modifiedSchema, sectionSchema, currentFormData]);
+
   // RJSF memoizes fields with an order-blind deep compare, so a pure reorder
   // of an ordered map would not re-render; the key order breaks the tie
   const orderedMapsKeyOrder = useMemo(
@@ -1071,7 +1093,7 @@ export function ConfigSection({
         >
           <ConfigForm
             key={formKey}
-            schema={modifiedSchema}
+            schema={liveSchema ?? modifiedSchema}
             formData={currentFormData}
             onChange={handleChange}
             onValidationChange={setHasValidationErrors}

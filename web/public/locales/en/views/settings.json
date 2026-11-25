@@ -1979,6 +1979,16 @@
     "frameMode": {
       "frames": "Frames",
       "annotated_frames": "Annotated frames"
+    },
+    "activityContext": {
+      "residential_exterior": "Residential exterior",
+      "indoor_office": "Indoor office",
+      "indoor_home": "Indoor home",
+      "retail": "Retail",
+      "parking_lot": "Parking lot",
+      "warehouse": "Warehouse",
+      "subway_station": "Subway station",
+      "generic": "Generic"
     }
   },
   "logger": {

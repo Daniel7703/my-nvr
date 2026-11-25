@@ -188,7 +188,7 @@ class GenAIReviewConfig(FrigateBaseModel):
     activity_context: ActivityContextEnum | str = Field(
         default=ActivityContextEnum.residential_exterior,
         title="Activity context",
-        description="Scene template that describes typical activity for the camera. Built-in options: residential_exterior, indoor_office, indoor_home, retail, parking_lot, warehouse, generic. Custom names can be defined in activity context templates.",
+        description="Scene template that describes typical activity for the camera. Select a built-in template or a name defined in activity context templates.",
     )
     activity_context_templates: dict[str, str] = Field(
         default_factory=dict,

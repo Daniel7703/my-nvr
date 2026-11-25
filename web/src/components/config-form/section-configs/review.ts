@@ -157,6 +157,12 @@ const review: SectionConfigOverrides = {
             enumI18nPrefix: "review.frameMode",
           },
         },
+        activity_context: {
+          "ui:options": {
+            enumI18nPrefix: "review.activityContext",
+            enumI18nOptional: true,
+          },
+        },
       },
     },
   },

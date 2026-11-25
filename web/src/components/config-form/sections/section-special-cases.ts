@@ -65,6 +65,10 @@ export function modifySchemaForSection(
     return modifyDetectSchema(schema, ctx);
   }
 
+  if (sectionPath === "review") {
+    return modifyReviewSchema(schema, ctx);
+  }
+
   if (!isSpecialCaseSection(sectionPath, level)) {
     return schema;
   }
@@ -111,6 +115,136 @@ function modifyDetectSchema(
       scene: { ...properties.scene, enum: getSceneChoices(ctx) },
     },
   };
+}
+
+/**
+ * `activity_context` is typed `ActivityContextEnum | str`, which Pydantic
+ * emits as `anyOf: [<enum>, <string>]`. On its own that renders as a type
+ * selector plus a free-text input. Flatten it to a single enum so the form
+ * shows one select, and include names from `activity_context_templates` so
+ * custom templates can be picked without dropping to YAML.
+ */
+function getActivityContextField(schema: RJSFSchema): RJSFSchema | undefined {
+  const properties = (schema as { properties?: Record<string, RJSFSchema> })
+    .properties;
+  const genai = properties?.genai as
+    { properties?: Record<string, RJSFSchema> } | undefined;
+  return genai?.properties?.activity_context;
+}
+
+function getActivityContextEnumValues(field: RJSFSchema): string[] {
+  const values: string[] = [];
+  const add = (value: unknown) => {
+    if (typeof value === "string" && value.length > 0) values.push(value);
+  };
+
+  if (Array.isArray(field.enum)) field.enum.forEach(add);
+  if (Array.isArray(field.anyOf)) {
+    field.anyOf.forEach((branch) => {
+      if (isJsonObject(branch) && Array.isArray(branch.enum)) {
+        branch.enum.forEach(add);
+      }
+    });
+  }
+  return values;
+}
+
+/**
+ * Build the selectable activity contexts: the built-in template names from
+ * the schema enum, then custom template names, then the current value.
+ * Keeping the current value means a template deleted from the map while
+ * still selected stays visible instead of turning the select blank.
+ */
+export function buildActivityContextChoices(
+  schema: RJSFSchema | undefined,
+  templates: unknown,
+  currentValue: unknown,
+): string[] {
+  const field = schema ? getActivityContextField(schema) : undefined;
+  const choices: string[] = [];
+  const add = (value: unknown) => {
+    if (typeof value !== "string" || value.length === 0) return;
+    if (!choices.includes(value)) choices.push(value);
+  };
+
+  if (field) getActivityContextEnumValues(field).forEach(add);
+  if (isJsonObject(templates)) Object.keys(templates).forEach(add);
+  add(currentValue);
+  return choices;
+}
+
+/**
+ * Replace `activity_context` with a flat string field carrying `choices`.
+ * Returns the original schema when the choices are unchanged so RJSF does
+ * not rebuild the form (and lose focus) on every keystroke.
+ */
+export function withActivityContextChoices(
+  schema: RJSFSchema | undefined,
+  choices: string[],
+): RJSFSchema | undefined {
+  if (!schema) return schema;
+
+  const properties = (schema as { properties?: Record<string, RJSFSchema> })
+    .properties;
+  const genai = properties?.genai as
+    { properties?: Record<string, RJSFSchema> } | undefined;
+  const field = genai?.properties?.activity_context;
+  if (!properties || !genai?.properties || !field) return schema;
+
+  const existing = field.enum;
+  if (
+    Array.isArray(existing) &&
+    existing.length === choices.length &&
+    existing.every((value, index) => value === choices[index])
+  ) {
+    return schema;
+  }
+
+  const { anyOf: _anyOf, ...rest } = field as {
+    anyOf?: unknown;
+    [key: string]: unknown;
+  };
+
+  return {
+    ...schema,
+    properties: {
+      ...properties,
+      genai: {
+        ...genai,
+        properties: {
+          ...genai.properties,
+          activity_context: {
+            ...rest,
+            type: "string",
+            enum: choices,
+          } as RJSFSchema,
+        },
+      },
+    },
+  };
+}
+
+function modifyReviewSchema(
+  schema: RJSFSchema,
+  ctx: HiddenFieldContext | undefined,
+): RJSFSchema {
+  if (!ctx) return schema;
+
+  const genai =
+    (ctx.level === "camera"
+      ? ctx.fullCameraConfig?.review?.genai
+      : undefined) ?? ctx.fullConfig.review?.genai;
+
+  return (
+    withActivityContextChoices(
+      schema,
+      buildActivityContextChoices(
+        schema,
+        genai?.activity_context_templates,
+        genai?.activity_context,
+      ),
+    ) ?? schema
+  );
 }
 
 /**

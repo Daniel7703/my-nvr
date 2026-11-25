@@ -120,6 +120,8 @@ review:
 
 An unknown template name fails at startup with an error that lists the available names, so a typo is caught before review descriptions are generated.
 
+In the configuration UI, **GenAI config > Activity context** is a list instead of a free-text field. A name typed into **Activity context templates** appears in that list immediately, before the section is saved, so a new template can be selected as soon as it is defined. Built-in template names are translated to the interface language, while custom names are shown as written.
+
 <details>
   <summary>Default Activity Context Prompt (residential_exterior)</summary>
 

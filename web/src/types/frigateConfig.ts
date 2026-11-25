@@ -276,6 +276,8 @@ export interface CameraConfig {
       enabled_in_config: boolean;
       alerts: boolean;
       detections: boolean;
+      activity_context?: string;
+      activity_context_templates?: Record<string, string>;
     };
   };
   rtmp: {
@@ -548,6 +550,8 @@ export interface FrigateConfig {
   camera_groups: { [groupName: string]: CameraGroupConfig };
 
   profiles: { [profileName: string]: ProfileDefinitionConfig };
+
+  review?: Partial<CameraConfig["review"]>;
 
   lpr: {
     enabled: boolean;

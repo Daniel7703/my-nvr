@@ -2019,6 +2019,16 @@
     "frameMode": {
       "frames": "画面帧",
       "annotated_frames": "带标注的画面帧"
+    },
+    "activityContext": {
+      "residential_exterior": "住宅外部",
+      "indoor_office": "室内办公室",
+      "indoor_home": "室内住宅",
+      "retail": "零售场所",
+      "parking_lot": "停车场",
+      "warehouse": "仓库",
+      "subway_station": "地铁站",
+      "generic": "通用"
     }
   },
   "logger": {
