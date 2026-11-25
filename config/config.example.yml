@@ -200,6 +200,10 @@ face_recognition:
   enabled: true
   model_size: large
   device: GPU
+  # 锁定当前判定口径（与产品默认值一致）。升级后若默认值变化需人工复核。
+  recognition_threshold: 0.9
+  unknown_score: 0.8
+  save_attempts: 200
 lpr:
   enabled: true
   device: CPU
