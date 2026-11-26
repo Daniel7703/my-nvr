@@ -22,6 +22,11 @@ class GenAIProbeBody(BaseModel):
     provider_options: dict[str, Any] = Field(default_factory=dict)
 
 
+class GenAIPolishBody(BaseModel):
+    text: str
+    language: str | None = None
+
+
 class AppPutPasswordBody(BaseModel):
     password: str
     old_password: str | None = None

@@ -37,6 +37,7 @@ from frigate.api.config_util import (
 from frigate.api.defs.query.app_query_parameters import AppTimelineHourlyQueryParameters
 from frigate.api.defs.request.app_body import (
     AppConfigSetBody,
+    GenAIPolishBody,
     GenAIProbeBody,
     MediaSyncBody,
 )
@@ -49,6 +50,7 @@ from frigate.config.camera.updater import (
 from frigate.const import REDACTED_CREDENTIAL_SENTINEL, REPLAY_CAMERA_PREFIX
 from frigate.ffmpeg_presets import FFMPEG_HWACCEL_VAAPI, _gpu_selector
 from frigate.genai import PROVIDERS, load_providers
+from frigate.genai.prompts import build_activity_prompt_polish_prompt
 from frigate.jobs.media_sync import (
     get_current_media_sync_job,
     get_media_sync_job_by_id,
@@ -228,6 +230,91 @@ def genai_activity_contexts():
 )
 def genai_roles(request: Request):
     return JSONResponse(content=request.app.genai_manager.role_info())
+
+
+def _strip_markdown_fence(text: str) -> str:
+    """Remove a code fence the model wrapped around its whole answer."""
+    stripped = text.strip()
+    if not (stripped.startswith("```") and stripped.endswith("```")):
+        return stripped
+
+    inner = stripped[3:-3]
+    newline = inner.find("\n")
+    if newline != -1:
+        info = inner[:newline].strip()
+        # A language tag has no spaces; an empty first line is just the fence.
+        if info and " " not in info:
+            inner = inner[newline + 1 :]
+
+    return inner.strip()
+
+
+@router.post(
+    "/genai/polish",
+    dependencies=[Depends(require_role(["admin"]))],
+    summary="Polish an activity context prompt",
+    description=(
+        "Rewrites a review activity prompt into structured Markdown with the "
+        "provider assigned to the chat role. The configuration UI shows the "
+        "result as a preview before the user applies it."
+    ),
+)
+def genai_polish(request: Request, body: GenAIPolishBody):
+    text = body.text.strip()
+    if not text:
+        return JSONResponse(
+            status_code=400,
+            content={"success": False, "message": "Prompt text is required"},
+        )
+
+    if len(text) > 20000:
+        return JSONResponse(
+            status_code=400,
+            content={
+                "success": False,
+                "message": "Prompt text exceeds the 20000 character limit",
+            },
+        )
+
+    chat_client = request.app.genai_manager.chat_client
+    if chat_client is None:
+        return JSONResponse(
+            status_code=400,
+            content={
+                "success": False,
+                "message": "No GenAI provider is assigned to the chat role",
+            },
+        )
+
+    messages = [
+        {
+            "role": "user",
+            "content": f"{build_activity_prompt_polish_prompt(body.language)}\n\n---\n\n{text}",
+        }
+    ]
+
+    try:
+        response = chat_client.chat_with_tools(
+            messages=messages,
+            tools=None,
+            tool_choice=None,
+        )
+    except Exception:
+        logger.exception("Failed to polish an activity context prompt")
+        return JSONResponse(
+            status_code=502,
+            content={"success": False, "message": "GenAI provider request failed"},
+        )
+
+    markdown = _strip_markdown_fence(response.get("content") or "")
+    if not markdown:
+        logger.warning("GenAI provider returned an empty polished prompt")
+        return JSONResponse(
+            status_code=502,
+            content={"success": False, "message": "GenAI provider returned no text"},
+        )
+
+    return JSONResponse(content={"markdown": markdown})
 
 
 @router.post(

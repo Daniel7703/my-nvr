@@ -7,6 +7,7 @@ from frigate.config.camera.review import ReviewResponseStyleEnum
 from frigate.genai.prompts import (
     REVIEW_DESCRIPTION_FIELD_GUIDELINES,
     REVIEW_RESPONSE_STYLES,
+    build_activity_prompt_polish_prompt,
     build_review_description_prompt,
     build_review_description_response_format,
     build_review_summary_prompt,
@@ -205,6 +206,32 @@ class TestClassificationStateChanges(unittest.TestCase):
         }
         with_changes = build_review_summary_prompt(0, 3600, [context_event], None)
         self.assertIn('- "state_changes"', with_changes)
+
+
+class TestActivityPromptPolishPrompt(unittest.TestCase):
+    def test_requires_markdown_structure(self):
+        prompt = build_activity_prompt_polish_prompt("Chinese (Simplified)")
+        self.assertIn("Markdown", prompt)
+        self.assertIn("heading per threat level", prompt)
+
+    def test_preserves_original_rules(self):
+        prompt = build_activity_prompt_polish_prompt()
+        self.assertIn("Keep every rule", prompt)
+        self.assertIn("threat level", prompt)
+
+    def test_states_the_requested_language(self):
+        prompt = build_activity_prompt_polish_prompt("Chinese (Simplified)")
+        self.assertIn("Chinese (Simplified)", prompt)
+
+    def test_omits_the_language_sentence_when_unknown(self):
+        prompt = build_activity_prompt_polish_prompt()
+        self.assertNotIn("Write the rewritten prompt in", prompt)
+
+    def test_does_not_embed_template_names(self):
+        prompt = build_activity_prompt_polish_prompt("English")
+        for name in ACTIVITY_CONTEXTS:
+            with self.subTest(name=name):
+                self.assertNotIn(name, prompt)
 
 
 if __name__ == "__main__":

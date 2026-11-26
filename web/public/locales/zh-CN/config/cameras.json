@@ -717,7 +717,7 @@
                 "description": "向生成式 AI 提供商请求生成响应的首选语言。"
             },
             "activity_context_prompt": {
-                "label": "活动上下文提示",
+                "label": "活动上下文提示词",
                 "description": "自定义提示词，用于说明可疑行为与非可疑行为的界定，为生成式 AI 生成摘要提供上下文依据。"
             },
             "frame_mode": {

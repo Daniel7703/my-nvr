@@ -328,6 +328,29 @@ def build_object_description_prompt(
     return template.format(**model_to_dict(event))
 
 
+def build_activity_prompt_polish_prompt(language: str | None = None) -> str:
+    """Build the instruction for polishing an activity context prompt.
+
+    The rewrite is structural only: every rule, threshold, and threat level in
+    the original must survive, and the answer has to be Markdown without
+    commentary so the configuration UI can render it as a preview.
+    """
+    prompt = (
+        "Rewrite the activity context prompt below so a vision model can follow "
+        "it more easily. Keep every rule, threshold, time window, and threat "
+        "level from the original, including the order in which the levels are "
+        "described. Format the rewrite as Markdown, with one heading per threat "
+        "level and short bullet points under each. Do not invent new rules, "
+        "examples, or guidance, and do not drop details that appear only once. "
+        "Return only the rewritten prompt, with no preamble, explanation, or "
+        "closing remarks, and do not wrap it in a code fence."
+    )
+    if language:
+        prompt += f" Write the rewritten prompt in {language}."
+
+    return prompt
+
+
 def get_attribute_classifications(config: FrigateConfig) -> list[dict[str, Any]]:
     """Return enabled custom classification models of `attribute` type.
 

@@ -122,7 +122,11 @@ An unknown template name fails at startup with an error that lists the available
 
 In the configuration UI, **GenAI config > Activity scene** is a list instead of a free-text field. A name typed into **Custom activity scenes** appears in that list immediately, before the section is saved, so a new scene can be selected as soon as it is defined. Built-in template names are translated to the interface language, while custom names are shown as written.
 
-Selecting a scene shows its prompt text and default concerns below the list, so the exact text sent to the model can be reviewed before saving. The preview is read-only and updates while the section is being edited. When `activity_context_prompt` is set, the preview notes that the custom text takes precedence instead.
+Selecting a scene fills **GenAI config > Activity context prompt** with that scene's prompt text, so the section shows the exact text sent to the model and it can be edited afterwards. When the field already contains text, Frigate asks for confirmation before replacing it. A scene name without prompt text leaves the field unchanged and reports that the scene has no prompt defined.
+
+The prompt field includes a **Polish** icon button (aligned with the field title) that rewrites the current text into structured Markdown in the interface language. The result appears in a read-only preview first, and only **Apply** writes it back. Polishing uses the `chat` role, so a model must be assigned to that role; otherwise clicking the button shows a hint.
+
+**Custom activity scenes** sit at the bottom of the GenAI section, after **Additional concerns**, so the prompt field and concerns stay next to the scene list that drives them.
 
 <details>
   <summary>Default Activity Context Prompt (residential_exterior)</summary>

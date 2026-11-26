@@ -25,6 +25,8 @@ import {
   synthesizeMissingFilters,
   buildActivityContextChoices,
   withActivityContextChoices,
+  applyActivityContextFill,
+  ActivityContextCatalogEntry,
 } from "./section-special-cases";
 import { getSectionValidation } from "../section-validations";
 import { useConfigOverride } from "@/hooks/use-config-override";
@@ -41,6 +43,8 @@ import get from "lodash/get";
 import cloneDeep from "lodash/cloneDeep";
 import omit from "lodash/omit";
 import isEqual from "lodash/isEqual";
+import set from "lodash/set";
+import unset from "lodash/unset";
 import {
   Collapsible,
   CollapsibleContent,
@@ -61,6 +65,7 @@ import { cn, isJsonObject } from "@/lib/utils";
 import {
   ConfigSectionData,
   HiddenFieldEntry,
+  JsonObject,
   JsonValue,
 } from "@/types/configForm";
 import ActivityIndicator from "@/components/indicators/activity-indicator";
@@ -594,6 +599,26 @@ export function ConfigSection({
     onStatusChange,
   ]);
 
+  // Selecting an activity scene fills the prompt field with the scene text, so
+  // the built-in prompt catalog is needed before the change is committed.
+  const { data: activityContextCatalog } = useSWR<
+    ActivityContextCatalogEntry[]
+  >(sectionPath === "review" ? "genai/activity_contexts" : null, {
+    revalidateOnFocus: false,
+  });
+
+  const [pendingSceneFill, setPendingSceneFill] = useState<{
+    data: ConfigSectionData;
+    scene: string;
+    prompt: string;
+    previousScene: unknown;
+  } | null>(null);
+
+  // Set while a confirmed fill or a cancelled one is being committed, so the
+  // intercept below does not open the dialog again for the same change.
+  const sceneFillDecisionRef = useRef<"apply" | "cancel" | null>(null);
+  const skipSceneFillRef = useRef(false);
+
   // Handle form data change
   const handleChange = useCallback(
     (data: unknown) => {
@@ -607,7 +632,42 @@ export function ConfigSection({
         setPendingOverrides(undefined);
         return;
       }
-      const sanitizedData = sanitizeSectionData(data as ConfigSectionData);
+      let nextInput = data;
+      if (sectionPath === "review" && isJsonObject(data)) {
+        if (skipSceneFillRef.current) {
+          skipSceneFillRef.current = false;
+        } else {
+          const result = applyActivityContextFill(
+            (pendingData ?? formData) as JsonObject,
+            data,
+            activityContextCatalog,
+          );
+
+          if (result.action === "confirm") {
+            setPendingSceneFill({
+              data: result.data as ConfigSectionData,
+              scene: result.scene,
+              prompt: result.prompt,
+              previousScene: get(
+                pendingData ?? formData,
+                "genai.activity_context",
+              ),
+            });
+            return;
+          }
+          if (result.action === "missing") {
+            toast.warning(
+              t("review.activitySceneFill.undefinedTemplate", {
+                ns: "views/settings",
+                name: result.scene,
+              }),
+            );
+          } else if (result.action === "fill") {
+            nextInput = result.data;
+          }
+        }
+      }
+      const sanitizedData = sanitizeSectionData(nextInput as ConfigSectionData);
       const nextBaselineFormData = baselineSnapshot;
       const overrides = buildSectionOverrides(
         sanitizedData,
@@ -640,6 +700,9 @@ export function ConfigSection({
     },
     [
       pendingData,
+      formData,
+      sectionPath,
+      activityContextCatalog,
       compareBaseData,
       sanitizeSectionData,
       effectiveSchemaDefaults,
@@ -648,7 +711,36 @@ export function ConfigSection({
       setDirtyOverrides,
       baselineSnapshot,
       buildSectionOverrides,
+      t,
     ],
+  );
+
+  const resolveSceneFill = useCallback(
+    (apply: boolean) => {
+      const pending = pendingSceneFill;
+      sceneFillDecisionRef.current = apply ? "apply" : "cancel";
+      setPendingSceneFill(null);
+      if (!pending) return;
+
+      const next = cloneDeep(pending.data) as JsonObject;
+      if (apply) {
+        set(next, "genai.activity_context_prompt", pending.prompt);
+      } else if (pending.previousScene === undefined) {
+        unset(next, "genai.activity_context");
+      } else {
+        set(next, "genai.activity_context", pending.previousScene);
+      }
+
+      skipSceneFillRef.current = true;
+      handleChange(next);
+
+      // The select already moved to the new scene inside rjsf before the dialog
+      // opened, so remount the form to render the reverted value.
+      if (!apply) {
+        setFormKey((key) => key + 1);
+      }
+    },
+    [pendingSceneFill, handleChange],
   );
 
   const currentFormData = pendingData || formData;
@@ -1294,6 +1386,47 @@ export function ConfigSection({
               {effectiveLevel === "global"
                 ? t("button.resetToDefault", { ns: "common" })
                 : t("button.resetToGlobal", { ns: "common" })}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={pendingSceneFill !== null}
+        onOpenChange={(open) => {
+          if (open) return;
+          if (sceneFillDecisionRef.current === null) {
+            resolveSceneFill(false);
+          }
+          sceneFillDecisionRef.current = null;
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t("review.activitySceneFill.overwriteTitle", {
+                ns: "views/settings",
+              })}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("review.activitySceneFill.overwriteDescription", {
+                ns: "views/settings",
+              })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={() => resolveSceneFill(false)}>
+              {t("review.activitySceneFill.overwriteCancel", {
+                ns: "views/settings",
+              })}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-selected text-white hover:bg-selected/90"
+              onClick={() => resolveSceneFill(true)}
+            >
+              {t("review.activitySceneFill.overwriteConfirm", {
+                ns: "views/settings",
+              })}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

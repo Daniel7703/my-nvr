@@ -38,6 +38,7 @@ import { AudioTranscriptionModelSizeWidget } from "./widgets/AudioTranscriptionM
 import { OnvifProfileWidget } from "./widgets/OnvifProfileWidget";
 import { PTZPresetsWidget } from "./widgets/PTZPresetsWidget";
 import { DefaultRoleWidget } from "./widgets/DefaultRoleWidget";
+import { ActivityPromptTextareaWidget } from "./widgets/ActivityPromptTextareaWidget";
 
 import { FieldTemplate } from "./templates/FieldTemplate";
 import { ObjectFieldTemplate } from "./templates/ObjectFieldTemplate";
@@ -101,6 +102,7 @@ export const frigateTheme: FrigateTheme = {
     onvifProfile: OnvifProfileWidget,
     ptzPresets: PTZPresetsWidget,
     defaultRole: DefaultRoleWidget,
+    activityPromptTextarea: ActivityPromptTextareaWidget,
   },
   templates: {
     FieldTemplate: FieldTemplate as React.ComponentType<FieldTemplateProps>,

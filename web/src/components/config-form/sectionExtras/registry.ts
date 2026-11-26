@@ -2,7 +2,6 @@ import type { ComponentType } from "react";
 import AnalyticsPreview from "./AnalyticsPreview";
 import SemanticSearchReindex from "./SemanticSearchReindex.tsx";
 import CameraReviewStatusToggles from "./CameraReviewStatusToggles";
-import ActivityContextPreview from "./ActivityContextPreview";
 import ProxyRoleMap from "./ProxyRoleMap";
 import NotificationsSettingsExtras from "./NotificationsSettingsExtras";
 import BirdseyeCameraReorder from "./BirdseyeCameraReorder";
@@ -48,7 +47,6 @@ export const sectionRenderers: SectionRenderers = {
   },
   review: {
     CameraReviewStatusToggles,
-    ActivityContextPreview,
   },
   proxy: {
     ProxyRoleMap,

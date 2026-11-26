@@ -7,7 +7,7 @@
  */
 
 import { RJSFSchema } from "@rjsf/utils";
-import { omit } from "lodash";
+import { cloneDeep, get, omit, set } from "lodash";
 import { applySchemaDefaults } from "@/lib/config-schema";
 import { isJsonObject } from "@/lib/utils";
 import { HiddenFieldContext, JsonObject, JsonValue } from "@/types/configForm";
@@ -222,6 +222,83 @@ export function withActivityContextChoices(
       },
     },
   };
+}
+
+export type ActivityContextCatalogEntry = {
+  name: string;
+  prompt?: string;
+};
+
+export type ActivityContextFillResult =
+  | { action: "keep" }
+  | { action: "missing"; scene: string }
+  | { action: "fill"; data: JsonObject; scene: string; prompt: string }
+  | { action: "confirm"; data: JsonObject; scene: string; prompt: string };
+
+const isBlankPrompt = (value: unknown) =>
+  typeof value !== "string" || value.trim().length === 0;
+
+/**
+ * Resolve the prompt body a scene name stands for. Built-in scenes win over
+ * custom ones, matching how the backend resolves the selected scene.
+ */
+export function resolveActivityContextPrompt(
+  name: unknown,
+  templates: unknown,
+  catalog: ActivityContextCatalogEntry[] | undefined,
+): string | undefined {
+  if (typeof name !== "string" || name.length === 0) return undefined;
+
+  const builtIn = catalog?.find((entry) => entry.name === name);
+  const prompt = builtIn?.prompt
+    ? builtIn.prompt
+    : isJsonObject(templates)
+      ? templates[name]
+      : undefined;
+
+  return typeof prompt === "string" && prompt.trim().length > 0
+    ? prompt
+    : undefined;
+}
+
+/**
+ * Fill the activity context prompt when the selected scene changes.
+ *
+ * An empty prompt is filled directly. A prompt the user already wrote is kept
+ * unless they confirm the overwrite, so the caller decides when `confirm` is
+ * returned. Scenes without a prompt body leave the field untouched.
+ */
+export function applyActivityContextFill(
+  previousData: JsonObject | undefined,
+  nextData: JsonObject,
+  catalog: ActivityContextCatalogEntry[] | undefined,
+): ActivityContextFillResult {
+  const previousScene = get(previousData, "genai.activity_context");
+  const nextScene = get(nextData, "genai.activity_context");
+
+  if (
+    previousScene === nextScene ||
+    typeof nextScene !== "string" ||
+    nextScene.length === 0
+  ) {
+    return { action: "keep" };
+  }
+
+  const prompt = resolveActivityContextPrompt(
+    nextScene,
+    get(nextData, "genai.activity_context_templates"),
+    catalog,
+  );
+
+  if (!prompt) return { action: "missing", scene: nextScene };
+
+  if (!isBlankPrompt(get(previousData, "genai.activity_context_prompt"))) {
+    return { action: "confirm", data: nextData, scene: nextScene, prompt };
+  }
+
+  const data = cloneDeep(nextData) as JsonObject;
+  set(data, "genai.activity_context_prompt", prompt);
+  return { action: "fill", data, scene: nextScene, prompt };
 }
 
 function modifyReviewSchema(

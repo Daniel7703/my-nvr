@@ -2616,6 +2616,37 @@ paths:
       security:
         - frigateAdminAuth: []
       x-required-role: admin
+  /genai/polish:
+    post:
+      tags:
+        - App
+      summary: Polish an activity context prompt
+      description: |-
+        **Access:** Admin role required.
+
+        Rewrites a review activity prompt into structured Markdown with the provider assigned to the chat role. The configuration UI shows the result as a preview before the user applies it.
+      operationId: genai_polish_genai_polish_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenAIPolishBody'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
   /genai/probe:
     post:
       tags:
@@ -9045,6 +9076,20 @@ components:
                 "john_doe": ["face1.webp", "face2.jpg"],
                 "jane_smith": ["face3.png"]
             }
+    GenAIPolishBody:
+      properties:
+        text:
+          type: string
+          title: Text
+        language:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Language
+      type: object
+      required:
+        - text
+      title: GenAIPolishBody
     GenAIProbeBody:
       properties:
         provider:

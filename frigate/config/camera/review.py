@@ -185,11 +185,6 @@ class GenAIReviewConfig(FrigateBaseModel):
         title="Activity scene",
         description="Activity scene that describes typical activity for the camera. Select a built-in scene or one defined in custom activity scenes.",
     )
-    activity_context_templates: dict[str, str] = Field(
-        default_factory=dict,
-        title="Custom activity scenes",
-        description="Custom activity scenes as a scene name to context prompt mapping. Built-in scene names take precedence over custom ones.",
-    )
     activity_context_prompt: str | None = Field(
         default=None,
         title="Activity context prompt",
@@ -199,6 +194,11 @@ class GenAIReviewConfig(FrigateBaseModel):
         default=[],
         title="Additional concerns",
         description="A list of additional concerns or notes the GenAI should consider when evaluating activity on this camera.",
+    )
+    activity_context_templates: dict[str, str] = Field(
+        default_factory=dict,
+        title="Custom activity scenes",
+        description="Custom activity scenes as a scene name to context prompt mapping. Built-in scene names take precedence over custom ones.",
     )
 
     @field_validator("activity_context", mode="before")

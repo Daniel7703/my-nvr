@@ -142,9 +142,11 @@ const review: SectionConfigOverrides = {
           },
         },
         activity_context_prompt: {
-          "ui:widget": "textarea",
+          "ui:widget": "activityPromptTextarea",
           "ui:options": {
             size: "full",
+            rows: 8,
+            splitLayout: false,
           },
         },
         image_source: {
@@ -159,7 +161,7 @@ const review: SectionConfigOverrides = {
         },
         activity_context_templates: {
           additionalProperties: {
-            "ui:widget": "textarea",
+            "ui:widget": "activityPromptTextarea",
             "ui:options": {
               rows: 8,
               size: "full",
@@ -178,7 +180,6 @@ const review: SectionConfigOverrides = {
             enumI18nPrefix: "review.activityContext",
             enumI18nOptional: true,
           },
-          "ui:after": { render: "ActivityContextPreview" },
         },
       },
     },

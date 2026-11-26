@@ -1993,12 +1993,22 @@
       "subway_station": "Subway station",
       "generic": "Generic"
     },
-    "activityContextPreview": {
-      "title": "{{name}} prompt",
-      "englishOnly": "Template prompts are written in English because they are sent to the model as-is.",
-      "defaultConcerns": "Default concerns",
-      "overrideNote": "A custom activity context prompt is set, so it takes precedence and this template text is not sent to the model.",
-      "undefinedTemplate": "No prompt is defined for \"{{name}}\" yet. Add it to custom activity scenes or choose another option."
+    "activitySceneFill": {
+      "undefinedTemplate": "No prompt is defined for \"{{name}}\" yet. Add it to custom activity scenes or choose another option.",
+      "overwriteTitle": "Replace the activity context prompt?",
+      "overwriteDescription": "The selected scene has its own prompt. Replacing the current text with it cannot be undone from this dialog.",
+      "overwriteConfirm": "Replace",
+      "overwriteCancel": "Keep current"
+    },
+    "activityPromptPolish": {
+      "button": "Polish",
+      "polishing": "Polishing...",
+      "previewTitle": "Polished prompt",
+      "apply": "Apply",
+      "cancel": "Cancel",
+      "emptyText": "Write a prompt before polishing it.",
+      "noChatRole": "Assign a model to the chat role to polish prompts.",
+      "failed": "Could not polish the prompt: {{error}}"
     }
   },
   "logger": {
