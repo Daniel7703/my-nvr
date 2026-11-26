@@ -30,9 +30,9 @@ This will show in multiple places in the UI to give additional context about eac
 
 ### Defining Typical Activity
 
-Each installation and even camera can have different parameters for what is considered suspicious activity. Frigate ships a set of activity context templates for common scenes, and each camera can select the template that matches what it observes. It is important that the context is not overly specific, as it can sway the output of the response.
+Each installation and even camera can have different parameters for what is considered suspicious activity. Frigate ships a set of activity scenes for common settings, and each camera can select the scene that matches what it observes. It is important that the context is not overly specific, as it can sway the output of the response.
 
-#### Built-in Activity Contexts
+#### Built-in Activity Scenes
 
 | Name | Intended scene | Default concerns |
 | --- | --- | --- |
@@ -54,7 +54,7 @@ To select a template:
 
 Navigate to <NavPath path="Settings > Global configuration > Review" />.
 
-- Set **GenAI config > Activity context** to the template that matches the scene
+- Set **GenAI config > Activity scene** to the scene that matches what the camera observes
 
 </TabItem>
 <TabItem value="yaml">
@@ -120,9 +120,9 @@ review:
 
 An unknown template name fails at startup with an error that lists the available names, so a typo is caught before review descriptions are generated.
 
-In the configuration UI, **GenAI config > Activity context** is a list instead of a free-text field. A name typed into **Activity context templates** appears in that list immediately, before the section is saved, so a new template can be selected as soon as it is defined. Built-in template names are translated to the interface language, while custom names are shown as written.
+In the configuration UI, **GenAI config > Activity scene** is a list instead of a free-text field. A name typed into **Custom activity scenes** appears in that list immediately, before the section is saved, so a new scene can be selected as soon as it is defined. Built-in template names are translated to the interface language, while custom names are shown as written.
 
-Selecting a template shows its prompt text and default concerns below the list, so the exact text sent to the model can be reviewed before saving. The preview is read-only and updates while the section is being edited. When `activity_context_prompt` is set, the preview notes that the custom text takes precedence instead.
+Selecting a scene shows its prompt text and default concerns below the list, so the exact text sent to the model can be reviewed before saving. The preview is read-only and updates while the section is being edited. When `activity_context_prompt` is set, the preview notes that the custom text takes precedence instead.
 
 <details>
   <summary>Default Activity Context Prompt (residential_exterior)</summary>
@@ -213,7 +213,7 @@ If recordings are not available for a given time period, the system will automat
 
 ### Additional Concerns
 
-Along with the concern of suspicious activity or immediate threat, you may have concerns such as animals in your garden or a gate being left open. Configure these concerns so that review summaries will make note of them if the activity requires additional review.
+Along with the concern of suspicious activity or immediate threat, you may have concerns such as animals in your garden or a gate being left open. Configure these concerns so that review summaries will make note of them if the activity requires additional review. In the configuration UI this section follows **GenAI config > Activity context prompt**.
 
 <ConfigTabs>
 <TabItem value="ui">

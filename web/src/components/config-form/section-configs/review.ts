@@ -157,6 +157,22 @@ const review: SectionConfigOverrides = {
             enumI18nPrefix: "review.frameMode",
           },
         },
+        activity_context_templates: {
+          additionalProperties: {
+            "ui:widget": "textarea",
+            "ui:options": {
+              rows: 8,
+              size: "full",
+              additionalPropertyLayout: "stacked",
+              additionalPropertyKeyLabel:
+                "configForm.additionalProperties.sceneNameLabel",
+              additionalPropertyKeyPlaceholder:
+                "configForm.additionalProperties.sceneNamePlaceholder",
+              additionalPropertyValueLabel:
+                "configForm.additionalProperties.contextPromptLabel",
+            },
+          },
+        },
         activity_context: {
           "ui:options": {
             enumI18nPrefix: "review.activityContext",

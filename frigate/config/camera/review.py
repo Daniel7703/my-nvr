@@ -155,11 +155,6 @@ class GenAIReviewConfig(FrigateBaseModel):
         title="Review image source",
         description="Source of images sent to GenAI ('preview' or 'recordings'); 'recordings' uses higher quality frames but more tokens.",
     )
-    additional_concerns: list[str] = Field(
-        default=[],
-        title="Additional concerns",
-        description="A list of additional concerns or notes the GenAI should consider when evaluating activity on this camera.",
-    )
     debug_save_thumbnails: bool = Field(
         default=False,
         title="Save thumbnails",
@@ -187,18 +182,23 @@ class GenAIReviewConfig(FrigateBaseModel):
     )
     activity_context: ActivityContextEnum | str = Field(
         default=ActivityContextEnum.residential_exterior,
-        title="Activity context",
-        description="Scene template that describes typical activity for the camera. Select a built-in template or a name defined in activity context templates.",
+        title="Activity scene",
+        description="Activity scene that describes typical activity for the camera. Select a built-in scene or one defined in custom activity scenes.",
     )
     activity_context_templates: dict[str, str] = Field(
         default_factory=dict,
-        title="Activity context templates",
-        description="Custom activity context templates as a name to prompt text mapping. Built-in template names take precedence over custom ones.",
+        title="Custom activity scenes",
+        description="Custom activity scenes as a scene name to context prompt mapping. Built-in scene names take precedence over custom ones.",
     )
     activity_context_prompt: str | None = Field(
         default=None,
         title="Activity context prompt",
-        description="Custom activity context text. When set, it takes precedence over the selected activity context template.",
+        description="Custom activity context text. When set, it takes precedence over the selected activity scene.",
+    )
+    additional_concerns: list[str] = Field(
+        default=[],
+        title="Additional concerns",
+        description="A list of additional concerns or notes the GenAI should consider when evaluating activity on this camera.",
     )
 
     @field_validator("activity_context", mode="before")

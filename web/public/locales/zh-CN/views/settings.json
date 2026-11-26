@@ -1454,6 +1454,9 @@
       "variableNamePlaceholder": "例如：MY_VARIABLE",
       "loggerNameLabel": "日志模块名称",
       "loggerNamePlaceholder": "例如：frigate.record",
+      "sceneNameLabel": "场景名",
+      "sceneNamePlaceholder": "例如：front_yard_night",
+      "contextPromptLabel": "上下文提示词",
       "keyPatternError": "只能使用字母、数字、连字符和下划线（不包含空格）"
     },
     "roleMap": {
@@ -2035,7 +2038,7 @@
       "englishOnly": "模板提示词会原样发送给模型，因此这里保持英文原文。",
       "defaultConcerns": "默认关注事项",
       "overrideNote": "已填写“活动上下文提示”，运行时会优先使用该提示，不会发送下面的模板正文。",
-      "undefinedTemplate": "“{{name}}”还没有定义提示词。请在“活动上下文模板”中补充，或换一个选项。"
+      "undefinedTemplate": "“{{name}}”还没有定义提示词。请在“自定义活动场景”中补充，或换一个选项。"
     }
   },
   "logger": {

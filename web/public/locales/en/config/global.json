@@ -1044,10 +1044,6 @@
         "label": "Review image source",
         "description": "Source of images sent to GenAI ('preview' or 'recordings'); 'recordings' uses higher quality frames but more tokens."
       },
-      "additional_concerns": {
-        "label": "Additional concerns",
-        "description": "A list of additional concerns or notes the GenAI should consider when evaluating activity on this camera."
-      },
       "debug_save_thumbnails": {
         "label": "Save thumbnails",
         "description": "Save thumbnails that are sent to the GenAI provider for debugging and review."
@@ -1069,16 +1065,20 @@
         "description": "Writing style preset for generated review descriptions. Presets adjust the tone and level of detail of the user-facing title, summary, and scene description; 'default' leaves the built-in prompt unchanged."
       },
       "activity_context": {
-        "label": "Activity context",
-        "description": "Scene template that describes typical activity for the camera. Select a built-in template or a name defined in activity context templates."
+        "label": "Activity scene",
+        "description": "Activity scene that describes typical activity for the camera. Select a built-in scene or one defined in custom activity scenes."
       },
       "activity_context_templates": {
-        "label": "Activity context templates",
-        "description": "Custom activity context templates as a name to prompt text mapping. Built-in template names take precedence over custom ones."
+        "label": "Custom activity scenes",
+        "description": "Custom activity scenes as a scene name to context prompt mapping. Built-in scene names take precedence over custom ones."
       },
       "activity_context_prompt": {
         "label": "Activity context prompt",
-        "description": "Custom activity context text. When set, it takes precedence over the selected activity context template."
+        "description": "Custom activity context text. When set, it takes precedence over the selected activity scene."
+      },
+      "additional_concerns": {
+        "label": "Additional concerns",
+        "description": "A list of additional concerns or notes the GenAI should consider when evaluating activity on this camera."
       }
     }
   },

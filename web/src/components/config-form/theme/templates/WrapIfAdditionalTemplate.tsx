@@ -60,11 +60,16 @@ export function WrapIfAdditionalTemplate<
     typeof uiOptions.additionalPropertyKeyPlaceholder === "string"
       ? uiOptions.additionalPropertyKeyPlaceholder
       : undefined;
+  const valueLabelKey =
+    typeof uiOptions.additionalPropertyValueLabel === "string"
+      ? uiOptions.additionalPropertyValueLabel
+      : undefined;
   const keyPattern =
     typeof uiOptions.additionalPropertyKeyPattern === "string"
       ? uiOptions.additionalPropertyKeyPattern
       : undefined;
   const preventKeyRename = uiOptions.preventKeyRename === true;
+  const stackedLayout = uiOptions.additionalPropertyLayout === "stacked";
 
   const keySize =
     typeof uiOptions.additionalPropertyKeySize === "string" &&
@@ -118,9 +123,11 @@ export function WrapIfAdditionalTemplate<
   const keyLabel = keyLabelKey
     ? t(keyLabelKey, { ns: "views/settings" })
     : t("configForm.additionalProperties.keyLabel", { ns: "views/settings" });
-  const valueLabel = t("configForm.additionalProperties.valueLabel", {
-    ns: "views/settings",
-  });
+  const valueLabel = valueLabelKey
+    ? t(valueLabelKey, { ns: "views/settings" })
+    : t("configForm.additionalProperties.valueLabel", {
+        ns: "views/settings",
+      });
   const keyPlaceholder = keyPlaceholderKey
     ? t(keyPlaceholderKey, { ns: "views/settings" })
     : t("configForm.additionalProperties.keyPlaceholder", {
@@ -136,65 +143,86 @@ export function WrapIfAdditionalTemplate<
     onKeyRenameBlur?.(e);
   };
 
+  const renderKeyBlock = (className: string) => (
+    <div className={className}>
+      {displayLabel && <Label htmlFor={keyId}>{keyLabel}</Label>}
+      {keyLocked ? (
+        <div
+          id={keyId}
+          className="flex items-center break-all text-sm text-primary-variant"
+        >
+          {label}
+        </div>
+      ) : (
+        <>
+          <Input
+            id={keyId}
+            name={keyId}
+            required={required}
+            value={keyValue}
+            placeholder={keyPlaceholder}
+            disabled={disabled || readonly}
+            onChange={(e) => setKeyValue(e.target.value)}
+            onBlur={!readonly ? commitKeyRename : undefined}
+            aria-invalid={keyError ? true : undefined}
+          />
+          {keyError && <p className="text-xs text-destructive">{keyError}</p>}
+        </>
+      )}
+    </div>
+  );
+
+  const renderValueBlock = (className: string) => (
+    <div className={className}>
+      {!keyIsReadonly && displayLabel && (
+        <Label htmlFor={id}>{valueLabel}</Label>
+      )}
+      <div className="min-w-0">{children}</div>
+    </div>
+  );
+
+  const removeButton = (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      onClick={onRemoveProperty}
+      disabled={disabled || readonly}
+      aria-label={removeLabel}
+      title={removeLabel}
+    >
+      <LuTrash2 className="h-4 w-4" />
+    </Button>
+  );
+
+  if (stackedLayout) {
+    return (
+      <div
+        className={cn("space-y-3 rounded-lg bg-secondary p-4", classNames)}
+        style={style}
+      >
+        <div className="flex items-start justify-between gap-2">
+          {!keyIsReadonly && renderKeyBlock("min-w-0 flex-1 space-y-2")}
+          {!keyIsReadonly && <div className="shrink-0">{removeButton}</div>}
+        </div>
+        {renderValueBlock("space-y-2")}
+      </div>
+    );
+  }
+
   return (
     <div
       className={cn("grid grid-cols-12 items-start gap-2", classNames)}
       style={style}
     >
-      {!keyIsReadonly && (
-        <div className={cn("col-span-12 space-y-2", keySpanClass)}>
-          {displayLabel && <Label htmlFor={keyId}>{keyLabel}</Label>}
-          {keyLocked ? (
-            <div
-              id={keyId}
-              className="flex items-center break-all text-sm text-primary-variant"
-            >
-              {label}
-            </div>
-          ) : (
-            <>
-              <Input
-                id={keyId}
-                name={keyId}
-                required={required}
-                value={keyValue}
-                placeholder={keyPlaceholder}
-                disabled={disabled || readonly}
-                onChange={(e) => setKeyValue(e.target.value)}
-                onBlur={!readonly ? commitKeyRename : undefined}
-                aria-invalid={keyError ? true : undefined}
-              />
-              {keyError && (
-                <p className="text-xs text-destructive">{keyError}</p>
-              )}
-            </>
-          )}
-        </div>
+      {!keyIsReadonly &&
+        renderKeyBlock(cn("col-span-12 space-y-2", keySpanClass))}
+      {renderValueBlock(
+        cn("col-span-12 space-y-2", !keyIsReadonly && valueSpanClass),
       )}
-      <div
-        className={cn(
-          "col-span-12 space-y-2",
-          !keyIsReadonly && valueSpanClass,
-        )}
-      >
-        {!keyIsReadonly && displayLabel && (
-          <Label htmlFor={id}>{valueLabel}</Label>
-        )}
-        <div className="min-w-0">{children}</div>
-      </div>
       {!keyIsReadonly && (
         <div className="col-span-12 flex items-center md:col-span-1 md:justify-center">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            onClick={onRemoveProperty}
-            disabled={disabled || readonly}
-            aria-label={removeLabel}
-            title={removeLabel}
-          >
-            <LuTrash2 className="h-4 w-4" />
-          </Button>
+          {removeButton}
         </div>
       )}
     </div>
