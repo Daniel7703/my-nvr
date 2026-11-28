@@ -26,6 +26,7 @@ import {
   buildActivityContextChoices,
   withActivityContextChoices,
   applyActivityContextFill,
+  resolveActivityContextPrompt,
   ActivityContextCatalogEntry,
 } from "./section-special-cases";
 import { getSectionValidation } from "../section-validations";
@@ -601,11 +602,22 @@ export function ConfigSection({
 
   // Selecting an activity scene fills the prompt field with the scene text, so
   // the built-in prompt catalog is needed before the change is committed.
-  const { data: activityContextCatalog } = useSWR<
-    ActivityContextCatalogEntry[]
-  >(sectionPath === "review" ? "genai/activity_contexts" : null, {
-    revalidateOnFocus: false,
-  });
+  const {
+    data: activityContextCatalog,
+    error: activityContextCatalogError,
+    isLoading: activityContextCatalogLoading,
+    mutate: mutateActivityContextCatalog,
+  } = useSWR<ActivityContextCatalogEntry[]>(
+    sectionPath === "review" ? "genai/activity_contexts" : null,
+    {
+      revalidateOnFocus: false,
+    },
+  );
+
+  const lastAutoFilledSceneRef = useRef<{
+    scene: string;
+    prompt: string;
+  } | null>(null);
 
   const [pendingSceneFill, setPendingSceneFill] = useState<{
     data: ConfigSectionData;
@@ -663,6 +675,10 @@ export function ConfigSection({
               }),
             );
           } else if (result.action === "fill") {
+            lastAutoFilledSceneRef.current = {
+              scene: result.scene,
+              prompt: result.prompt,
+            };
             nextInput = result.data;
           }
         }
@@ -715,6 +731,54 @@ export function ConfigSection({
     ],
   );
 
+  // The catalog can arrive after the user picks a scene. Fill the prompt then,
+  // but only while the field is still empty or still holds the value this
+  // effect wrote, so a user edit is never overwritten.
+  useEffect(() => {
+    if (sectionPath !== "review" || !activityContextCatalog) return;
+
+    const data = (pendingData ?? formData) as JsonObject | undefined;
+    if (!data) return;
+
+    const scene = get(data, "genai.activity_context");
+    if (typeof scene !== "string" || scene.length === 0) return;
+
+    const currentPrompt = get(data, "genai.activity_context_prompt");
+    const lastAutoFill = lastAutoFilledSceneRef.current;
+    const promptIsBlank =
+      typeof currentPrompt !== "string" || currentPrompt.trim().length === 0;
+    const isAutoFilled =
+      lastAutoFill?.scene === scene && currentPrompt === lastAutoFill.prompt;
+    if (!promptIsBlank && !isAutoFilled) return;
+
+    const resolution = resolveActivityContextPrompt(
+      scene,
+      get(data, "genai.activity_context_templates"),
+      activityContextCatalog,
+    );
+    if (resolution.status !== "ok") return;
+
+    if (currentPrompt === resolution.prompt) {
+      lastAutoFilledSceneRef.current = {
+        scene,
+        prompt: resolution.prompt,
+      };
+      return;
+    }
+
+    const next = cloneDeep(data) as JsonObject;
+    set(next, "genai.activity_context_prompt", resolution.prompt);
+    lastAutoFilledSceneRef.current = { scene, prompt: resolution.prompt };
+    skipSceneFillRef.current = true;
+    handleChange(next);
+  }, [
+    sectionPath,
+    activityContextCatalog,
+    pendingData,
+    formData,
+    handleChange,
+  ]);
+
   const resolveSceneFill = useCallback(
     (apply: boolean) => {
       const pending = pendingSceneFill;
@@ -725,6 +789,10 @@ export function ConfigSection({
       const next = cloneDeep(pending.data) as JsonObject;
       if (apply) {
         set(next, "genai.activity_context_prompt", pending.prompt);
+        lastAutoFilledSceneRef.current = {
+          scene: pending.scene,
+          prompt: pending.prompt,
+        };
       } else if (pending.previousScene === undefined) {
         unset(next, "genai.activity_context");
       } else {
@@ -1179,6 +1247,33 @@ export function ConfigSection({
   const sectionContent = (
     <div className="space-y-6">
       <ConfigMessageBanner messages={activeMessages} />
+      {sectionPath === "review" &&
+        activityContextCatalogLoading &&
+        !activityContextCatalog && (
+          <div className="flex items-center gap-2 rounded-md border border-secondary p-3 text-sm text-muted-foreground">
+            <ActivityIndicator size={16} />
+            {t("review.activitySceneFill.catalogLoading", {
+              ns: "views/settings",
+            })}
+          </div>
+        )}
+      {sectionPath === "review" && activityContextCatalogError && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-danger p-3 text-sm">
+          <span>
+            {t("review.activitySceneFill.catalogFailed", {
+              ns: "views/settings",
+            })}
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void mutateActivityContextCatalog()}
+          >
+            {t("button.retry", { ns: "common" })}
+          </Button>
+        </div>
+      )}
       <FieldMessagesContext.Provider value={activeFieldMessages}>
         <LiveFormDataContext.Provider
           value={(currentFormData as ConfigSectionData | null) ?? null}

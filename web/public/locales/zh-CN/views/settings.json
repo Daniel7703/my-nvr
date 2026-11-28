@@ -2038,7 +2038,9 @@
       "overwriteTitle": "替换活动上下文提示词？",
       "overwriteDescription": "所选场景自带提示词。用它替换当前内容后，无法从此对话框撤销。",
       "overwriteConfirm": "替换",
-      "overwriteCancel": "保留当前内容"
+      "overwriteCancel": "保留当前内容",
+      "catalogLoading": "正在加载活动场景…",
+      "catalogFailed": "无法加载活动场景，提示词可能不会自动填充。"
     },
     "activityPromptPolish": {
       "button": "润色",
@@ -2051,7 +2053,9 @@
       "failed": "润色失败：{{error}}",
       "rolesLoading": "正在加载模型信息…",
       "rolesFailed": "无法加载可用模型。",
-      "retry": "重试"
+      "retry": "重试",
+      "previewStale": "提示词在此结果生成后已修改，请重新润色后再应用。",
+      "timeout": "润色等待超时，请重试。"
     },
     "preferredLanguage": {
       "English": "英语 (English)",

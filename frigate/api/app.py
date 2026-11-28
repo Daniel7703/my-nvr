@@ -252,6 +252,9 @@ def _strip_markdown_fence(text: str) -> str:
     return inner.strip()
 
 
+GENAI_POLISH_TIMEOUT = 90.0
+
+
 @router.post(
     "/genai/polish",
     dependencies=[Depends(require_role(["admin"]))],
@@ -263,7 +266,7 @@ def _strip_markdown_fence(text: str) -> str:
         "it."
     ),
 )
-def genai_polish(request: Request, body: GenAIPolishBody):
+async def genai_polish(request: Request, body: GenAIPolishBody):
     text = body.text.strip()
     if not text:
         return JSONResponse(
@@ -303,10 +306,26 @@ def genai_polish(request: Request, body: GenAIPolishBody):
     ]
 
     try:
-        response = chat_client.chat_with_tools(
-            messages=messages,
-            tools=None,
-            tool_choice=None,
+        response = await asyncio.wait_for(
+            asyncio.to_thread(
+                chat_client.chat_with_tools,
+                messages=messages,
+                tools=None,
+                tool_choice=None,
+            ),
+            timeout=GENAI_POLISH_TIMEOUT,
+        )
+    except asyncio.TimeoutError:
+        logger.warning(
+            "GenAI polish request timed out after %.0f seconds",
+            GENAI_POLISH_TIMEOUT,
+        )
+        return JSONResponse(
+            status_code=504,
+            content={
+                "success": False,
+                "message": "GenAI prompt polish timed out",
+            },
         )
     except Exception:
         logger.exception("Failed to polish an activity context prompt")

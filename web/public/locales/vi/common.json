@@ -111,9 +111,6 @@
       "fi": "Suomi (Tiếng Phần Lan)",
       "da": "Dansk (Tiếng Đan Mạch)",
       "sk": "Slovenčina (Tiếng Slovakia)",
-      "withSystem": {
-        "label": "Theo hệ thống"
-      },
       "yue": "粵語 (Tiếng Quảng Đông)",
       "ca": "Català (Tiếng Catalan)",
       "th": "ไทย (Tiếng Thái)",
@@ -124,7 +121,15 @@
       "bg": "Български (Tiếng Bulgarian)",
       "gl": "Galego (Tiếng Galician)",
       "id": "Bahasa Indonesia (Tiếng Indonesian)",
-      "ur": "اردو (Tiếng Urdu)"
+      "ur": "اردو (Tiếng Urdu)",
+      "zhHant": "繁體中文 (Traditional Chinese)",
+      "hr": "Hrvatski (Croatian)",
+      "bs": "Bosanski (Bosnian)",
+      "srLatn": "Srpski (Serbian, Latin)",
+      "be": "Беларуская (Belarusian)",
+      "withSystem": {
+        "label": "Theo hệ thống"
+      }
     },
     "system": "Hệ thống",
     "systemMetrics": "Thông số hệ thống",

@@ -91,7 +91,8 @@
     "capturePreviewAlt": "摄像头抓拍预览",
     "livePreview": "实时画面",
     "liveStreamUnavailable": "实时画面不可用，抓拍将使用最新快照。",
-    "fallbackSnapshot": "当前画面来自最新快照，并非实时画面。"
+    "fallbackSnapshot": "当前画面来自最新快照，并非实时画面。",
+    "preparingLive": "正在准备实时画面…"
   },
   "renameFace": {
     "desc": "为 {{name}} 输入新的名称",

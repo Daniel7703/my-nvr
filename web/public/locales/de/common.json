@@ -145,9 +145,6 @@
     "configurationEditor": "Konfigurationseditor",
     "languages": "Sprachen",
     "language": {
-      "withSystem": {
-        "label": "Sprache der Systemeinstellungen verwenden"
-      },
       "en": "Englisch",
       "zhCN": "简体中文 (Vereinfachtes Chinesisch)",
       "fr": "Französisch",
@@ -190,7 +187,11 @@
       "hr": "Hrvatski (Kroatisch)",
       "bs": "Bosanski (Bosnisch)",
       "zhHant": "Traditional Chinese",
-      "be": "Беларуская (Belarussisch)"
+      "be": "Беларуская (Belarussisch)",
+      "srLatn": "Srpski (Serbian, Latin)",
+      "withSystem": {
+        "label": "Sprache der Systemeinstellungen verwenden"
+      }
     },
     "appearance": "Erscheinung",
     "theme": {

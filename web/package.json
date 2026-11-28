@@ -7,7 +7,7 @@
     "dev": "vite --host",
     "postinstall": "patch-package",
     "build": "tsc && vite build --base=/BASE_PATH/",
-    "lint": "eslint . && npm run e2e:lint",
+    "lint": "eslint . && npm run e2e:lint && npm run i18n:check-languages",
     "e2e:lint": "node e2e/scripts/lint-specs.mjs",
     "lint:fix": "eslint --fix .",
     "preview": "vite preview",

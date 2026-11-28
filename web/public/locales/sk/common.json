@@ -215,13 +215,14 @@
       "gl": "Galego (Galician)",
       "id": "Bahasa Indonesia (Indonesian)",
       "ur": "اردو (Urdu)",
-      "withSystem": {
-        "label": "Použiť systémové nastavenia pre jazyk"
-      },
       "hr": "Hrvatski (Croatian)",
       "be": "Bielorusky",
       "bs": "Bosniansky",
-      "zhHant": "Tradičná čínština"
+      "zhHant": "Tradičná čínština",
+      "srLatn": "Srpski (Serbian, Latin)",
+      "withSystem": {
+        "label": "Použiť systémové nastavenia pre jazyk"
+      }
     },
     "restart": "Reštartovať Frigate",
     "live": {

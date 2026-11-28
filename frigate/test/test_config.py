@@ -2532,6 +2532,28 @@ class TestActivityContextConfig(unittest.TestCase):
         # A custom prompt takes precedence, so the unknown name is not validated
         FrigateConfig(**config)
 
+    def test_whitespace_custom_prompt_does_not_bypass_validation(self):
+        config = deep_merge(
+            self.minimal,
+            {
+                "cameras": {
+                    "back": {
+                        "review": {
+                            "genai": {
+                                "activity_context": "indoor_offce",
+                                "activity_context_prompt": "   \n\t",
+                            }
+                        }
+                    }
+                }
+            },
+        )
+
+        with self.assertRaises(ValidationError) as context:
+            FrigateConfig(**config)
+
+        self.assertIn("indoor_offce", str(context.exception))
+
     def test_camera_template_drops_inherited_custom_prompt(self):
         config = deep_merge(
             self.minimal,

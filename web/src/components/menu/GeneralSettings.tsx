@@ -73,6 +73,7 @@ import axios from "axios";
 import { FrigateConfig } from "@/types/frigateConfig";
 import type { ProfilesApiResponse } from "@/types/profile";
 import { getProfileColor } from "@/utils/profileColors";
+import { getLanguageMenuKey } from "@/utils/languageUtil";
 import { Badge } from "@/components/ui/badge";
 import { useTranslation } from "react-i18next";
 import { supportedLanguageKeys } from "@/lib/const";
@@ -108,20 +109,10 @@ export default function GeneralSettings({
   // languages
 
   const languages = useMemo(() => {
-    // Handle language keys that aren't directly used for translation key
-    const specialKeyMap: { [key: string]: string } = {
-      "nb-NO": "nb",
-      "yue-Hant": "yue",
-      "zh-CN": "zhCN",
-      "zh-Hant": "zhHant",
-      "pt-BR": "ptBR",
-      "sr-Latn": "srLatn",
-    };
-
     return supportedLanguageKeys.map((key) => {
       return {
         code: key,
-        label: t(`menu.language.${specialKeyMap[key] || key}`),
+        label: t(`menu.language.${getLanguageMenuKey(key)}`),
       };
     });
   }, [t]);
@@ -225,6 +216,7 @@ export default function GeneralSettings({
           <Tooltip>
             <TooltipTrigger asChild>
               <div
+                data-testid="settings-menu-trigger"
                 className={cn(
                   "flex flex-col items-center justify-center",
                   isDesktop

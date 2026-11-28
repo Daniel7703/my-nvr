@@ -312,7 +312,14 @@ test.describe("object caption polish chat role states @medium", () => {
 
 test.describe("object caption polish namespace wiring @medium", () => {
   test("reads the namespace from ui:options instead of hardcoding it", async () => {
-    const source = readFileSync(
+    const helper = readFileSync(
+      resolve(
+        __dirname,
+        "../../../src/components/config-form/theme/polishNamespace.ts",
+      ),
+      "utf-8",
+    );
+    const widget = readFileSync(
       resolve(
         __dirname,
         "../../../src/components/config-form/theme/widgets/ActivityPromptTextareaWidget.tsx",
@@ -320,9 +327,14 @@ test.describe("object caption polish namespace wiring @medium", () => {
       "utf-8",
     );
 
-    expect(source).toContain("polishI18nNamespace");
-    expect(source).toContain("? options.polishI18nNamespace");
-    expect(source).toContain(': "views/settings"');
-    expect(source).not.toContain('ns: "views/settings"');
+    // The namespace resolution lives in a pure helper so it can be asserted
+    // without mounting the widget: explicit options win, otherwise the
+    // settings namespace is the fallback.
+    expect(helper).toContain("export function resolvePolishNamespace(");
+    expect(helper).toContain('typeof options.polishI18nNamespace === "string"');
+    expect(helper).toContain("? options.polishI18nNamespace");
+    expect(helper).toContain(': "views/settings"');
+    expect(widget).toContain("resolvePolishNamespace(options)");
+    expect(widget).not.toContain('ns: "views/settings"');
   });
 });

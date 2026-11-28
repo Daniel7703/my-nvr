@@ -283,3 +283,5 @@ Frigate uses [Weblate](https://weblate.org) to manage translations of the Web UI
 https://hosted.weblate.org/projects/frigate-nvr/
 
 When translating, maintain the existing key structure while translating only the values. Ensure your translations maintain proper formatting, including any placeholder variables (like `{{example}}`).
+
+The language switcher labels every supported language through the shared mapping in `web/src/lib/preferredLanguages.json`. Run `npm run i18n:check-languages` (also part of `npm run lint`) after changing the supported language list or the menu translations. The check requires a `menu.language` entry for every supported language in that language's own `common.json`. If a translation is not available yet, adding the English label is acceptable, and the check will keep reporting the gap. The settings page labels under `review.preferredLanguage` may fall back to English for languages other than English and Simplified Chinese; the check reports which languages use that fallback without failing.

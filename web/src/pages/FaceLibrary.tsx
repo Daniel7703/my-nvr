@@ -440,8 +440,13 @@ export default function FaceLibrary() {
               onClick={() =>
                 setDeleteDialogOpen({ name: pageToggle, ids: selectedFaces })
               }
+              aria-label={t("button.deleteFaceAttempts")}
+              title={t("button.deleteFaceAttempts")}
             >
-              <LuTrash2 className="size-7 rounded-md p-1 text-secondary-foreground" />
+              <LuTrash2
+                aria-hidden="true"
+                className="size-7 rounded-md p-1 text-secondary-foreground"
+              />
               {isDesktop && t("button.deleteFaceAttempts")}
             </Button>
           </div>
@@ -668,8 +673,13 @@ function LibrarySelector({
                         e.stopPropagation();
                         setRenameFace(face);
                       }}
+                      aria-label={t("button.renameFace")}
+                      title={t("button.renameFace")}
                     >
-                      <LuPencil className="size-4 text-primary" />
+                      <LuPencil
+                        aria-hidden="true"
+                        className="size-4 text-primary"
+                      />
                     </Button>
                   </TooltipTrigger>
                   <TooltipPortal>
@@ -686,8 +696,13 @@ function LibrarySelector({
                         e.stopPropagation();
                         setConfirmDelete(face);
                       }}
+                      aria-label={t("button.deleteFace")}
+                      title={t("button.deleteFace")}
                     >
-                      <LuTrash2 className="size-4 text-destructive" />
+                      <LuTrash2
+                        aria-hidden="true"
+                        className="size-4 text-destructive"
+                      />
                     </Button>
                   </TooltipTrigger>
                   <TooltipPortal>

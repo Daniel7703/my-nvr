@@ -16,16 +16,34 @@ export type SnapshotResult =
       error: string;
     };
 
+export const SNAPSHOT_TIMEOUT_MS = 10_000;
+
 export async function fetchCameraSnapshot(
   name: string,
+  signal?: AbortSignal,
 ): Promise<SnapshotResult> {
-  try {
-    const url = `${baseUrl}api/${encodeURIComponent(name)}/latest.jpg`;
+  const url = `${baseUrl}api/${encodeURIComponent(name)}/latest.jpg`;
+  const controller = new AbortController();
+  let timedOut = false;
 
+  const abortFromCaller = () => controller.abort();
+  if (signal?.aborted) {
+    controller.abort();
+  } else {
+    signal?.addEventListener("abort", abortFromCaller, { once: true });
+  }
+
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, SNAPSHOT_TIMEOUT_MS);
+
+  try {
     const response = await fetch(url, {
       method: "GET",
       cache: "no-store",
       credentials: "same-origin",
+      signal: controller.signal,
     });
 
     if (!response.ok) {
@@ -56,10 +74,19 @@ export async function fetchCameraSnapshot(
       },
     };
   } catch (error) {
+    if (timedOut) {
+      return { success: false, error: "Snapshot request timed out" };
+    }
+    if (signal?.aborted) {
+      return { success: false, error: "Snapshot request was cancelled" };
+    }
     return {
       success: false,
       error: error instanceof Error ? error.message : "Unknown error occurred",
     };
+  } finally {
+    clearTimeout(timeout);
+    signal?.removeEventListener("abort", abortFromCaller);
   }
 }
 

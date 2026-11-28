@@ -37,7 +37,8 @@
     "capturePreviewAlt": "Camera snapshot preview",
     "livePreview": "Live preview",
     "liveStreamUnavailable": "Live preview is unavailable. Capture will use the latest snapshot.",
-    "fallbackSnapshot": "Captured from the latest snapshot, not the live view."
+    "fallbackSnapshot": "Captured from the latest snapshot, not the live view.",
+    "preparingLive": "Preparing the live view..."
   },
   "train": {
     "title": "Recent Recognitions",

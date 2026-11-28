@@ -96,9 +96,6 @@
     "export": "Exportă",
     "language": {
       "ca": "Català (Catalană)",
-      "withSystem": {
-        "label": "Utilizează setările de limbă ale sistemului"
-      },
       "ja": "日本語 (Japoneză)",
       "fa": "فارسی (Persiană)",
       "pl": "Polski (Poloneză)",
@@ -140,7 +137,11 @@
       "hr": "Hrvatski (Croată)",
       "bs": "Bosanski (Bosniacă)",
       "zhHant": "繁體中文 (Chineză tradițională)",
-      "be": "Беларуская (Bielorusă)"
+      "be": "Беларуская (Bielorusă)",
+      "srLatn": "Srpski (Serbian, Latin)",
+      "withSystem": {
+        "label": "Utilizează setările de limbă ale sistemului"
+      }
     },
     "theme": {
       "default": "Implicit",

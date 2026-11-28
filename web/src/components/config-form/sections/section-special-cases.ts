@@ -232,9 +232,15 @@ export type ActivityContextCatalogEntry = {
 
 export type ActivityContextFillResult =
   | { action: "keep" }
+  | { action: "unavailable"; scene: string }
   | { action: "missing"; scene: string }
   | { action: "fill"; data: JsonObject; scene: string; prompt: string }
   | { action: "confirm"; data: JsonObject; scene: string; prompt: string };
+
+export type ActivityContextResolution =
+  | { status: "ok"; prompt: string }
+  | { status: "catalog-unavailable" }
+  | { status: "missing" };
 
 const isBlankPrompt = (value: unknown) =>
   typeof value !== "string" || value.trim().length === 0;
@@ -247,19 +253,22 @@ export function resolveActivityContextPrompt(
   name: unknown,
   templates: unknown,
   catalog: ActivityContextCatalogEntry[] | undefined,
-): string | undefined {
-  if (typeof name !== "string" || name.length === 0) return undefined;
+): ActivityContextResolution {
+  if (typeof name !== "string" || name.length === 0) {
+    return { status: "missing" };
+  }
 
   const builtIn = catalog?.find((entry) => entry.name === name);
-  const prompt = builtIn?.prompt
-    ? builtIn.prompt
-    : isJsonObject(templates)
-      ? templates[name]
-      : undefined;
+  const customPrompt = isJsonObject(templates) ? templates[name] : undefined;
+  const prompt = builtIn?.prompt ? builtIn.prompt : customPrompt;
 
-  return typeof prompt === "string" && prompt.trim().length > 0
-    ? prompt
-    : undefined;
+  if (typeof prompt === "string" && prompt.trim().length > 0) {
+    return { status: "ok", prompt };
+  }
+
+  return catalog === undefined
+    ? { status: "catalog-unavailable" }
+    : { status: "missing" };
 }
 
 /**
@@ -285,14 +294,20 @@ export function applyActivityContextFill(
     return { action: "keep" };
   }
 
-  const prompt = resolveActivityContextPrompt(
+  const resolution = resolveActivityContextPrompt(
     nextScene,
     get(nextData, "genai.activity_context_templates"),
     catalog,
   );
 
-  if (!prompt) return { action: "missing", scene: nextScene };
+  if (resolution.status === "catalog-unavailable") {
+    return { action: "unavailable", scene: nextScene };
+  }
+  if (resolution.status === "missing") {
+    return { action: "missing", scene: nextScene };
+  }
 
+  const { prompt } = resolution;
   if (!isBlankPrompt(get(previousData, "genai.activity_context_prompt"))) {
     return { action: "confirm", data: nextData, scene: nextScene, prompt };
   }

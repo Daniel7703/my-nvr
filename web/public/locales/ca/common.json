@@ -25,9 +25,6 @@
       "pt": "Português (Portuguès)",
       "ja": "日本語 (Japonès)",
       "es": "Español (Espanyol)",
-      "withSystem": {
-        "label": "Utilitzeu la configuració del sistema per a l'idioma"
-      },
       "tr": "Türkçe (Turc)",
       "it": "Italiano (Italià)",
       "he": "עברית (Hebreu)",
@@ -52,7 +49,11 @@
       "hr": "Hrvatski (croat)",
       "bs": "Bosanski (Bosni)",
       "zhHant": "繁體中文 (Xinès Tradicional)",
-      "be": "Беларуская (belarús)"
+      "be": "Беларуская (belarús)",
+      "srLatn": "Srpski (Serbian, Latin)",
+      "withSystem": {
+        "label": "Utilitzeu la configuració del sistema per a l'idioma"
+      }
     },
     "system": "Sistema",
     "systemMetrics": "Salut i Mètriques",

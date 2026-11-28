@@ -154,16 +154,20 @@
       "sr": "Srbska (Српски)",
       "sl": "Slovenščina",
       "bg": "Bolgarščina (Български)",
-      "withSystem": {
-        "label": "Uporabi sistemske nastavitve za jezik"
-      },
       "ptBR": "Brazilsko portugalsko (Português brasileiro)",
       "ca": "Katalonščina (Català)",
       "lt": "Litovščina (Lietuvių)",
       "gl": "Galicijščina (Galego)",
       "id": "Indonezijščina (Bahasa Indonesia)",
       "ur": "Urdu (اردو)",
-      "hr": "Hrvaščina (Hrvatski)"
+      "hr": "Hrvaščina (Hrvatski)",
+      "zhHant": "繁體中文 (Traditional Chinese)",
+      "bs": "Bosanski (Bosnian)",
+      "srLatn": "Srpski (Serbian, Latin)",
+      "be": "Беларуская (Belarusian)",
+      "withSystem": {
+        "label": "Uporabi sistemske nastavitve za jezik"
+      }
     },
     "appearance": "Videz",
     "darkMode": {

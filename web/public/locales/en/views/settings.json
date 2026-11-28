@@ -1998,7 +1998,9 @@
       "overwriteTitle": "Replace the activity context prompt?",
       "overwriteDescription": "The selected scene has its own prompt. Replacing the current text with it cannot be undone from this dialog.",
       "overwriteConfirm": "Replace",
-      "overwriteCancel": "Keep current"
+      "overwriteCancel": "Keep current",
+      "catalogLoading": "Loading activity scenes...",
+      "catalogFailed": "Could not load activity scenes. Prompts may not fill automatically."
     },
     "activityPromptPolish": {
       "button": "Polish",
@@ -2011,7 +2013,9 @@
       "failed": "Could not polish the prompt: {{error}}",
       "rolesLoading": "Loading model information...",
       "rolesFailed": "Could not load the available models.",
-      "retry": "Retry"
+      "retry": "Retry",
+      "previewStale": "The prompt changed after this result was generated. Polish again to apply it.",
+      "timeout": "Polishing took too long. Please try again."
     },
     "preferredLanguage": {
       "English": "English (English)",

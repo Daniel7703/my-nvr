@@ -189,9 +189,6 @@
       "yue": "粵語 (粵語)",
       "th": "ไทย (泰文)",
       "ca": "Català (加泰隆尼亞文)",
-      "withSystem": {
-        "label": "使用系統語言設定"
-      },
       "ptBR": "Português brasileiro (巴西葡萄牙文)",
       "sr": "Српски (塞爾維亞文)",
       "sl": "Slovenščina (斯洛維尼亞文)",
@@ -203,7 +200,11 @@
       "hr": "Hrvatski（克羅埃西亞語）",
       "bs": "Bosanski (波士尼亞語)",
       "zhHant": "繁體中文 (繁體中文)",
-      "be": "Беларуская (白俄羅斯語)"
+      "be": "Беларуская (白俄羅斯語)",
+      "srLatn": "Srpski (Serbian, Latin)",
+      "withSystem": {
+        "label": "使用系統語言設定"
+      }
     },
     "appearance": "外觀",
     "darkMode": {

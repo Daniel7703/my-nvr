@@ -1,5 +1,6 @@
 """Tests for the GenAI prompt polish endpoint."""
 
+import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -9,15 +10,18 @@ from frigate.test.http_api.base_http_test import AuthTestClient, BaseTestHttp
 
 
 class FakeChatClient:
-    def __init__(self, content=None, error=None):
+    def __init__(self, content=None, error=None, delay=0):
         self.content = content
         self.error = error
+        self.delay = delay
         self.calls = []
 
     def chat_with_tools(self, messages, tools=None, tool_choice="auto", **kwargs):
         self.calls.append(
             {"messages": messages, "tools": tools, "tool_choice": tool_choice}
         )
+        if self.delay:
+            time.sleep(self.delay)
         if self.error is not None:
             raise self.error
         return {"content": self.content, "reasoning": None, "tool_calls": None}
@@ -114,6 +118,18 @@ class TestHttpGenAIPolish(BaseTestHttp):
         self.assertEqual(
             response.json()["markdown"], "## Normal\n\n- a person walks by"
         )
+
+    def test_stalled_provider_returns_a_gateway_timeout(self):
+        self.use_chat_client(FakeChatClient("unused", delay=0.2))
+
+        with (
+            patch("frigate.api.app.GENAI_POLISH_TIMEOUT", 0.05),
+            self.client() as client,
+        ):
+            response = client.post("/genai/polish", json={"text": "normal: person"})
+
+        self.assertEqual(response.status_code, 504)
+        self.assertIn("timed out", response.json()["message"])
 
     def test_provider_failure_is_a_bad_gateway(self):
         self.use_chat_client(FakeChatClient(error=RuntimeError("upstream down")))

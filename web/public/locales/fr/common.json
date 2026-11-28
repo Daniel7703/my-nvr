@@ -143,9 +143,6 @@
     "configuration": "Configuration",
     "language": {
       "en": "English (Anglais)",
-      "withSystem": {
-        "label": "Utiliser les paramètres système pour la langue"
-      },
       "zhCN": "简体中文 (Chinois simplifié)",
       "hi": "हिन्दी (Hindi)",
       "fr": "Français (Français)",
@@ -187,7 +184,11 @@
       "hr": "Hrvatski (Croate)",
       "bs": "Bosanski (Bosnien)",
       "zhHant": "繁體中文 (chinois traditionnel)",
-      "be": "Bielorusse"
+      "be": "Bielorusse",
+      "srLatn": "Srpski (Serbian, Latin)",
+      "withSystem": {
+        "label": "Utiliser les paramètres système pour la langue"
+      }
     },
     "appearance": "Apparence",
     "darkMode": {

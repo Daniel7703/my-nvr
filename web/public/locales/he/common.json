@@ -191,9 +191,6 @@
       "hu": "⁨Magyar (הונגרית)",
       "fi": "Suomi (פינית)",
       "da": "Dansk (דנית)",
-      "withSystem": {
-        "label": "השתמש בהגדרות המערכת עבור השפה"
-      },
       "sk": "Slovenčina (סלובקית)",
       "th": "ไทย (תאילנדית)",
       "zhCN": "简体中文 (סינית מפושטת)",
@@ -215,7 +212,11 @@
       "zhHant": "繁體中文 (סינית מסורתית)",
       "be": "Беларуская (בלארוסית)",
       "hr": "Hrvatski (קרואטית)",
-      "bs": "Bosanski (בוסנית)"
+      "bs": "Bosanski (בוסנית)",
+      "srLatn": "Srpski (Serbian, Latin)",
+      "withSystem": {
+        "label": "השתמש בהגדרות המערכת עבור השפה"
+      }
     },
     "appearance": "מראה",
     "darkMode": {

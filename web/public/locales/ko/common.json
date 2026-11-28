@@ -139,13 +139,14 @@
       "gl": "Galego (갈리시아어)",
       "id": "Bahasa Indonesia (인도네시아어)",
       "ur": "اردو (우르두어)",
-      "withSystem": {
-        "label": "시스템 언어 설정 사용"
-      },
       "hr": "Hrvatski (크로아티아어)",
       "zhHant": "繁體中文 (중국어 번체)",
       "be": "Беларуская (벨라루스어)",
-      "bs": "Bosanski (보스니아어)"
+      "bs": "Bosanski (보스니아어)",
+      "srLatn": "Srpski (Serbian, Latin)",
+      "withSystem": {
+        "label": "시스템 언어 설정 사용"
+      }
     },
     "appearance": "화면 설정",
     "darkMode": {

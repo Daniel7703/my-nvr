@@ -105,9 +105,6 @@
     "language": {
       "en": "English (Inglés)",
       "zhCN": "简体中文 (Chino simplificado)",
-      "withSystem": {
-        "label": "Usar los ajustes del sistema para el idioma"
-      },
       "ru": "Русский (Ruso)",
       "de": "Deutsch (Alemán)",
       "ja": "日本語 (Japonés)",
@@ -148,7 +145,11 @@
       "hr": "Hrvatski (Croata)",
       "bs": "Bosanski (Bosnio)",
       "zhHant": "繁體中文 (Chino Tradicional)",
-      "be": "Bielorruso"
+      "be": "Bielorruso",
+      "srLatn": "Srpski (Serbian, Latin)",
+      "withSystem": {
+        "label": "Usar los ajustes del sistema para el idioma"
+      }
     },
     "appearance": "Apariencia",
     "darkMode": {

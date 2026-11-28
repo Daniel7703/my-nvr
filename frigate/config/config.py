@@ -1430,7 +1430,7 @@ class FrigateConfig(FrigateBaseModel):
         for cam_name, cam_config in self.cameras.items():
             genai_config = cam_config.review.genai
 
-            if genai_config.activity_context_prompt:
+            if (genai_config.activity_context_prompt or "").strip():
                 continue
 
             activity_context = resolve_activity_context(

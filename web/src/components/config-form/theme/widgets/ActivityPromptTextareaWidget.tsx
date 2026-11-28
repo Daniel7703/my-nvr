@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 import type { GenAIRolesResponse } from "@/types/chat";
 import ActivityIndicator from "@/components/indicators/activity-indicator";
 import { getPreferredLanguageName } from "@/utils/languageUtil";
+import { resolvePolishNamespace } from "../polishNamespace";
 import { TextareaWidget } from "./TextareaWidget";
 
 type PolishResponse = {
@@ -65,11 +66,7 @@ export function ActivityPromptTextareaWidget(props: WidgetProps) {
       : "review.activityPromptPolish";
   // The settings page is the default owner of the polish copy. Other screens
   // can reuse the widget by pointing at their own namespace.
-  const polishNamespace =
-    typeof options.polishI18nNamespace === "string" &&
-    options.polishI18nNamespace
-      ? options.polishI18nNamespace
-      : "views/settings";
+  const polishNamespace = resolvePolishNamespace(options);
   const polishPromptType =
     options.polishPromptType === "object_caption"
       ? "object_caption"
@@ -86,11 +83,18 @@ export function ActivityPromptTextareaWidget(props: WidgetProps) {
 
   const [isPolishing, setIsPolishing] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
+  const [previewSourceText, setPreviewSourceText] = useState<string | null>(
+    null,
+  );
 
   const hasChatRole = Boolean(genaiRoles?.chat);
   const rolesFailed = Boolean(genaiRolesError);
   const text = typeof value === "string" ? value : "";
   const isEditable = !disabled && !readonly;
+  const previewIsStale =
+    preview !== null &&
+    previewSourceText !== null &&
+    previewSourceText !== text;
 
   const polish = async () => {
     if (isPolishing) return;
@@ -117,29 +121,40 @@ export function ActivityPromptTextareaWidget(props: WidgetProps) {
       return;
     }
 
+    const sourceText = text;
+    setPreview(null);
+    setPreviewSourceText(null);
     setIsPolishing(true);
     try {
       const response = await axios.post<PolishResponse>("genai/polish", {
-        text,
+        text: sourceText,
         language: getPreferredLanguageName(i18n.language),
         prompt_type: polishPromptType,
       });
       const markdown = response.data?.markdown;
       if (!markdown) throw new Error("empty response");
       setPreview(markdown);
+      setPreviewSourceText(sourceText);
     } catch (error) {
-      const message =
-        axios.isAxiosError(error) && error.response?.data?.message
-          ? error.response.data.message
-          : error instanceof Error
-            ? error.message
-            : "Unknown error";
-      toast.error(
-        t(`${polishPrefix}.failed`, {
-          ns: polishNamespace,
-          error: message,
-        }),
-      );
+      const isTimeout =
+        axios.isAxiosError(error) &&
+        (error.code === "ECONNABORTED" || error.response?.status === 504);
+      if (isTimeout) {
+        toast.error(t(`${polishPrefix}.timeout`, { ns: polishNamespace }));
+      } else {
+        const message =
+          axios.isAxiosError(error) && error.response?.data?.message
+            ? error.response.data.message
+            : error instanceof Error
+              ? error.message
+              : "Unknown error";
+        toast.error(
+          t(`${polishPrefix}.failed`, {
+            ns: polishNamespace,
+            error: message,
+          }),
+        );
+      }
     } finally {
       setIsPolishing(false);
     }
@@ -193,6 +208,13 @@ export function ActivityPromptTextareaWidget(props: WidgetProps) {
               ns: polishNamespace,
             })}
           </div>
+          {previewIsStale && (
+            <div className="rounded-md bg-unsaved/20 p-2 text-xs text-foreground">
+              {t(`${polishPrefix}.previewStale`, {
+                ns: polishNamespace,
+              })}
+            </div>
+          )}
           <div
             className={cn(
               "max-h-80 space-y-1 overflow-auto rounded-md bg-background p-3",
@@ -210,7 +232,10 @@ export function ActivityPromptTextareaWidget(props: WidgetProps) {
               type="button"
               variant="ghost"
               size="sm"
-              onClick={() => setPreview(null)}
+              onClick={() => {
+                setPreview(null);
+                setPreviewSourceText(null);
+              }}
             >
               {t(`${polishPrefix}.cancel`, {
                 ns: polishNamespace,
@@ -220,9 +245,12 @@ export function ActivityPromptTextareaWidget(props: WidgetProps) {
               type="button"
               size="sm"
               className="bg-selected text-white hover:bg-selected/90"
+              disabled={previewIsStale}
               onClick={() => {
+                if (previewIsStale) return;
                 onChange(preview);
                 setPreview(null);
+                setPreviewSourceText(null);
               }}
             >
               {t(`${polishPrefix}.apply`, { ns: polishNamespace })}

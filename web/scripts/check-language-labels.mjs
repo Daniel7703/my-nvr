@@ -27,6 +27,7 @@ function supportedCodes() {
 const languages = readJson("src/lib/preferredLanguages.json");
 const codes = supportedCodes();
 const errors = [];
+const fallbackLanguages = [];
 
 const mappedCodes = languages.map((language) => language.code);
 const missingMappings = codes.filter((code) => !mappedCodes.includes(code));
@@ -41,37 +42,81 @@ for (const code of extraMappings) {
   );
 }
 
-for (const locale of ["en", "zh-CN"]) {
-  const menuLanguage = readJson(`public/locales/${locale}/common.json`).menu
-    ?.language;
-  const preferredLanguage = readJson(
-    `public/locales/${locale}/views/settings.json`,
-  ).review?.preferredLanguage;
+function isLabel(value) {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+// Every supported language must provide its own menu labels. A missing key
+// silently falls back to English, mixing languages in the switcher.
+for (const code of codes) {
+  const path = `public/locales/${code}/common.json`;
+  const menuLanguage = readJson(path).menu?.language;
 
   if (!menuLanguage) {
-    errors.push(
-      `public/locales/${locale}/common.json is missing menu.language`,
-    );
+    errors.push(`${path} is missing menu.language`);
+    continue;
   }
-  if (!preferredLanguage) {
-    errors.push(
-      `public/locales/${locale}/views/settings.json is missing review.preferredLanguage`,
-    );
-  }
-  if (!menuLanguage || !preferredLanguage) continue;
 
-  for (const { code, menuKey, name } of languages) {
-    if (!(menuKey in menuLanguage)) {
+  for (const language of languages) {
+    if (!isLabel(menuLanguage[language.menuKey])) {
       errors.push(
-        `${locale}: menu.language is missing key "${menuKey}" (language "${code}")`,
-      );
-    }
-    if (!(name in preferredLanguage)) {
-      errors.push(
-        `${locale}: review.preferredLanguage is missing label "${name}" (language "${code}")`,
+        `${path}: menu.language is missing key "${language.menuKey}" (language "${language.code}")`,
       );
     }
   }
+
+  // The settings page may fall back to English names, but the fallback has to
+  // be reported instead of silently passing.
+  if (code !== "en" && code !== "zh-CN") {
+    const preferredLanguage = readJson(
+      `public/locales/${code}/views/settings.json`,
+    ).review?.preferredLanguage;
+
+    if (!preferredLanguage) {
+      fallbackLanguages.push(`${code} (missing review.preferredLanguage)`);
+      continue;
+    }
+
+    const missing = languages
+      .filter((language) => !isLabel(preferredLanguage[language.name]))
+      .map((language) => language.name);
+
+    if (missing.length > 0) {
+      fallbackLanguages.push(`${code} (${missing.length}/${languages.length})`);
+    }
+  }
+}
+
+// The full set of settings labels is only required for the two curated
+// locales; other languages keep the English fallback on purpose.
+for (const locale of ["en", "zh-CN"]) {
+  const path = `public/locales/${locale}/views/settings.json`;
+  const preferredLanguage = readJson(path).review?.preferredLanguage;
+
+  if (!preferredLanguage) {
+    errors.push(`${path} is missing review.preferredLanguage`);
+    continue;
+  }
+
+  for (const { name, code } of languages) {
+    if (!isLabel(preferredLanguage[name])) {
+      errors.push(
+        `${path}: review.preferredLanguage is missing label "${name}" (language "${code}")`,
+      );
+    }
+  }
+}
+
+// The switcher must resolve keys through the shared mapping instead of
+// keeping a second, drifting table inside the component.
+const switcherPath = "src/components/menu/GeneralSettings.tsx";
+const switcherSource = readFileSync(join(webRoot, switcherPath), "utf8");
+
+if (!switcherSource.includes("getLanguageMenuKey")) {
+  errors.push(`${switcherPath} must use getLanguageMenuKey from languageUtil`);
+}
+if (switcherSource.includes("specialKeyMap")) {
+  errors.push(`${switcherPath} must not define a local specialKeyMap`);
 }
 
 if (errors.length > 0) {
@@ -79,6 +124,11 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
+const fallbackNote =
+  fallbackLanguages.length > 0
+    ? `; ${fallbackLanguages.length} languages use the English review.preferredLanguage fallback: ${fallbackLanguages.join(", ")}`
+    : "";
+
 console.log(
-  `i18n:check-languages: ${languages.length} languages aligned (codes, menu keys, labels)`,
+  `i18n:check-languages: ${languages.length} languages aligned (codes, menu keys, labels)${fallbackNote}`,
 );

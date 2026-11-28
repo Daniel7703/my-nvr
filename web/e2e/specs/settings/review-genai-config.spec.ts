@@ -175,3 +175,125 @@ test.describe("review GenAI config labels @medium", () => {
       .toBe("Simplified Chinese");
   });
 });
+
+test.describe("review GenAI activity scene fill @medium", () => {
+  const CATALOG = [
+    {
+      name: "residential_exterior",
+      title: "Residential exterior",
+      description: "",
+      prompt: "RESIDENTIAL PROMPT",
+      concerns: [],
+    },
+    {
+      name: "indoor_office",
+      title: "Indoor office",
+      description: "",
+      prompt: "OFFICE PROMPT",
+      concerns: [],
+    },
+  ];
+
+  test("waits for a delayed catalog instead of reporting a missing scene", async ({
+    frigateApp,
+  }) => {
+    let releaseCatalog = () => {};
+    const catalogReady = new Promise<void>((resolve) => {
+      releaseCatalog = resolve;
+    });
+
+    await frigateApp.page.route(
+      "**/api/genai/activity_contexts",
+      async (route) => {
+        await catalogReady;
+        await route.fulfill({ json: CATALOG });
+      },
+    );
+    await installRoutes(frigateApp.page, {
+      activity_context: "residential_exterior",
+      activity_context_prompt: "",
+    });
+    await openGenaiSection(frigateApp.page);
+
+    await test.step("loading banner", async () => {
+      await expect(
+        frigateApp.page.getByText("Loading activity scenes..."),
+      ).toBeVisible();
+    });
+
+    const scene = frigateApp.page.locator("#root_genai_activity_context");
+    await test.step("select scene", async () => {
+      await scene.click();
+      const officeOption = frigateApp.page.getByRole("option", {
+        name: "Indoor office",
+      });
+      await expect(officeOption).toBeVisible();
+      // Radix keeps the portaled option animating, so a regular actionability
+      // check never settles. Force the click at the option center.
+      await officeOption.click({ force: true });
+      await expect(scene).toContainText("Indoor office");
+    });
+
+    await test.step("no missing warning", async () => {
+      await expect(
+        frigateApp.page.getByText(/No prompt is defined for/),
+      ).toHaveCount(0);
+    });
+
+    releaseCatalog();
+
+    await test.step("autofill", async () => {
+      await expect(
+        frigateApp.page.locator("#root_genai_activity_context_prompt"),
+      ).toHaveValue("OFFICE PROMPT");
+    });
+  });
+
+  test("reports a polish timeout and lets the user retry", async ({
+    frigateApp,
+  }) => {
+    await frigateApp.page.route("**/api/genai/roles", (route) =>
+      route.fulfill({
+        json: {
+          chat: { name: "chat", model: "gpt-4o", context_size: 32000 },
+        },
+      }),
+    );
+
+    let attempts = 0;
+    await frigateApp.page.route("**/api/genai/polish", async (route) => {
+      attempts += 1;
+      if (attempts === 1) {
+        await route.fulfill({
+          status: 504,
+          json: { success: false, message: "GenAI prompt polish timed out" },
+        });
+        return;
+      }
+      await route.fulfill({
+        json: { success: true, markdown: "## Normal\n\n- a person walks by" },
+      });
+    });
+
+    await installRoutes(frigateApp.page, {
+      activity_context_prompt: "normal: person walks by",
+    });
+    await openGenaiSection(frigateApp.page);
+
+    const polish = frigateApp.page.getByRole("button", {
+      name: "Polish",
+      exact: true,
+    });
+    await expect(polish).toBeEnabled();
+    await polish.click();
+
+    await expect(
+      frigateApp.page.getByText("Polishing took too long. Please try again."),
+    ).toBeVisible();
+
+    await polish.click();
+    await expect(frigateApp.page.getByText("Polished prompt")).toBeVisible();
+    await expect(frigateApp.page.getByText("a person walks by")).toBeVisible();
+    expect(attempts).toBe(2);
+  });
+});

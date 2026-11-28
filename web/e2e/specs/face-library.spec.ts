@@ -6,6 +6,9 @@
  * library selector.
  */
 
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { type Locator, type Page } from "@playwright/test";
 import { test, expect, type FrigateApp } from "../fixtures/frigate-test";
 import {
@@ -18,6 +21,7 @@ import {
   waitForBodyInteractive,
 } from "../helpers/overlay-interaction";
 
+const __dirname = dirname(fileURLToPath(import.meta.url));
 const GROUPED_EVENT_ID = "1775487131.3863528-abc123";
 
 function groupedFacesMock() {
@@ -187,11 +191,9 @@ test.describe("Face Library — delete flow (desktop) @high", () => {
     await expect(aliceRow).toBeVisible({ timeout: 5_000 });
     // Hover first to make hover-only opacity-0 buttons visible.
     await aliceRow.hover();
-    // The icon buttons have no aria-label or title. The row renders exactly
-    // two buttons in fixed source order: [0] LuPencil (rename), [1] LuTrash2
-    // (delete). This order is determined by FaceLibrary.tsx and is stable.
-    const trashBtn = aliceRow.locator("button").nth(1);
-    await trashBtn.click();
+    await aliceRow
+      .getByRole("button", { name: "Delete Face", exact: true })
+      .click();
 
     // The delete confirmation is a Dialog (not AlertDialog) in this flow.
     const dialog = frigateApp.page.getByRole("dialog");
@@ -241,11 +243,9 @@ test.describe("Face Library — rename flow (desktop) @high", () => {
       .first();
     await expect(aliceRow).toBeVisible({ timeout: 5_000 });
     await aliceRow.hover();
-    // The icon buttons have no aria-label or title. The row renders exactly
-    // two buttons in fixed source order: [0] LuPencil (rename), [1] LuTrash2
-    // (delete). This order is determined by FaceLibrary.tsx and is stable.
-    const pencilBtn = aliceRow.locator("button").nth(0);
-    await pencilBtn.click();
+    await aliceRow
+      .getByRole("button", { name: "Rename Face", exact: true })
+      .click();
 
     // TextEntryDialog — fill the input and confirm.
     const dialog = frigateApp.page.getByRole("dialog");
@@ -787,5 +787,133 @@ test.describe("Face Library — mobile @high @mobile", () => {
     await expect(menu).not.toBeVisible({ timeout: 3_000 });
     await waitForBodyInteractive(frigateApp.page);
     await expectBodyInteractive(frigateApp.page);
+  });
+});
+
+test.describe("Face Library — action button names @high", () => {
+  test("collection rename and delete icons expose localized names", async ({
+    frigateApp,
+  }) => {
+    await frigateApp.installDefaults({ faces: basicFacesMock() });
+    await frigateApp.goto("/faces");
+
+    const menu = await openLibraryDropdown(frigateApp);
+    const aliceRow = menu
+      .locator('[role="menuitem"]')
+      .filter({ hasText: /alice/i })
+      .first();
+    await expect(aliceRow).toBeVisible({ timeout: 5_000 });
+
+    await expect(
+      aliceRow.getByRole("button", { name: "Rename Face", exact: true }),
+    ).toHaveCount(1);
+    await expect(
+      aliceRow.getByRole("button", { name: "Delete Face", exact: true }),
+    ).toHaveCount(1);
+  });
+
+  test("selected face toolbar exposes the delete name", async ({
+    frigateApp,
+  }) => {
+    test.skip(frigateApp.isMobile, "Selection uses meta-click on desktop");
+
+    await frigateApp.installDefaults({ faces: basicFacesMock() });
+    await frigateApp.goto("/faces");
+
+    const menu = await openLibraryDropdown(frigateApp);
+    await menu
+      .locator('[role="menuitem"]')
+      .filter({ hasText: /alice/i })
+      .first()
+      .click();
+    await frigateApp.page.keyboard.press("Escape");
+    await expect(menu).not.toBeVisible({ timeout: 3_000 });
+
+    const card = frigateApp.page.locator("div.aspect-square").first();
+    await expect(card).toBeVisible({ timeout: 10_000 });
+    // The card image is covered by gradient overlays; click the card itself.
+    await card.click({ modifiers: ["Meta"], force: true });
+
+    await expect(frigateApp.page.getByText(/1.*selected/i)).toBeVisible({
+      timeout: 5_000,
+    });
+
+    const deleteSelected = frigateApp.page.getByRole("button", {
+      name: "Delete Faces",
+      exact: true,
+    });
+    await expect(deleteSelected).toBeVisible();
+    await deleteSelected.click();
+    await expect(frigateApp.page.getByRole("alertdialog")).toBeVisible({
+      timeout: 5_000,
+    });
+  });
+});
+
+test.describe("Face Library — capture readiness and timeout @high", () => {
+  async function openCameraStep(frigateApp: FrigateApp): Promise<Page> {
+    await frigateApp.installDefaults({ faces: basicFacesMock() });
+    await frigateApp.goto("/faces");
+
+    await frigateApp.page
+      .getByRole("button", { name: /add face/i })
+      .first()
+      .click();
+    await frigateApp.page
+      .getByPlaceholder(/enter a name for this collection/i)
+      .fill("timeout_sample");
+    await frigateApp.page.getByRole("button", { name: /next/i }).click();
+    await frigateApp.page
+      .getByRole("button", { name: /capture from a camera/i })
+      .click();
+
+    return frigateApp.page;
+  }
+
+  test("keeps the preparing note and disabled rule in the wizard", async ({
+    frigateApp,
+  }) => {
+    const source = readFileSync(
+      resolve(
+        __dirname,
+        "../../src/components/overlay/detail/FaceCreateWizardDialog.tsx",
+      ),
+      "utf-8",
+    );
+
+    expect(source).toContain("!snapshot && !preferredLiveMode");
+    expect(source).toContain('t("steps.preparingLive")');
+
+    const page = await openCameraStep(frigateApp);
+    await expect(
+      page.getByRole("button", { name: "Capture", exact: true }),
+    ).toBeEnabled({ timeout: 10_000 });
+    await expect(page.getByText("Preparing the live view...")).toHaveCount(0);
+  });
+
+  test("times out a stalled latest snapshot request and recovers", async ({
+    frigateApp,
+  }) => {
+    const page = await openCameraStep(frigateApp);
+
+    // Stall the fallback request so the wizard has to give up on its own.
+    await page.route(/\/api\/[^/]+\/latest\.jpg/, () => {
+      // Intentionally never fulfilled.
+    });
+
+    await page.locator('[data-testid="face-sample-live"]').evaluate((el) => {
+      el.querySelectorAll("video, canvas").forEach((node) => node.remove());
+    });
+
+    await page.getByRole("button", { name: "Capture", exact: true }).click();
+
+    await expect(
+      page.getByText(
+        "Failed to capture a snapshot: Snapshot request timed out",
+      ),
+    ).toBeVisible({ timeout: 15_000 });
+    await expect(
+      page.getByRole("button", { name: "Capture", exact: true }),
+    ).toBeEnabled();
   });
 });

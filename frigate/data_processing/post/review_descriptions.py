@@ -867,7 +867,8 @@ def run_analysis(
 
     concerns = genai_config.additional_concerns or list(activity_context.concerns)
     activity_context_prompt = (
-        genai_config.activity_context_prompt or activity_context.prompt
+        (genai_config.activity_context_prompt or "").strip()
+        or activity_context.prompt
     )
 
     metadata = genai_client.generate_review_description(

@@ -74,6 +74,7 @@ export default function CreateFaceWizardDialog({
   const [isSaving, setIsSaving] = useState(false);
   const [liveError, setLiveError] = useState(false);
   const captureId = useRef(0);
+  const captureAbortRef = useRef<AbortController | null>(null);
   const liveContainerRef = useRef<HTMLDivElement | null>(null);
 
   const { data: config } = useSWR<FrigateConfig>("config");
@@ -121,6 +122,8 @@ export default function CreateFaceWizardDialog({
   }, [cameras, camera]);
 
   const resetCaptureState = useCallback(() => {
+    captureAbortRef.current?.abort();
+    captureAbortRef.current = null;
     captureId.current += 1;
     setSnapshot(null);
     setSnapshotSource(null);
@@ -175,6 +178,9 @@ export default function CreateFaceWizardDialog({
   const capture = useCallback(async () => {
     if (!camera) return;
 
+    const controller = new AbortController();
+    captureAbortRef.current?.abort();
+    captureAbortRef.current = controller;
     const requestId = ++captureId.current;
     setIsCapturing(true);
 
@@ -186,6 +192,9 @@ export default function CreateFaceWizardDialog({
     if (requestId !== captureId.current) return;
 
     if (fromPlayer.success) {
+      if (captureAbortRef.current === controller) {
+        captureAbortRef.current = null;
+      }
       setSnapshot(fromPlayer.data);
       setSnapshotSource("player");
       setIsCapturing(false);
@@ -194,10 +203,13 @@ export default function CreateFaceWizardDialog({
 
     // The player may still be connecting or using WebGL. Fall back to the
     // camera's latest snapshot so capture still works while the stream warms up.
-    const fallback = await fetchCameraSnapshot(camera);
+    const fallback = await fetchCameraSnapshot(camera, controller.signal);
 
     if (requestId !== captureId.current) return;
 
+    if (captureAbortRef.current === controller) {
+      captureAbortRef.current = null;
+    }
     setIsCapturing(false);
     if (fallback.success) {
       setSnapshot(fallback.data);
@@ -224,6 +236,13 @@ export default function CreateFaceWizardDialog({
       resetCaptureState();
     }
   }, [open, step, source, resetCaptureState]);
+
+  useEffect(
+    () => () => {
+      captureAbortRef.current?.abort();
+    },
+    [],
+  );
 
   const saveSnapshot = useCallback(async () => {
     if (!snapshot) return;
@@ -407,6 +426,11 @@ export default function CreateFaceWizardDialog({
                         </div>
                       )}
                     </div>
+                    {!snapshot && !preferredLiveMode && (
+                      <p className="text-xs text-secondary-foreground">
+                        {t("steps.preparingLive")}
+                      </p>
+                    )}
                     <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                       <Button
                         type="button"
@@ -418,7 +442,11 @@ export default function CreateFaceWizardDialog({
                             void capture();
                           }
                         }}
-                        disabled={!camera || isCapturing}
+                        disabled={
+                          !camera ||
+                          isCapturing ||
+                          (!snapshot && !preferredLiveMode)
+                        }
                       >
                         {isCapturing ? (
                           <ActivityIndicator size={14} />

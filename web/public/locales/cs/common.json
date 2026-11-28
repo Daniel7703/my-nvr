@@ -193,9 +193,6 @@
       "da": "Dansk (Dánština)",
       "fi": "Suomi (Finština)",
       "sk": "Slovenčina (Slovenština)",
-      "withSystem": {
-        "label": "Použít systémové nastavení jazyka"
-      },
       "zhCN": "简体中文 (Zjednodušená čínština)",
       "es": "Español (Španělština)",
       "hi": "हिन्दी (Hindština)",
@@ -233,7 +230,11 @@
       "hr": "Hrvatski (Chorvatština)",
       "zhHant": "繁體中文 (Tradiční čínština)",
       "bs": "Bosanski (Bosenština)",
-      "be": "Беларуская (Běloruština)"
+      "be": "Беларуская (Běloruština)",
+      "srLatn": "Srpski (Serbian, Latin)",
+      "withSystem": {
+        "label": "Použít systémové nastavení jazyka"
+      }
     },
     "theme": {
       "highcontrast": "Vysoký kontrast",

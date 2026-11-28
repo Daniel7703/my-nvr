@@ -135,9 +135,6 @@
     "settings": "ตั้งค่า",
     "languages": "ภาษา",
     "language": {
-      "withSystem": {
-        "label": "ใช้ภาษาของระบบ"
-      },
       "en": "English (อังกฤษ)",
       "zhCN": "简体中文 (ภาษาจีนตัวย่อ)",
       "hi": "हिन्दी (ฮินดี)",
@@ -167,7 +164,19 @@
       "vi": "Tiếng Việt (เวียดนาม)",
       "yue": "粵語 (กวางตุ้ง)",
       "pl": "Polski (ขัด)",
-      "th": "ไทย (ไทย)"
+      "th": "ไทย (ไทย)",
+      "ptBR": "Português brasileiro (Brazilian Portuguese)",
+      "ca": "Català (Catalan)",
+      "zhHant": "繁體中文 (Traditional Chinese)",
+      "hr": "Hrvatski (Croatian)",
+      "bs": "Bosanski (Bosnian)",
+      "srLatn": "Srpski (Serbian, Latin)",
+      "sl": "Slovenščina (Slovenian)",
+      "lt": "Lietuvių (Lithuanian)",
+      "be": "Беларуская (Belarusian)",
+      "withSystem": {
+        "label": "ใช้ภาษาของระบบ"
+      }
     },
     "darkMode": {
       "label": "โหมดมืด",

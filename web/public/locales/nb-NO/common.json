@@ -167,9 +167,6 @@
     "language": {
       "en": "English (Engelsk)",
       "zhCN": "简体中文 (Forenklet kinesisk)",
-      "withSystem": {
-        "label": "Bruk systemets språkinnstillinger"
-      },
       "fr": "Français (Fransk)",
       "es": "Español (Spansk)",
       "hi": "हिन्दी (Hindi)",
@@ -210,7 +207,11 @@
       "hr": "Hrvatski (Kroatisk)",
       "bs": "Bosanski (Bosnisk)",
       "zhHant": "繁體中文 (Tradisjonell kinesisk)",
-      "be": "Беларуская (Belarusisk)"
+      "be": "Беларуская (Belarusisk)",
+      "srLatn": "Srpski (Serbian, Latin)",
+      "withSystem": {
+        "label": "Bruk systemets språkinnstillinger"
+      }
     },
     "appearance": "Utseende",
     "darkMode": {

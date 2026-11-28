@@ -226,10 +226,11 @@
       "gl": "Galego (галісійская)",
       "id": "Bahasa Indonesia (інданезійская)",
       "ur": "اردو (урду)",
+      "be": "Беларуская (беларуская)",
+      "srLatn": "Srpski (Serbian, Latin)",
       "withSystem": {
         "label": "Выкарыстоўваць мову з налад сістэмы"
-      },
-      "be": "Беларуская (беларуская)"
+      }
     },
     "appearance": "Выгляд",
     "darkMode": {
