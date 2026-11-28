@@ -1,6 +1,6 @@
 import { baseUrl } from "@/api/baseUrl";
 
-type SnapshotResponse = {
+export type SnapshotResponse = {
   dataUrl: string;
   blob: Blob;
   contentType: string;
@@ -83,6 +83,16 @@ function blobToDataUrl(blob: Blob): Promise<string> {
   });
 }
 
+export function snapshotToFile(
+  snapshot: SnapshotResponse,
+  baseName: string,
+): File {
+  const extension = snapshot.contentType.includes("png") ? "png" : "jpg";
+  return new File([snapshot.blob], `${baseName}.${extension}`, {
+    type: snapshot.contentType || "image/jpeg",
+  });
+}
+
 export function downloadSnapshot(dataUrl: string, filename: string): void {
   try {
     const link = document.createElement("a");
@@ -155,6 +165,77 @@ export async function grabVideoSnapshot(
     // Convert data URL to blob
     const response = await fetch(dataUrl);
     const blob = await response.blob();
+
+    return {
+      success: true,
+      data: {
+        dataUrl,
+        blob,
+        contentType: "image/jpeg",
+      },
+    };
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Unknown error occurred",
+    };
+  }
+}
+
+/**
+ * Capture the current frame of a live player inside a container.
+ *
+ * MSE and WebRTC players render a video element, while JSMpeg renders a canvas
+ * when WebGL is disabled. Try the video element first, then fall back to the
+ * canvas, so the caller can use the same snapshot type for every player mode.
+ */
+export async function captureSnapshotFromContainer(
+  container: HTMLElement | null,
+): Promise<SnapshotResult> {
+  if (!container) {
+    return {
+      success: false,
+      error: "Snapshot container not found",
+    };
+  }
+
+  const videoElement = Array.from(container.querySelectorAll("video")).find(
+    (element) => element.videoWidth > 0 && element.videoHeight > 0,
+  );
+
+  if (videoElement) {
+    return grabVideoSnapshot(videoElement);
+  }
+
+  const canvasElement = Array.from(container.querySelectorAll("canvas")).find(
+    (element) => element.width > 0 && element.height > 0,
+  );
+
+  if (!canvasElement) {
+    return {
+      success: false,
+      error: "No playable stream frame found",
+    };
+  }
+
+  try {
+    const dataUrl = canvasElement.toDataURL("image/jpeg", 0.9);
+
+    if (!dataUrl || dataUrl === "data:,") {
+      return {
+        success: false,
+        error: "Captured frame was empty",
+      };
+    }
+
+    const blob = await (await fetch(dataUrl)).blob();
+
+    if (blob.size === 0) {
+      return {
+        success: false,
+        error: "Captured frame was empty",
+      };
+    }
 
     return {
       success: true,

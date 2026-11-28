@@ -181,6 +181,17 @@ const review: SectionConfigOverrides = {
             enumI18nOptional: true,
           },
         },
+        preferred_language: {
+          "ui:options": {
+            enumI18nPrefix: "review.preferredLanguage",
+            enumI18nOptional: true,
+          },
+        },
+        response_style: {
+          "ui:options": {
+            enumI18nPrefix: "review.responseStyle",
+          },
+        },
       },
     },
   },

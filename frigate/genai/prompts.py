@@ -351,6 +351,29 @@ def build_activity_prompt_polish_prompt(language: str | None = None) -> str:
     return prompt
 
 
+def build_object_prompt_polish_prompt(language: str | None = None) -> str:
+    """Build the instruction for polishing an object caption prompt.
+
+    The rewrite only improves structure and wording: the original intent,
+    subject, and constraints must survive, and the answer has to be Markdown
+    without commentary so the configuration UI can render it as a preview.
+    """
+    prompt = (
+        "Rewrite the object caption prompt below so a vision model can follow "
+        "it more easily. Preserve the original intent, the target object "
+        "placeholders, and every instruction or constraint from the original. "
+        "Format the rewrite as Markdown, using short headings and bullet points "
+        "where they make the requirements clearer. Do not invent new facts, "
+        "rules, or examples, and do not drop details that appear only once. "
+        "Return only the rewritten prompt, with no preamble, explanation, or "
+        "closing remarks, and do not wrap it in a code fence."
+    )
+    if language:
+        prompt += f" Write the rewritten prompt in {language}."
+
+    return prompt
+
+
 def get_attribute_classifications(config: FrigateConfig) -> list[dict[str, Any]]:
     """Return enabled custom classification models of `attribute` type.
 

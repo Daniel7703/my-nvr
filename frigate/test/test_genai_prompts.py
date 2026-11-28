@@ -8,6 +8,7 @@ from frigate.genai.prompts import (
     REVIEW_DESCRIPTION_FIELD_GUIDELINES,
     REVIEW_RESPONSE_STYLES,
     build_activity_prompt_polish_prompt,
+    build_object_prompt_polish_prompt,
     build_review_description_prompt,
     build_review_description_response_format,
     build_review_summary_prompt,
@@ -232,6 +233,30 @@ class TestActivityPromptPolishPrompt(unittest.TestCase):
         for name in ACTIVITY_CONTEXTS:
             with self.subTest(name=name):
                 self.assertNotIn(name, prompt)
+
+
+class TestObjectPromptPolishPrompt(unittest.TestCase):
+    def test_requires_markdown_structure(self):
+        prompt = build_object_prompt_polish_prompt("Chinese (Simplified)")
+        self.assertIn("Markdown", prompt)
+
+    def test_preserves_the_original_intent_and_placeholders(self):
+        prompt = build_object_prompt_polish_prompt()
+        self.assertIn("Preserve the original intent", prompt)
+        self.assertIn("placeholders", prompt)
+
+    def test_states_the_requested_language(self):
+        prompt = build_object_prompt_polish_prompt("Chinese (Simplified)")
+        self.assertIn("Chinese (Simplified)", prompt)
+
+    def test_omits_the_language_sentence_when_unknown(self):
+        prompt = build_object_prompt_polish_prompt()
+        self.assertNotIn("Write the rewritten prompt in", prompt)
+
+    def test_does_not_reuse_activity_context_guidance(self):
+        prompt = build_object_prompt_polish_prompt()
+        self.assertNotIn("threat level", prompt)
+        self.assertNotIn("activity context", prompt)
 
 
 if __name__ == "__main__":

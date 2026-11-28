@@ -131,3 +131,43 @@ class TestHttpGenAIPolish(BaseTestHttp):
             response = client.post("/genai/polish", json={"text": "normal: person"})
 
         self.assertEqual(response.status_code, 502)
+
+    def test_defaults_to_the_activity_context_builder(self):
+        fake = self.use_chat_client(FakeChatClient("## normal"))
+
+        with self.client() as client:
+            response = client.post("/genai/polish", json={"text": "normal: person"})
+
+        self.assertEqual(response.status_code, 200)
+        sent = fake.calls[0]["messages"][0]["content"]
+        self.assertIn("activity context prompt", sent)
+        self.assertIn("threat level", sent)
+
+    def test_uses_the_object_caption_builder_when_requested(self):
+        fake = self.use_chat_client(FakeChatClient("## focus"))
+
+        with self.client() as client:
+            response = client.post(
+                "/genai/polish",
+                json={
+                    "text": "Analyze the {label}",
+                    "prompt_type": "object_caption",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        sent = fake.calls[0]["messages"][0]["content"]
+        self.assertIn("object caption prompt", sent)
+        self.assertIn("Analyze the {label}", sent)
+
+    def test_rejects_an_unknown_prompt_type(self):
+        fake = self.use_chat_client(FakeChatClient("unused"))
+
+        with self.client() as client:
+            response = client.post(
+                "/genai/polish",
+                json={"text": "normal: person", "prompt_type": "other"},
+            )
+
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(fake.calls, [])

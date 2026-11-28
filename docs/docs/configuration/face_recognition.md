@@ -146,9 +146,19 @@ face_recognition:
 Follow these steps to begin:
 
 1. **Enable face recognition** in your configuration and restart Frigate.
-2. **Upload one face** using the **Add Face** button's wizard in the Face Library section of the Frigate UI. Read below for the best practices on expanding your training set.
+2. **Add a first face sample** using the **Add Face** button's wizard in the Face Library section of the Frigate UI. In the image step you can either upload a local photo or watch a camera's live view and capture the current moment. Read below for the best practices on expanding your training set.
 3. When Frigate detects and attempts to recognize a face, it will appear in the **Train** tab of the Face Library, along with its associated recognition confidence.
 4. From the **Train** tab, you can **assign the face** to a new or existing person to improve recognition accuracy for the future.
+
+### Capturing a Sample from a Camera
+
+In the image step of the **Add Face** wizard, switch to **Capture from a camera** and pick one of the cameras you can access. The wizard starts a live preview of that camera. Click **Capture** to freeze the current frame; the button changes to **Retake**. **Retake** discards the frozen frame, resumes the live preview, and changes the button back to **Capture**. Use **Save as sample** once the frozen frame shows the face clearly.
+
+The same flow is available on mobile. The Add Face and Upload Image toolbar buttons show only icons on narrow screens, but they keep localized labels for screen readers and hover tooltips.
+
+If the live preview cannot provide a frame at the moment you click **Capture**, Frigate falls back to the camera's latest snapshot so the wizard can still freeze an image. The frozen frame is labeled in that case so you can tell it came from the latest snapshot rather than the live view; **Retake** clears the label and resumes the live preview. If the preview reports an error and later recovers, the error message is removed automatically when playback starts again. The preview stops when you switch cameras, go back to the name step, or close the wizard.
+
+The captured frame goes through the same registration path as an uploaded image: Frigate detects the face, crops it, and saves it to the person's sample set. Frames without a detectable face are rejected with an error, so the wizard stays open to retry or switch back to a local upload. Live capture uses the camera's current view only; picking a moment from recorded video is not supported.
 
 ## Creating a Robust Training Set
 

@@ -12,6 +12,7 @@ import { applySchemaDefaults } from "@/lib/config-schema";
 import { isJsonObject } from "@/lib/utils";
 import { HiddenFieldContext, JsonObject, JsonValue } from "@/types/configForm";
 import { getEffectiveAttributeLabels } from "@/utils/configUtil";
+import { getSupportedPreferredLanguageNames } from "@/utils/languageUtil";
 import { getSceneChoices } from "@/utils/modelUtil";
 
 /**
@@ -312,7 +313,7 @@ function modifyReviewSchema(
       ? ctx.fullCameraConfig?.review?.genai
       : undefined) ?? ctx.fullConfig.review?.genai;
 
-  return (
+  const withActivityContext =
     withActivityContextChoices(
       schema,
       buildActivityContextChoices(
@@ -320,8 +321,90 @@ function modifyReviewSchema(
         genai?.activity_context_templates,
         genai?.activity_context,
       ),
-    ) ?? schema
+    ) ?? schema;
+
+  return (
+    withPreferredLanguageChoices(
+      withActivityContext,
+      buildPreferredLanguageChoices(genai?.preferred_language),
+    ) ?? withActivityContext
   );
+}
+
+/**
+ * `preferred_language` is typed `str | None`, so it renders as a free-text
+ * input. Offer the same languages as the settings page as choices while still
+ * keeping any already-saved value that is not in that list.
+ */
+function getPreferredLanguageField(schema: RJSFSchema): RJSFSchema | undefined {
+  const properties = (schema as { properties?: Record<string, RJSFSchema> })
+    .properties;
+  const genai = properties?.genai as
+    { properties?: Record<string, RJSFSchema> } | undefined;
+  return genai?.properties?.preferred_language;
+}
+
+export function buildPreferredLanguageChoices(currentValue: unknown): string[] {
+  const choices = getSupportedPreferredLanguageNames();
+  if (
+    typeof currentValue === "string" &&
+    currentValue.length > 0 &&
+    !choices.includes(currentValue)
+  ) {
+    choices.push(currentValue);
+  }
+  return choices;
+}
+
+/**
+ * Replace `preferred_language` with a flat string field carrying `choices`.
+ * Returns the original schema when the choices are unchanged so RJSF does not
+ * rebuild the form on every keystroke.
+ */
+export function withPreferredLanguageChoices(
+  schema: RJSFSchema | undefined,
+  choices: string[],
+): RJSFSchema | undefined {
+  if (!schema) return schema;
+
+  const properties = (schema as { properties?: Record<string, RJSFSchema> })
+    .properties;
+  const genai = properties?.genai as
+    { properties?: Record<string, RJSFSchema> } | undefined;
+  const field = getPreferredLanguageField(schema);
+  if (!properties || !genai?.properties || !field) return schema;
+
+  const existing = field.enum;
+  if (
+    Array.isArray(existing) &&
+    existing.length === choices.length &&
+    existing.every((value, index) => value === choices[index])
+  ) {
+    return schema;
+  }
+
+  const { anyOf: _anyOf, ...rest } = field as {
+    anyOf?: unknown;
+    [key: string]: unknown;
+  };
+
+  return {
+    ...schema,
+    properties: {
+      ...properties,
+      genai: {
+        ...genai,
+        properties: {
+          ...genai.properties,
+          preferred_language: {
+            ...rest,
+            type: "string",
+            enum: choices,
+          } as RJSFSchema,
+        },
+      },
+    },
+  };
 }
 
 /**

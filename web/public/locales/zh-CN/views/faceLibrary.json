@@ -70,7 +70,8 @@
       "trainFailed": "训练失败：{{errorMessage}}",
       "updateFaceScoreFailed": "更新人脸评分失败：{{errorMessage}}",
       "renameFaceFailed": "重命名人脸失败：{{errorMessage}}",
-      "reclassifyFailed": "重新分类人脸失败：{{errorMessage}}"
+      "reclassifyFailed": "重新分类人脸失败：{{errorMessage}}",
+      "snapshotFailed": "抓拍失败：{{errorMessage}}"
     }
   },
   "steps": {
@@ -78,8 +79,19 @@
     "uploadFace": "上传人脸照片",
     "nextSteps": "下一步",
     "description": {
-      "uploadFace": "上传一张{{name}}的正面人脸照片。图片无需裁剪为仅显示面部。"
-    }
+      "uploadFace": "上传一张{{name}}的正面人脸照片，或从摄像头抓拍当前画面。图片无需裁剪为仅显示面部。"
+    },
+    "sourceUpload": "上传本地图片",
+    "sourceCamera": "从摄像头抓拍",
+    "selectCamera": "摄像头",
+    "capture": "抓拍",
+    "retake": "重新抓拍",
+    "saveSnapshot": "保存为样本",
+    "noCameras": "没有可用的摄像头。",
+    "capturePreviewAlt": "摄像头抓拍预览",
+    "livePreview": "实时画面",
+    "liveStreamUnavailable": "实时画面不可用，抓拍将使用最新快照。",
+    "fallbackSnapshot": "当前画面来自最新快照，并非实时画面。"
   },
   "renameFace": {
     "desc": "为 {{name}} 输入新的名称",

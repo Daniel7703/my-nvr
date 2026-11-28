@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { GenAIRolesResponse } from "@/types/chat";
 import ActivityIndicator from "@/components/indicators/activity-indicator";
+import { getPreferredLanguageName } from "@/utils/languageUtil";
 import { TextareaWidget } from "./TextareaWidget";
 
 type PolishResponse = {
@@ -56,8 +57,30 @@ const markdownComponents = {
 
 export function ActivityPromptTextareaWidget(props: WidgetProps) {
   const { value, disabled, readonly, onChange, options } = props;
-  const { t, i18n } = useTranslation(["views/settings"]);
-  const { data: genaiRoles } = useSWR<GenAIRolesResponse>("genai/roles", {
+  // Widgets share the same polish copy by default; a caller can point at a
+  // different prefix and pick which backend polish instruction to use.
+  const polishPrefix =
+    typeof options.polishI18nPrefix === "string" && options.polishI18nPrefix
+      ? options.polishI18nPrefix
+      : "review.activityPromptPolish";
+  // The settings page is the default owner of the polish copy. Other screens
+  // can reuse the widget by pointing at their own namespace.
+  const polishNamespace =
+    typeof options.polishI18nNamespace === "string" &&
+    options.polishI18nNamespace
+      ? options.polishI18nNamespace
+      : "views/settings";
+  const polishPromptType =
+    options.polishPromptType === "object_caption"
+      ? "object_caption"
+      : "activity_context";
+  const { t, i18n } = useTranslation([polishNamespace]);
+  const {
+    data: genaiRoles,
+    error: genaiRolesError,
+    isLoading: genaiRolesLoading,
+    mutate: mutateGenaiRoles,
+  } = useSWR<GenAIRolesResponse>("genai/roles", {
     revalidateOnFocus: false,
   });
 
@@ -65,23 +88,32 @@ export function ActivityPromptTextareaWidget(props: WidgetProps) {
   const [preview, setPreview] = useState<string | null>(null);
 
   const hasChatRole = Boolean(genaiRoles?.chat);
+  const rolesFailed = Boolean(genaiRolesError);
   const text = typeof value === "string" ? value : "";
   const isEditable = !disabled && !readonly;
 
   const polish = async () => {
     if (isPolishing) return;
 
+    if (rolesFailed) {
+      toast.error(t(`${polishPrefix}.rolesFailed`, { ns: polishNamespace }), {
+        action: {
+          label: t(`${polishPrefix}.retry`, { ns: polishNamespace }),
+          onClick: () => {
+            void mutateGenaiRoles();
+          },
+        },
+      });
+      return;
+    }
+
     if (text.trim().length === 0) {
-      toast.info(
-        t("review.activityPromptPolish.emptyText", { ns: "views/settings" }),
-      );
+      toast.info(t(`${polishPrefix}.emptyText`, { ns: polishNamespace }));
       return;
     }
 
     if (!hasChatRole) {
-      toast.warning(
-        t("review.activityPromptPolish.noChatRole", { ns: "views/settings" }),
-      );
+      toast.warning(t(`${polishPrefix}.noChatRole`, { ns: polishNamespace }));
       return;
     }
 
@@ -89,7 +121,8 @@ export function ActivityPromptTextareaWidget(props: WidgetProps) {
     try {
       const response = await axios.post<PolishResponse>("genai/polish", {
         text,
-        language: i18n.language,
+        language: getPreferredLanguageName(i18n.language),
+        prompt_type: polishPromptType,
       });
       const markdown = response.data?.markdown;
       if (!markdown) throw new Error("empty response");
@@ -102,8 +135,8 @@ export function ActivityPromptTextareaWidget(props: WidgetProps) {
             ? error.message
             : "Unknown error";
       toast.error(
-        t("review.activityPromptPolish.failed", {
-          ns: "views/settings",
+        t(`${polishPrefix}.failed`, {
+          ns: polishNamespace,
           error: message,
         }),
       );
@@ -113,8 +146,15 @@ export function ActivityPromptTextareaWidget(props: WidgetProps) {
   };
 
   const buttonLabel = isPolishing
-    ? t("review.activityPromptPolish.polishing", { ns: "views/settings" })
-    : t("review.activityPromptPolish.button", { ns: "views/settings" });
+    ? t(`${polishPrefix}.polishing`, { ns: polishNamespace })
+    : t(`${polishPrefix}.button`, { ns: polishNamespace });
+  const buttonTitle = genaiRolesLoading
+    ? t(`${polishPrefix}.rolesLoading`, { ns: polishNamespace })
+    : rolesFailed
+      ? t(`${polishPrefix}.rolesFailed`, { ns: polishNamespace })
+      : hasChatRole
+        ? buttonLabel
+        : t(`${polishPrefix}.noChatRole`, { ns: polishNamespace });
 
   return (
     <div className="relative space-y-2">
@@ -131,15 +171,9 @@ export function ActivityPromptTextareaWidget(props: WidgetProps) {
               ? "-top-10"
               : "-top-8",
           )}
-          disabled={isPolishing || !genaiRoles}
+          disabled={isPolishing || genaiRolesLoading}
           aria-label={buttonLabel}
-          title={
-            hasChatRole
-              ? buttonLabel
-              : t("review.activityPromptPolish.noChatRole", {
-                  ns: "views/settings",
-                })
-          }
+          title={buttonTitle}
           onClick={polish}
         >
           {isPolishing ? (
@@ -155,8 +189,8 @@ export function ActivityPromptTextareaWidget(props: WidgetProps) {
       {preview && (
         <div className="space-y-2 rounded-lg bg-secondary p-4">
           <div className="text-xs font-medium text-muted-foreground">
-            {t("review.activityPromptPolish.previewTitle", {
-              ns: "views/settings",
+            {t(`${polishPrefix}.previewTitle`, {
+              ns: polishNamespace,
             })}
           </div>
           <div
@@ -178,8 +212,8 @@ export function ActivityPromptTextareaWidget(props: WidgetProps) {
               size="sm"
               onClick={() => setPreview(null)}
             >
-              {t("review.activityPromptPolish.cancel", {
-                ns: "views/settings",
+              {t(`${polishPrefix}.cancel`, {
+                ns: polishNamespace,
               })}
             </Button>
             <Button
@@ -191,7 +225,7 @@ export function ActivityPromptTextareaWidget(props: WidgetProps) {
                 setPreview(null);
               }}
             >
-              {t("review.activityPromptPolish.apply", { ns: "views/settings" })}
+              {t(`${polishPrefix}.apply`, { ns: polishNamespace })}
             </Button>
           </div>
         </div>

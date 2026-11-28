@@ -18,6 +18,7 @@
     "e2e:headed": "playwright test --config e2e/playwright.config.ts --headed",
     "i18n:extract": "i18next-cli extract",
     "i18n:extract:ci": "i18next-cli extract --ci",
+    "i18n:check-languages": "node scripts/check-language-labels.mjs",
     "i18n:status": "i18next-cli status"
   },
   "dependencies": {

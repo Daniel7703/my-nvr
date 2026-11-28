@@ -25,8 +25,19 @@
     "uploadFace": "Upload Face Image",
     "nextSteps": "Next Steps",
     "description": {
-      "uploadFace": "Upload an image of {{name}} that shows their face from a front-facing angle. The image does not need to be cropped to just their face."
-    }
+      "uploadFace": "Upload an image of {{name}}, or capture the current frame from a camera, showing their face from a front-facing angle. The image does not need to be cropped to just their face."
+    },
+    "sourceUpload": "Upload a local image",
+    "sourceCamera": "Capture from a camera",
+    "selectCamera": "Camera",
+    "capture": "Capture",
+    "retake": "Retake",
+    "saveSnapshot": "Save as sample",
+    "noCameras": "No cameras are available.",
+    "capturePreviewAlt": "Camera snapshot preview",
+    "livePreview": "Live preview",
+    "liveStreamUnavailable": "Live preview is unavailable. Capture will use the latest snapshot.",
+    "fallbackSnapshot": "Captured from the latest snapshot, not the live view."
   },
   "train": {
     "title": "Recent Recognitions",
@@ -96,7 +107,8 @@
       "renameFaceFailed": "Failed to rename face: {{errorMessage}}",
       "trainFailed": "Failed to train: {{errorMessage}}",
       "reclassifyFailed": "Failed to reclassify face: {{errorMessage}}",
-      "updateFaceScoreFailed": "Failed to update face score: {{errorMessage}}"
+      "updateFaceScoreFailed": "Failed to update face score: {{errorMessage}}",
+      "snapshotFailed": "Failed to capture a snapshot: {{errorMessage}}"
     }
   }
 }

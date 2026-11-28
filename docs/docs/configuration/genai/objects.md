@@ -44,7 +44,7 @@ You can define custom prompts at the global level and per-object type. To config
 
 1. Navigate to <NavPath path="Settings > Global configuration > Objects" />.
    - Expand the **GenAI object config** section
-   - Set **Caption prompt** to your custom prompt text
+   - Set **Caption prompt** to your custom prompt text. Use the **Polish** button next to the field label to have the chat model rewrite it into structured Markdown; the result is previewed and only replaces the field when you apply it.
    - Under **Object prompts**, add entries keyed by object type (e.g., `person`, `car`) with custom prompts for each
 
 </TabItem>

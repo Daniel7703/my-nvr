@@ -153,9 +153,11 @@ const objects: SectionConfigOverrides = {
           },
         },
         prompt: {
-          "ui:widget": "textarea",
+          "ui:widget": "activityPromptTextarea",
           "ui:options": {
             size: "full",
+            rows: 6,
+            polishPromptType: "object_caption",
           },
         },
         object_prompts: {

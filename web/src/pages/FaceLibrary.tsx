@@ -447,13 +447,29 @@ export default function FaceLibrary() {
           </div>
         ) : (
           <div className="flex items-center justify-center gap-2">
-            <Button className="flex gap-2" onClick={() => setAddFace(true)}>
-              <LuScanFace className="size-7 rounded-md p-1 text-secondary-foreground" />
+            <Button
+              className="flex gap-2"
+              onClick={() => setAddFace(true)}
+              aria-label={t("button.addFace")}
+              title={t("button.addFace")}
+            >
+              <LuScanFace
+                className="size-7 rounded-md p-1 text-secondary-foreground"
+                aria-hidden="true"
+              />
               {isDesktop && t("button.addFace")}
             </Button>
             {pageToggle != "train" && (
-              <Button className="flex gap-2" onClick={() => setUpload(true)}>
-                <LuImagePlus className="size-7 rounded-md p-1 text-secondary-foreground" />
+              <Button
+                className="flex gap-2"
+                onClick={() => setUpload(true)}
+                aria-label={t("button.uploadImage")}
+                title={t("button.uploadImage")}
+              >
+                <LuImagePlus
+                  className="size-7 rounded-md p-1 text-secondary-foreground"
+                  aria-hidden="true"
+                />
                 {isDesktop && t("button.uploadImage")}
               </Button>
             )}

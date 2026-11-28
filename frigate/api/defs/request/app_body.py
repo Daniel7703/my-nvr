@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -25,6 +25,10 @@ class GenAIProbeBody(BaseModel):
 class GenAIPolishBody(BaseModel):
     text: str
     language: str | None = None
+    prompt_type: Literal["activity_context", "object_caption"] = Field(
+        default="activity_context",
+        description="Which prompt builder to use: review activity context or object caption.",
+    )
 
 
 class AppPutPasswordBody(BaseModel):

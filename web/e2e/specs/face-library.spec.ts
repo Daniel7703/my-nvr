@@ -6,7 +6,7 @@
  * library selector.
  */
 
-import { type Locator } from "@playwright/test";
+import { type Locator, type Page } from "@playwright/test";
 import { test, expect, type FrigateApp } from "../fixtures/frigate-test";
 import {
   basicFacesMock,
@@ -292,6 +292,216 @@ test.describe("Face Library — upload flow @high", () => {
     // UploadImageDialog renders a file input + confirm button.
     const dialog = frigateApp.page.getByRole("dialog");
     await expect(dialog).toBeVisible({ timeout: 5_000 });
+    await expect(dialog.locator('input[type="file"]')).toHaveCount(1);
+  });
+});
+
+test.describe("Face Library — add face from camera @high", () => {
+  // Playback-error recovery cannot be triggered deterministically in this
+  // mocked environment because player errors come from JSMpeg/WebRTC internals.
+  // Manual check: open the camera step, interrupt the camera stream briefly,
+  // wait for the error overlay, restore the stream, and confirm the overlay
+  // disappears when playback resumes.
+  async function openCaptureStep(app: FrigateApp): Promise<Page> {
+    await app.installDefaults({ faces: basicFacesMock() });
+    await app.goto("/faces");
+
+    await app.page
+      .getByRole("button", { name: /add face/i })
+      .first()
+      .click();
+    await expect(
+      app.page.getByPlaceholder(/enter a name for this collection/i),
+    ).toBeVisible({ timeout: 5_000 });
+
+    await app.page
+      .getByPlaceholder(/enter a name for this collection/i)
+      .fill("camera_sample");
+    await app.page.getByRole("button", { name: /next/i }).click();
+
+    await app.page
+      .getByRole("button", { name: /capture from a camera/i })
+      .click();
+
+    // Entering the camera source starts the live player instead of fetching
+    // and submitting a still frame.
+    await expect(
+      app.page.locator('[data-testid="face-sample-live"]'),
+    ).toBeVisible({
+      timeout: 5_000,
+    });
+    await expect(
+      app.page.locator('[data-testid="face-sample-player"]'),
+    ).toBeVisible();
+    await expect(
+      app.page.locator('[data-testid="face-sample-player"]'),
+    ).toHaveCount(1);
+
+    return app.page;
+  }
+
+  async function injectCapturableFrame(page: Page) {
+    await page.locator('[data-testid="face-sample-live"]').evaluate((el) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 64;
+      canvas.height = 64;
+      const context = canvas.getContext("2d");
+      if (context) {
+        context.fillStyle = "#7f7f7f";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+      }
+      el.prepend(canvas);
+    });
+  }
+
+  test("shows a live preview and does not submit on entry", async ({
+    frigateApp,
+  }) => {
+    let registerCalls = 0;
+    await frigateApp.page.route(/\/api\/faces\/[^/]+\/register/, (route) => {
+      registerCalls += 1;
+      return route.fulfill({ json: { success: true } });
+    });
+
+    const dialog = await openCaptureStep(frigateApp);
+
+    await expect(
+      dialog.locator('[data-testid="face-sample-frozen"]'),
+    ).toHaveCount(0);
+    await expect(
+      dialog.getByRole("button", { name: "Capture", exact: true }),
+    ).toBeVisible();
+    expect(registerCalls).toBe(0);
+  });
+
+  test("captures the current frame, retakes, and registers the sample", async ({
+    frigateApp,
+  }) => {
+    const dialog = await openCaptureStep(frigateApp);
+
+    let registerUrl: string | null = null;
+    await frigateApp.page.route(
+      /\/api\/faces\/[^/]+\/register/,
+      async (route) => {
+        registerUrl = route.request().url();
+        await route.fulfill({ json: { success: true } });
+      },
+    );
+
+    await injectCapturableFrame(dialog);
+    await dialog.getByRole("button", { name: "Capture", exact: true }).click();
+
+    // Capture freezes the stream frame and unmounts the live player.
+    await expect(
+      dialog.locator('[data-testid="face-sample-frozen"]'),
+    ).toBeVisible({ timeout: 5_000 });
+    await expect(
+      dialog.locator('[data-testid="face-sample-player"]'),
+    ).toHaveCount(0);
+    await expect(
+      dialog.getByRole("button", { name: "Retake", exact: true }),
+    ).toBeVisible();
+
+    // Retake discards the frame, restarts playback, and does not submit.
+    await dialog.getByRole("button", { name: "Retake", exact: true }).click();
+    await expect(
+      dialog.locator('[data-testid="face-sample-frozen"]'),
+    ).toHaveCount(0);
+    await expect(
+      dialog.locator('[data-testid="face-sample-player"]'),
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("button", { name: "Capture", exact: true }),
+    ).toBeVisible();
+    expect(registerUrl).toBeNull();
+
+    // Switching cameras also clears any frozen frame.
+    await injectCapturableFrame(dialog);
+    await dialog.getByRole("button", { name: "Capture", exact: true }).click();
+    await expect(
+      dialog.locator('[data-testid="face-sample-frozen"]'),
+    ).toBeVisible();
+    await dialog.locator("#face-sample-camera").click();
+    await frigateApp.page.getByRole("option", { name: "front_door" }).click();
+    await expect(
+      dialog.locator('[data-testid="face-sample-frozen"]'),
+    ).toHaveCount(0);
+    await expect(
+      dialog.locator('[data-testid="face-sample-player"]'),
+    ).toBeVisible();
+
+    // Capture again and save through the existing register endpoint.
+    await injectCapturableFrame(dialog);
+    await dialog.getByRole("button", { name: "Capture", exact: true }).click();
+    await expect(
+      dialog.locator('[data-testid="face-sample-frozen"]'),
+    ).toBeVisible();
+
+    await dialog.getByRole("button", { name: /save as sample/i }).click();
+
+    await expect
+      .poll(() => registerUrl, { timeout: 5_000 })
+      .toMatch(/\/faces\/camera_sample\/register/);
+  });
+
+  test("marks a capture that falls back to the latest snapshot", async ({
+    frigateApp,
+  }) => {
+    const dialog = await openCaptureStep(frigateApp);
+
+    // Simulate a player with no capturable frame so capture falls back to the
+    // camera's latest.jpg.
+    await dialog.locator('[data-testid="face-sample-live"]').evaluate((el) => {
+      el.querySelectorAll("video, canvas").forEach((node) => node.remove());
+    });
+
+    await dialog.getByRole("button", { name: "Capture", exact: true }).click();
+
+    await expect(
+      dialog.locator('[data-testid="face-sample-frozen"]'),
+    ).toBeVisible({ timeout: 5_000 });
+    await expect(
+      dialog.getByText("Captured from the latest snapshot, not the live view."),
+    ).toBeVisible();
+
+    // Retake clears both the fallback label and the frozen frame.
+    await dialog.getByRole("button", { name: "Retake", exact: true }).click();
+    await expect(
+      dialog.getByText("Captured from the latest snapshot, not the live view."),
+    ).toHaveCount(0);
+    await expect(
+      dialog.locator('[data-testid="face-sample-frozen"]'),
+    ).toHaveCount(0);
+  });
+
+  test("shows an error and still allows switching to upload", async ({
+    frigateApp,
+  }) => {
+    const dialog = await openCaptureStep(frigateApp);
+
+    await frigateApp.page.route(/\/api\/faces\/[^/]+\/register/, (route) =>
+      route.fulfill({
+        status: 400,
+        json: { message: "No face detected in the image" },
+      }),
+    );
+
+    await injectCapturableFrame(dialog);
+    await dialog.getByRole("button", { name: "Capture", exact: true }).click();
+    await expect(
+      dialog.locator('[data-testid="face-sample-frozen"]'),
+    ).toBeVisible({ timeout: 5_000 });
+
+    await dialog.getByRole("button", { name: /save as sample/i }).click();
+    await expect(
+      frigateApp.page.getByText(/no face detected in the image/i),
+    ).toBeVisible({ timeout: 5_000 });
+
+    // The wizard keeps the frozen frame so the user can retry or upload.
+    await expect(
+      dialog.locator('[data-testid="face-sample-frozen"]'),
+    ).toBeVisible();
+    await dialog.getByRole("button", { name: /upload a local image/i }).click();
     await expect(dialog.locator('input[type="file"]')).toHaveCount(1);
   });
 });

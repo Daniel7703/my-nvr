@@ -278,6 +278,8 @@ export interface CameraConfig {
       detections: boolean;
       activity_context?: string;
       activity_context_templates?: Record<string, string>;
+      preferred_language?: string;
+      response_style?: string;
     };
   };
   rtmp: {

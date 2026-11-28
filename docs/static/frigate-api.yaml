@@ -2620,11 +2620,11 @@ paths:
     post:
       tags:
         - App
-      summary: Polish an activity context prompt
+      summary: Polish a GenAI prompt
       description: |-
         **Access:** Admin role required.
 
-        Rewrites a review activity prompt into structured Markdown with the provider assigned to the chat role. The configuration UI shows the result as a preview before the user applies it.
+        Rewrites a review activity prompt or an object caption prompt into structured Markdown with the provider assigned to the chat role. The configuration UI shows the result as a preview before the user applies it.
       operationId: genai_polish_genai_polish_post
       requestBody:
         required: true
@@ -9086,6 +9086,15 @@ components:
             - type: string
             - type: 'null'
           title: Language
+        prompt_type:
+          type: string
+          enum:
+            - activity_context
+            - object_caption
+          title: Prompt Type
+          description: 'Which prompt builder to use: review activity context or object
+            caption.'
+          default: activity_context
       type: object
       required:
         - text

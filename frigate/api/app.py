@@ -50,7 +50,10 @@ from frigate.config.camera.updater import (
 from frigate.const import REDACTED_CREDENTIAL_SENTINEL, REPLAY_CAMERA_PREFIX
 from frigate.ffmpeg_presets import FFMPEG_HWACCEL_VAAPI, _gpu_selector
 from frigate.genai import PROVIDERS, load_providers
-from frigate.genai.prompts import build_activity_prompt_polish_prompt
+from frigate.genai.prompts import (
+    build_activity_prompt_polish_prompt,
+    build_object_prompt_polish_prompt,
+)
 from frigate.jobs.media_sync import (
     get_current_media_sync_job,
     get_media_sync_job_by_id,
@@ -252,11 +255,12 @@ def _strip_markdown_fence(text: str) -> str:
 @router.post(
     "/genai/polish",
     dependencies=[Depends(require_role(["admin"]))],
-    summary="Polish an activity context prompt",
+    summary="Polish a GenAI prompt",
     description=(
-        "Rewrites a review activity prompt into structured Markdown with the "
-        "provider assigned to the chat role. The configuration UI shows the "
-        "result as a preview before the user applies it."
+        "Rewrites a review activity prompt or an object caption prompt into "
+        "structured Markdown with the provider assigned to the chat role. The "
+        "configuration UI shows the result as a preview before the user applies "
+        "it."
     ),
 )
 def genai_polish(request: Request, body: GenAIPolishBody):
@@ -286,10 +290,15 @@ def genai_polish(request: Request, body: GenAIPolishBody):
             },
         )
 
+    if body.prompt_type == "object_caption":
+        polish_prompt = build_object_prompt_polish_prompt(body.language)
+    else:
+        polish_prompt = build_activity_prompt_polish_prompt(body.language)
+
     messages = [
         {
             "role": "user",
-            "content": f"{build_activity_prompt_polish_prompt(body.language)}\n\n---\n\n{text}",
+            "content": f"{polish_prompt}\n\n---\n\n{text}",
         }
     ]
 

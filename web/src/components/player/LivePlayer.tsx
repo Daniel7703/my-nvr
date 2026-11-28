@@ -53,6 +53,7 @@ type LivePlayerProps = {
   onClick?: () => void;
   setFullResolution?: React.Dispatch<React.SetStateAction<VideoResolutionType>>;
   onError?: (error: LivePlayerError) => void;
+  onPlaybackStart?: () => void;
   onHealthSample?: (sample: LiveHealthSample) => void;
   streamAuto?: boolean;
   onMicrophoneError?: (error: TwoWayTalkError) => void;
@@ -82,6 +83,7 @@ export default function LivePlayer({
   onClick,
   setFullResolution,
   onError,
+  onPlaybackStart,
   onHealthSample,
   streamAuto = false,
   onMicrophoneError,
@@ -275,7 +277,8 @@ export default function LivePlayer({
   const playerIsPlaying = useCallback(() => {
     setLiveReady(true);
     setSwitchFrame(undefined);
-  }, []);
+    onPlaybackStart?.();
+  }, [onPlaybackStart]);
 
   // enabled states
 

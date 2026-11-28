@@ -124,7 +124,7 @@ In the configuration UI, **GenAI config > Activity scene** is a list instead of 
 
 Selecting a scene fills **GenAI config > Activity context prompt** with that scene's prompt text, so the section shows the exact text sent to the model and it can be edited afterwards. When the field already contains text, Frigate asks for confirmation before replacing it. A scene name without prompt text leaves the field unchanged and reports that the scene has no prompt defined.
 
-The prompt field includes a **Polish** icon button (aligned with the field title) that rewrites the current text into structured Markdown in the interface language. The result appears in a read-only preview first, and only **Apply** writes it back. Polishing uses the `chat` role, so a model must be assigned to that role; otherwise clicking the button shows a hint.
+The prompt field includes a **Polish** icon button (aligned with the field title) that rewrites the current text into structured Markdown in the interface language. The request sends the language's English name (for example `Simplified Chinese`) rather than the UI language code, so the value matches how `preferred_language` is stored and stays stable across browsers. The result appears in a read-only preview first, and only **Apply** writes it back. Polishing uses the `chat` role. While the available roles load, the button stays disabled and explains that model information is loading. If loading the roles fails, clicking the button reports the failure with a **Retry** action instead of claiming that no chat role is assigned. When the roles load and no chat role exists, the button asks you to assign a model to the chat role.
 
 **Custom activity scenes** sit at the bottom of the GenAI section, after **Additional concerns**, so the prompt field and concerns stay next to the scene list that drives them.
 
@@ -249,7 +249,8 @@ By default, review summaries are generated in English. Configure Frigate to gene
 
 Navigate to <NavPath path="Settings > Global configuration > Review" />.
 
-- Set **GenAI config > Preferred language** to the desired language (e.g., `Spanish`)
+- Select **GenAI config > Preferred language** from the language list. The options match the languages available in the Frigate UI settings, and their labels follow the current interface language. The saved value is the English language name (e.g., `Spanish`) so it can be passed to the model directly.
+- Values written directly in YAML are still accepted. A saved value that is not in the list stays selectable and is never rewritten automatically.
 
 </TabItem>
 <TabItem value="yaml">
@@ -321,7 +322,7 @@ Style presets only adjust how the user-facing text reads; the model's step-by-st
 
 Navigate to <NavPath path="Settings > Global configuration > Review" />.
 
-- Set **GenAI config > Response style** to the desired preset (e.g., `natural`)
+- Select **GenAI config > Response style** to the desired preset (e.g., `natural`). The option labels follow the current interface language; the value saved in the configuration remains `default`, `natural`, `concise`, or `detailed`.
 
 </TabItem>
 <TabItem value="yaml">
