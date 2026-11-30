@@ -24,6 +24,7 @@ import { ChromeErrorBoundary, LazyPage } from "@/components/ErrorBoundaries";
 const Live = lazy(() => import("@/pages/Live"));
 const Events = lazy(() => import("@/pages/Events"));
 const Explore = lazy(() => import("@/pages/Explore"));
+const Flow = lazy(() => import("@/pages/Flow"));
 const Exports = lazy(() => import("@/pages/Exports"));
 const ConfigEditor = lazy(() => import("@/pages/ConfigEditor"));
 const System = lazy(() => import("@/pages/System"));
@@ -134,6 +135,7 @@ function DefaultAppView() {
               <Route index element={<Live />} />
               <Route path="/review" element={<Events />} />
               <Route path="/explore" element={<Explore />} />
+              <Route path="/flow" element={<Flow />} />
               <Route path="/export" element={<Exports />} />
               <Route path="/settings" element={<Settings />} />
             </Route>

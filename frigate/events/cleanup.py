@@ -11,7 +11,7 @@ from typing import Any
 from frigate.config import FrigateConfig
 from frigate.const import CLIPS_DIR
 from frigate.db.sqlitevecq import SqliteVecQueueDatabase
-from frigate.models import Event, Timeline
+from frigate.models import Event, FlowCount, Timeline
 from frigate.util.file import delete_event_snapshot, delete_event_thumbnail
 
 logger = logging.getLogger(__name__)
@@ -328,6 +328,48 @@ class EventCleanup(threading.Thread):
 
         return events_to_update
 
+    def expire_flow_counts(self) -> None:
+        """Delete flow count buckets older than the configured retention."""
+        now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+
+        for name, camera in self.config.cameras.items():
+            days = camera.flow_counting.retention_days
+
+            if days <= 0:
+                days = max(
+                    camera.record.continuous.days,
+                    camera.record.motion.days,
+                    camera.record.effective_alert_days,
+                    camera.record.effective_detection_days,
+                )
+
+            expire_after = now - datetime.timedelta(days=days)
+            deleted = (
+                FlowCount.delete()
+                .where(
+                    FlowCount.camera == name,
+                    FlowCount.bucket_start < expire_after,
+                )
+                .execute()
+            )
+
+            if deleted:
+                logger.debug("Deleted %s expired flow count rows for %s", deleted, name)
+
+        # Counts for cameras no longer in the config follow the global
+        # recording retention.
+        removed_days = max(
+            self.config.record.continuous.days,
+            self.config.record.motion.days,
+            self.config.record.effective_alert_days,
+            self.config.record.effective_detection_days,
+        )
+        expire_after = now - datetime.timedelta(days=removed_days)
+        FlowCount.delete().where(
+            FlowCount.camera.not_in(self.camera_keys),
+            FlowCount.bucket_start < expire_after,
+        ).execute()
+
     def run(self) -> None:
         if self.config.safe_mode:
             logger.info("Safe mode enabled, skipping event cleanup")
@@ -347,6 +389,7 @@ class EventCleanup(threading.Thread):
                 ).execute()
 
             self.expire_snapshots()
+            self.expire_flow_counts()
 
             # drop events from db where has_clip and has_snapshot are false
             events = (

@@ -411,6 +411,7 @@ class TestTrackedObjectEventsCarryFrameTime(unittest.TestCase):
         processor.ptz_autotracker_thread = MagicMock()
         processor.camera_states = {}
         processor.camera_states_lock = threading.Lock()
+        processor.flow_counters = {}
         processor.frame_manager = MagicMock()
         processor.should_save_snapshot = MagicMock(return_value=False)
         processor.should_retain_recording = MagicMock(return_value=False)

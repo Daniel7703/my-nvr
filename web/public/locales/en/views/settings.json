@@ -98,6 +98,7 @@
     "cameraSnapshots": "Snapshots",
     "cameraMotion": "Motion detection",
     "cameraObjects": "Objects",
+    "cameraFlowCounting": "Flow counting",
     "cameraConfigReview": "Review",
     "cameraAudioEvents": "Audio detection",
     "cameraAudioTranscription": "Audio transcription",
@@ -1028,6 +1029,10 @@
       "desc": "Show significant points of the tracked object's path",
       "tips": "<p><strong>Paths</strong></p><br><p>Lines and circles will indicate significant points the tracked object has moved during its lifecycle.</p>"
     },
+    "flow": {
+      "title": "Flow counting",
+      "desc": "Draw counting lines and directions, and show current-hour flow counts"
+    },
     "objectShapeFilterDrawing": {
       "title": "Object Shape Filter Drawing",
       "desc": "Draw a rectangle on the image to view area and ratio details",
@@ -1803,6 +1808,25 @@
     },
     "audioTranscriptionModelSize": {
       "notApplicable": "Not applicable for GenAI providers"
+    },
+    "flowCounting": {
+      "lines": "Counting lines",
+      "linesHelp": "Each line counts tracked objects crossing it in either direction.",
+      "addLine": "Add line",
+      "removeLine": "Remove line",
+      "empty": "No counting lines. Add a line to define where people or vehicles are counted.",
+      "name": "Line name",
+      "enabled": "Enabled",
+      "labels": "Labels",
+      "labelsHelp": "Comma-separated object labels, for example person, car.",
+      "forward": "Forward direction",
+      "reverse": "Reverse direction",
+      "anchor": "Tracking anchor",
+      "anchorBottomCenter": "Bottom center of the box",
+      "anchorCenter": "Center of the box",
+      "hysteresis": "Hysteresis",
+      "cooldown": "Cooldown (seconds)",
+      "canvasHint": "Click the image to place the two endpoints, then drag them to adjust the line. The green arrow marks the forward direction."
     }
   },
   "globalConfig": {
@@ -1991,6 +2015,8 @@
       "parking_lot": "Parking lot",
       "warehouse": "Warehouse",
       "subway_station": "Subway station",
+      "plaza": "Public plaza",
+      "road_traffic": "Road traffic",
       "generic": "Generic"
     },
     "activitySceneFill": {

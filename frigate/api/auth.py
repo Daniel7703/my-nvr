@@ -102,6 +102,8 @@ def require_admin_by_default():
         "/go2rtc/streams",
         "/event_ids",
         "/events",
+        "/flow/lines",
+        "/flow/summary",
         "/cases",
         "/exports",
         "/jobs/export",

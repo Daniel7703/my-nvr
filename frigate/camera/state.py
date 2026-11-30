@@ -2,6 +2,7 @@
 
 import datetime
 import logging
+import math
 import os
 import threading
 from collections import defaultdict
@@ -27,6 +28,8 @@ from frigate.util.image import (
 )
 
 logger = logging.getLogger(__name__)
+
+FLOW_LINE_COLOR = (255, 255, 0)
 
 
 class CameraState:
@@ -244,6 +247,9 @@ class CameraState:
                     2,
                 )
 
+        if draw_options.get("flow"):
+            self._draw_flow_lines(frame_copy)
+
         if draw_options.get("timestamp"):
             ts_color = self.camera_config.timestamp_style.color
             draw_timestamp(
@@ -294,6 +300,69 @@ class CameraState:
                     )
 
         return frame_copy
+
+    def _draw_flow_lines(self, frame: np.ndarray) -> None:
+        """Draw enabled counting lines and their forward direction."""
+        width = self.camera_config.detect.width
+        height = self.camera_config.detect.height
+
+        if not width or not height:
+            return
+
+        for line in self.camera_config.flow_counting.lines:
+            if not line.enabled:
+                continue
+
+            (rx1, ry1), (rx2, ry2) = line.coordinates
+            p1 = (int(rx1 * width), int(ry1 * height))
+            p2 = (int(rx2 * width), int(ry2 * height))
+
+            cv2.line(frame, p1, p2, FLOW_LINE_COLOR, 2)
+            cv2.circle(frame, p1, 4, FLOW_LINE_COLOR, -1)
+            cv2.circle(frame, p2, 4, FLOW_LINE_COLOR, -1)
+
+            dx = p2[0] - p1[0]
+            dy = p2[1] - p1[1]
+            line_length = math.hypot(dx, dy)
+
+            if line_length == 0:
+                continue
+
+            # Positive side matches the counting cross product: (-dy, dx).
+            nx, ny = -dy / line_length, dx / line_length
+            mid_x = (p1[0] + p2[0]) / 2
+            mid_y = (p1[1] + p2[1]) / 2
+
+            cv2.arrowedLine(
+                frame,
+                (int(mid_x - nx * 6), int(mid_y - ny * 6)),
+                (int(mid_x + nx * 34), int(mid_y + ny * 34)),
+                FLOW_LINE_COLOR,
+                2,
+                tipLength=0.35,
+            )
+
+            label_origin = (int(mid_x + nx * 18) - 30, int(mid_y + ny * 18))
+            cv2.putText(
+                frame,
+                line.name,
+                label_origin,
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.55,
+                (0, 0, 0),
+                4,
+                cv2.LINE_AA,
+            )
+            cv2.putText(
+                frame,
+                line.name,
+                label_origin,
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.55,
+                FLOW_LINE_COLOR,
+                2,
+                cv2.LINE_AA,
+            )
 
     def finished(self, obj_id: str) -> None:
         # state rebuilt after a resolution or scene change no longer has the object

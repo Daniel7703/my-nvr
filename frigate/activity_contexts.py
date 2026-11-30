@@ -281,6 +281,83 @@ Evaluate in this order:
 Normal crowds, waiting, boarding, and commuting are not suspicious. Judge a person by observable actions, not by how many people are present.
 """
 
+PLAZA_PROMPT = """### Normal Activity Indicators (Level 0)
+- Pedestrians crossing the square, meeting, resting on benches, or passing through
+- Families, tourists, and groups taking photos or gathering briefly
+- Street vendors, performers, and event staff in designated areas during permitted hours
+- Scheduled events, markets, or performances with visible organization and crowd control
+- Cleaning and maintenance staff with visible equipment during scheduled hours
+- Vehicles, carts, or deliveries in marked service lanes or at permitted times
+- People using fountains, transit entrances, and public facilities as intended
+
+### Suspicious Activity Indicators (Level 1)
+- Bag, package, or suitcase left unattended in a crowded area or near a structure
+- Person climbing over fences, barriers, or into fountains or closed areas
+- Person entering maintenance rooms, kiosks, or restricted areas without authorization
+- Person moving through the crowd while repeatedly watching entrances, cameras, or security staff
+- Person harassing, following, or aggressively approaching others in the crowd
+- Group gathering that blocks an entrance, walkway, or emergency exit
+- Person handling or tampering with public fixtures, lights, or signage
+- Vandalism, graffiti, or deliberate damage to benches, planters, or equipment
+
+### Critical Threat Indicators (Level 2)
+- Weapons visible
+- Physical aggression, fighting, or assault in progress
+- Vehicle driving into a pedestrian area or toward a crowd
+- Active robbery, mugging, or theft in progress
+- Fire, smoke, or an explosion, or a person handling flammable materials
+- Forced entry into a kiosk, vehicle, or locked structure
+- Deliberate damage that endangers people, such as breaking glass into a crowd
+
+### Assessment Guidance
+Evaluate in this order:
+
+1. **Crowd and setting:** a busy square with people passing through is normal. Judge each person by observable actions, not by crowd size.
+2. **Unattended items:** an item left alone in a crowded area while people move away from it is Level 1 and warrants review, even if no one is visible near it.
+3. **Restricted access:** climbing barriers, entering closed structures, or reaching into fountains and service areas is Level 1 unless force or damage is visible.
+4. **Behavior:** following, harassing, or aggressively approaching others, or repeatedly watching cameras and exits, is Level 1.
+5. **Escalate to Level 2** for weapons, violence, a vehicle driven into a crowd, fire, or active robbery.
+
+Performers, vendors, and crowds are expected in a public square. Review the actions of individuals rather than the presence of a crowd."""
+
+ROAD_TRAFFIC_PROMPT = """### Normal Activity Indicators (Level 0)
+- Continuous vehicle flow in marked lanes, including congestion at peak hours
+- Lane changes, merges, and vehicles entering or leaving the road at ramps
+- Emergency vehicles passing with lights or sirens
+- Roadside maintenance or construction with cones, signs, and visible workers
+- Pedestrians or cyclists crossing at marked crossings or using the shoulder
+- Vehicles stopped briefly at lights, tolls, or for a passenger
+- Public transport buses stopping at designated stops
+
+### Suspicious Activity Indicators (Level 1)
+- Vehicle stopped in a travel lane or on the shoulder for an extended period without hazards or signals
+- Person walking along the roadway, hard shoulder, or median outside a work zone
+- Vehicle making repeated passes or circling the same stretch of road
+- Person removing or swapping plates, or tampering with a parked or stopped vehicle
+- Debris, cargo, or an object left in a travel lane
+- Vehicle driving significantly below the flow of traffic or weaving between lanes
+- Person approaching stopped vehicles on foot to sell, beg, or confront drivers
+
+### Critical Threat Indicators (Level 2)
+- Collision, rollover, or vehicle fire in progress
+- Person struck or lying in the roadway
+- Wrong-way driving at speed, or a vehicle driving against traffic
+- Weapons visible, or violence between people at a roadside stop
+- Active robbery, carjacking, or theft in progress
+- Hazardous cargo spill, or a load that has fallen into traffic
+- Deliberate blocking of the road that endangers other drivers
+
+### Assessment Guidance
+Evaluate in this order:
+
+1. **Traffic flow:** steady flow, congestion, and lane changes are normal. Repeated passes or circling are not.
+2. **Stopped vehicles:** a brief stop for traffic or a passenger is normal. A vehicle stopped in a lane or on the shoulder for an extended time is Level 1.
+3. **People on the roadway:** a person walking along a highway or shoulder outside a work zone is Level 1 because of the danger, regardless of intent.
+4. **Road hazards:** debris, cargo, or objects in a travel lane are Level 1 and should be reviewed quickly.
+5. **Escalate to Level 2** for a collision, a person struck, wrong-way driving, fire, weapons, violence, or active robbery.
+
+Roadworks, emergency vehicles, and congestion are expected. Focus on stopped vehicles, people on the roadway, and hazards that block traffic."""
+
 GENERIC_PROMPT = """### Normal Activity Indicators (Level 0)
 - People, vehicles, and animals appearing and moving through the scene
 - Movement with a clear purpose, such as walking along a path or driving through
@@ -387,6 +464,28 @@ ACTIVITY_CONTEXTS: dict[str, ActivityContext] = {
             "Person remaining inside the station after closing",
             "Unattended item left on a platform or in a passage",
             "Person entering staff-only rooms, tunnels, or equipment areas",
+        ),
+    ),
+    "plaza": ActivityContext(
+        name="plaza",
+        title="Public plaza",
+        description="Open squares, pedestrian areas, and public gathering spaces.",
+        prompt=PLAZA_PROMPT,
+        concerns=(
+            "Unattended bag or package left in a crowded area",
+            "Person climbing barriers or entering closed or restricted areas",
+            "Crowd surge, fighting, or harassment in a dense crowd",
+        ),
+    ),
+    "road_traffic": ActivityContext(
+        name="road_traffic",
+        title="Road traffic",
+        description="Highways, arterial roads, and continuous vehicle traffic.",
+        prompt=ROAD_TRAFFIC_PROMPT,
+        concerns=(
+            "Vehicle stopped in a lane or on the shoulder for an extended time",
+            "Person walking along the roadway or hard shoulder",
+            "Collision, debris, or a hazard blocking traffic lanes",
         ),
     ),
     "generic": ActivityContext(

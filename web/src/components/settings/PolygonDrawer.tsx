@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Line, Circle, Group, Text, Rect } from "react-konva";
+import { Line, Circle, Group, Text, Rect, Arrow } from "react-konva";
 import {
   minMax,
   toRGBColorString,
@@ -31,6 +31,8 @@ type PolygonDrawerProps = {
   activeLine?: number;
   snapToLines: (point: number[]) => number[] | null;
   snapPoints: boolean;
+  lineMode?: boolean;
+  directionLabels?: { forward: string; reverse: string };
 };
 
 export default function PolygonDrawer({
@@ -47,6 +49,8 @@ export default function PolygonDrawer({
   activeLine,
   snapToLines,
   snapPoints,
+  lineMode = false,
+  directionLabels,
 }: PolygonDrawerProps) {
   const vertexRadius = 6;
   const flattenedPoints = useMemo(() => flattenPoints(points), [points]);
@@ -60,7 +64,12 @@ export default function PolygonDrawer({
   ) => {
     if (!e.target) return;
 
-    if (!isFinished && points.length >= 3 && e.target.name() === "point-0") {
+    if (
+      !lineMode &&
+      !isFinished &&
+      points.length >= 3 &&
+      e.target.name() === "point-0"
+    ) {
       e.target.scale({ x: 2, y: 2 });
       setCursor("crosshair");
     } else {
@@ -156,6 +165,43 @@ export default function PolygonDrawer({
     return [p1[0], p1[1], p2[0], p2[1]];
   }, [activeLine, points]);
 
+  // Direction marker for counting lines: forward is the left-hand side of
+  // the first-to-second endpoint vector, matching the backend cross product.
+  const directionMarker = useMemo(() => {
+    if (!lineMode || !directionLabels || points.length !== 2) {
+      return undefined;
+    }
+
+    const [x1, y1] = points[0];
+    const [x2, y2] = points[1];
+    const midX = (x1 + x2) / 2;
+    const midY = (y1 + y2) / 2;
+    const length = Math.hypot(x2 - x1, y2 - y1);
+
+    if (!length) {
+      return undefined;
+    }
+
+    const offset = 34;
+    const forwardX = (-(y2 - y1) / length) * offset;
+    const forwardY = ((x2 - x1) / length) * offset;
+
+    return {
+      forwardPoints: [midX, midY, midX + forwardX, midY + forwardY],
+      reversePoints: [midX, midY, midX - forwardX, midY - forwardY],
+      forwardLabel: {
+        x: midX + forwardX * 1.55,
+        y: midY + forwardY * 1.55,
+        text: directionLabels.forward,
+      },
+      reverseLabel: {
+        x: midX - forwardX * 1.55,
+        y: midY - forwardY * 1.55,
+        text: directionLabels.reverse,
+      },
+    };
+  }, [lineMode, directionLabels, points]);
+
   return (
     <Group
       name="polygon"
@@ -172,8 +218,12 @@ export default function PolygonDrawer({
         strokeWidth={3}
         dash={enabled ? undefined : [10, 5]}
         hitStrokeWidth={12}
-        closed={isFinished}
-        fill={colorString(isActive || isHovered ? true : false)}
+        closed={isFinished && !lineMode}
+        fill={
+          lineMode
+            ? undefined
+            : colorString(isActive || isHovered ? true : false)
+        }
         opacity={enabled ? 1 : 0.85}
         onMouseOver={() =>
           isActive
@@ -190,7 +240,7 @@ export default function PolygonDrawer({
             : setCursor("default")
         }
       />
-      {isFinished && isActive && (
+      {isFinished && isActive && !lineMode && (
         <Line
           name="unfilled-line"
           points={flattenedPoints}
@@ -210,6 +260,36 @@ export default function PolygonDrawer({
           strokeWidth={6}
           hitStrokeWidth={12}
         />
+      )}
+      {isActive && directionMarker && (
+        <>
+          <Arrow
+            name="flow-direction-forward"
+            points={directionMarker.forwardPoints}
+            stroke="#22c55e"
+            fill="#22c55e"
+            strokeWidth={3}
+            pointerLength={8}
+            pointerWidth={8}
+            listening={false}
+          />
+          <Text
+            x={directionMarker.forwardLabel.x}
+            y={directionMarker.forwardLabel.y}
+            text={directionMarker.forwardLabel.text}
+            fontSize={13}
+            fill="#22c55e"
+            listening={false}
+          />
+          <Text
+            x={directionMarker.reverseLabel.x}
+            y={directionMarker.reverseLabel.y}
+            text={directionMarker.reverseLabel.text}
+            fontSize={12}
+            fill="#e5e7eb"
+            listening={false}
+          />
+        </>
       )}
       {points.map((point, index) => {
         if (!isActive) {

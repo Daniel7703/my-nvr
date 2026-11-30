@@ -43,9 +43,13 @@ Each installation and even camera can have different parameters for what is cons
 | `parking_lot` | Vehicle areas, garages, driveways | 3 |
 | `warehouse` | Storage, loading docks, restricted areas | 3 |
 | `subway_station` | Subway platforms, gates, passages, track areas | 4 |
+| `plaza` | Public squares, pedestrian areas, gathering spaces | 3 |
+| `road_traffic` | Highways, arterial roads, continuous vehicle flow | 3 |
 | `generic` | Any scene, without assumptions | none |
 
 Each template defines what counts as normal, suspicious, and critical activity for that scene, and some templates also provide default concerns. Those default concerns are only used when `additional_concerns` is empty, and they are what allows review reports to surface more than threats.
+
+GenAI review describes what happened in a review item, while [flow counting](/configuration/flow_counting) measures how many people or vehicles crossed a line. The `plaza` and `road_traffic` scenes pair well with counting lines on the same camera: the scene gives the model context for crowds, congestion, and suspicious behavior, and the line counts provide the volume over time.
 
 To select a template:
 

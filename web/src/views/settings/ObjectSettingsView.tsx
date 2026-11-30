@@ -25,6 +25,7 @@ import { LuExternalLink, LuInfo } from "react-icons/lu";
 import { Link } from "react-router-dom";
 
 import DebugDrawingLayer from "@/components/overlay/DebugDrawingLayer";
+import FlowDebugPanel from "@/components/camera/FlowDebugPanel";
 import { Separator } from "@/components/ui/separator";
 import { isDesktop } from "react-device-detect";
 import { Trans, useTranslation } from "react-i18next";
@@ -103,6 +104,11 @@ export default function ObjectSettingsView({
       title: t("debug.paths.title"),
       description: t("debug.paths.desc"),
       info: <Trans ns="views/settings">debug.paths.tips</Trans>,
+    },
+    {
+      param: "flow",
+      title: t("debug.flow.title"),
+      description: t("debug.flow.desc"),
     },
   ];
 
@@ -338,6 +344,11 @@ export default function ObjectSettingsView({
             </TabsContent>
           )}
         </Tabs>
+        {options?.flow && (
+          <div className="mt-4">
+            <FlowDebugPanel cameraConfig={cameraConfig} />
+          </div>
+        )}
       </div>
 
       {cameraConfig ? (

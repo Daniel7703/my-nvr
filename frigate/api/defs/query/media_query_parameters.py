@@ -1,6 +1,6 @@
 from enum import Enum
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class Extension(str, Enum):
@@ -23,6 +23,10 @@ class MediaLatestFrameQueryParams(BaseModel):
     motion: int | None = None
     paths: int | None = None
     regions: int | None = None
+    flow: int | None = Field(
+        default=None,
+        description="Draw enabled flow counting lines and their forward direction.",
+    )
     quality: int | None = 70
     height: int | None = None
     store: int | None = None
@@ -46,3 +50,7 @@ class MediaMjpegFeedQueryParams(BaseModel):
     mask: int | None = None
     motion: int | None = None
     regions: int | None = None
+    flow: int | None = Field(
+        default=None,
+        description="Draw enabled flow counting lines and their forward direction.",
+    )

@@ -53,6 +53,7 @@ i18n
       "views/configEditor",
       "views/events",
       "views/explore",
+      "views/flow",
       "views/exports",
       "views/faceLibrary",
       "views/live",

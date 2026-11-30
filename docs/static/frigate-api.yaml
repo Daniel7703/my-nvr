@@ -4198,6 +4198,117 @@ paths:
       security:
         - frigateAdminAuth: []
       x-required-role: admin
+  /flow/lines:
+    get:
+      tags:
+        - Flow
+      summary: Get Flow Lines
+      description: |-
+        **Access:** Any authenticated user.
+
+        Return the counting line definitions for cameras the user may access.
+      operationId: get_flow_lines_flow_lines_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+      security:
+        - frigateUserAuth: []
+      x-required-role: any
+  /flow/summary:
+    get:
+      tags:
+        - Flow
+      summary: Get Flow Summary
+      description: |-
+        **Access:** Any authenticated user.
+
+        Return aggregate totals and a time series of crossing counts.
+      operationId: get_flow_summary_flow_summary_get
+      parameters:
+        - name: camera
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: string
+              - type: 'null'
+            title: Camera
+        - name: line
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: string
+              - type: 'null'
+            title: Line
+        - name: direction
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: string
+              - type: 'null'
+            title: Direction
+        - name: label
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: string
+              - type: 'null'
+            title: Label
+        - name: start
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: number
+              - type: 'null'
+            title: Start
+        - name: end
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: number
+              - type: 'null'
+            title: End
+        - name: bucket
+          in: query
+          required: false
+          schema:
+            enum:
+              - hour
+              - day
+            type: string
+            default: hour
+            title: Bucket
+        - name: timezone
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: string
+              - type: 'null'
+            title: Timezone
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateUserAuth: []
+      x-required-role: any
   /hardware/probe:
     get:
       tags:
@@ -5971,6 +6082,14 @@ paths:
               - type: integer
               - type: 'null'
             title: Regions
+        - name: flow
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: integer
+              - type: 'null'
+            title: Flow
       responses:
         '200':
           description: Successful Response
@@ -6097,6 +6216,14 @@ paths:
               - type: integer
               - type: 'null'
             title: Regions
+        - name: flow
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: integer
+              - type: 'null'
+            title: Flow
         - name: quality
           in: query
           required: false

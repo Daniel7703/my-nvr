@@ -32,6 +32,7 @@ from .audio import AudioConfig
 from .birdseye import BirdseyeCameraConfig
 from .detect import DetectConfig
 from .ffmpeg import CameraFfmpegConfig, CameraInput
+from .flow import FlowCountingConfig
 from .live import CameraLiveConfig
 from .motion import MotionConfig
 from .mqtt import CameraMqttConfig
@@ -106,6 +107,11 @@ class CameraConfig(FrigateBaseModel):
     ffmpeg: CameraFfmpegConfig = Field(
         title="Streams (FFmpeg)",
         description="Camera stream inputs and FFmpeg options, including binary path, args, hwaccel, and per-role output args.",
+    )
+    flow_counting: FlowCountingConfig = Field(
+        default_factory=FlowCountingConfig,
+        title="Flow counting",
+        description="Crossing-line counting for people and vehicles. Counts are stored separately from events and reviews.",
     )
     live: CameraLiveConfig = Field(
         default_factory=CameraLiveConfig,

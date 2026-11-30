@@ -214,6 +214,10 @@ const CameraRecordingSettingsPage = createSectionPage("record", "camera");
 const CameraSnapshotsSettingsPage = createSectionPage("snapshots", "camera");
 const CameraMotionSettingsPage = createSectionPage("motion", "camera");
 const CameraObjectsSettingsPage = createSectionPage("objects", "camera");
+const CameraFlowCountingSettingsPage = createSectionPage(
+  "flow_counting",
+  "camera",
+);
 const CameraReviewSettingsPage = createSectionPage("review", "camera");
 const CameraAudioEventsSettingsPage = createSectionPage("audio", "camera");
 const CameraAudioTranscriptionSettingsPage = createSectionPage(
@@ -259,6 +263,7 @@ const SECTION_VIEWS = {
   globalTimestampStyle: GlobalTimestampStyleSettingsPage,
   cameraDetect: CameraDetectSettingsPage,
   cameraObjects: CameraObjectsSettingsPage,
+  cameraFlowCounting: CameraFlowCountingSettingsPage,
   cameraMotion: CameraMotionSettingsPage,
   motionTuner: MotionTunerView,
   cameraFfmpeg: CameraFfmpegSettingsPage,
@@ -320,6 +325,7 @@ const CAMERA_SELECT_BUTTON_PAGES = [
   "cameraSnapshots",
   "cameraMotion",
   "cameraObjects",
+  "cameraFlowCounting",
   "cameraReview",
   "cameraAudioEvents",
   "cameraAudioTranscription",
@@ -345,6 +351,7 @@ const CAMERA_SECTION_MAPPING: Record<string, SettingsType> = {
   snapshots: "cameraSnapshots",
   motion: "cameraMotion",
   objects: "cameraObjects",
+  flow_counting: "cameraFlowCounting",
   review: "cameraReview",
   audio: "cameraAudioEvents",
   audio_transcription: "cameraAudioTranscription",

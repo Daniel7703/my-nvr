@@ -21,6 +21,9 @@ type PolygonCanvasProps = {
   selectedZoneMask: PolygonType[] | undefined;
   activeLine?: number;
   snapPoints: boolean;
+  // Limits editing to a straight two-point line. Used by counting lines.
+  lineMode?: boolean;
+  directionLabels?: { forward: string; reverse: string };
 };
 
 export function PolygonCanvas({
@@ -35,6 +38,8 @@ export function PolygonCanvas({
   selectedZoneMask,
   activeLine,
   snapPoints,
+  lineMode = false,
+  directionLabels,
 }: PolygonCanvasProps) {
   const [isLoaded, setIsLoaded] = useState(false);
   const [image, setImage] = useState<HTMLImageElement | undefined>();
@@ -121,6 +126,27 @@ export function PolygonCanvas({
     const mousePos = stage.getPointerPosition() ?? { x: 0, y: 0 };
     const intersection = stage.getIntersection(mousePos);
 
+    if (lineMode) {
+      // A counting line has exactly two endpoints. Clicking the image places
+      // them in order; further clicks are ignored until a point is moved.
+      if (
+        intersection?.getClassName() === "Circle" ||
+        activePolygon.points.length >= 2
+      ) {
+        return;
+      }
+
+      const updatedPolygons = [...polygons];
+      const points = [...activePolygon.points, [mousePos.x, mousePos.y]];
+      updatedPolygons[activePolygonIndex] = {
+        ...activePolygon,
+        points,
+        isFinished: points.length === 2,
+      };
+      setPolygons(updatedPolygons);
+      return;
+    }
+
     // right click on desktops to delete a point
     if (
       e.evt instanceof MouseEvent &&
@@ -202,7 +228,8 @@ export function PolygonCanvas({
     const stage = e.target.getStage();
     if (stage) {
       // we add an unfilled line for adding points when finished
-      const index = e.target.index - (activePolygon.isFinished ? 2 : 1);
+      const index =
+        e.target.index - (activePolygon.isFinished && !lineMode ? 2 : 1);
       const dragged = e.target.getAbsolutePosition();
       let pos = [dragged.x, dragged.y];
 
@@ -330,6 +357,8 @@ export function PolygonCanvas({
                 handleGroupDragEnd={handleGroupDragEnd}
                 activeLine={activeLine}
                 snapPoints={snapPoints}
+                lineMode={lineMode}
+                directionLabels={directionLabels}
                 snapToLines={(point) =>
                   snapPoints
                     ? snapPointToLines(
@@ -360,6 +389,8 @@ export function PolygonCanvas({
               handleGroupDragEnd={handleGroupDragEnd}
               activeLine={activeLine}
               snapPoints={snapPoints}
+              lineMode={lineMode}
+              directionLabels={directionLabels}
               snapToLines={(point) =>
                 snapPoints
                   ? snapPointToLines(

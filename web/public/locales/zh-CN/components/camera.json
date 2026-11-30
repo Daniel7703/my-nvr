@@ -85,6 +85,17 @@
     "mask": "遮罩",
     "motion": "画面变动",
     "regions": "区域",
-    "paths": "行动轨迹"
+    "paths": "行动轨迹",
+    "flow": "流量统计",
+    "flowPanel": {
+      "title": "当前小时",
+      "disabled": "该摄像头未启用流量统计。",
+      "loadFailed": "无法加载流量计数。",
+      "retry": "重试",
+      "noLines": {
+        "title": "没有可用的计数线",
+        "description": "为该摄像头添加并启用计数线后，这里会显示计数。"
+      }
+    }
   }
 }

@@ -86,6 +86,42 @@ class TestActivityContexts(unittest.TestCase):
         self.assertIsNotNone(context)
         self.assertEqual(context, ACTIVITY_CONTEXTS["subway_station"])
 
+    def test_plaza_template_covers_crowd_hazards(self):
+        context = resolve_activity_context("plaza")
+
+        self.assertIsNotNone(context)
+        self.assertEqual(context.name, "plaza")
+        self.assertIn("crowd", context.prompt.lower())
+        self.assertIn("unattended", context.prompt.lower())
+
+        concerns = " ".join(context.concerns).lower()
+        self.assertIn("unattended", concerns)
+        self.assertIn("climb", concerns)
+        self.assertIn("crowd", concerns)
+
+    def test_road_traffic_template_covers_traffic_hazards(self):
+        context = resolve_activity_context("road_traffic")
+
+        self.assertIsNotNone(context)
+        self.assertEqual(context.name, "road_traffic")
+        self.assertIn("lane", context.prompt.lower())
+        self.assertIn("shoulder", context.prompt.lower())
+
+        concerns = " ".join(context.concerns).lower()
+        self.assertIn("shoulder", concerns)
+        self.assertIn("collision", concerns)
+
+    def test_plaza_and_road_traffic_are_resolvable_from_enum(self):
+        for member in (
+            ActivityContextEnum.plaza,
+            ActivityContextEnum.road_traffic,
+        ):
+            with self.subTest(context=member.value):
+                self.assertEqual(
+                    resolve_activity_context(member),
+                    ACTIVITY_CONTEXTS[member.value],
+                )
+
     def test_available_names_are_sorted_and_include_custom(self):
         names = available_activity_context_names({"zebra_zone": "text"})
 

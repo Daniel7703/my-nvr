@@ -1,0 +1,22 @@
+{
+  "documentTitle": "Flow counting - Frigate",
+  "loadFailed": "Unable to load flow counting data",
+  "total": "Total crossings",
+  "noLines": {
+    "title": "No counting lines configured",
+    "description": "Add at least one counting line to a camera in Settings > Flow counting to collect cross-line counts."
+  },
+  "noData": {
+    "title": "No crossings in this range",
+    "description": "Try a different time range, direction, or counting line."
+  },
+  "filters": {
+    "camera": "Camera",
+    "line": "Counting line",
+    "direction": "Direction",
+    "allDirections": "All directions",
+    "hour": "Hourly",
+    "day": "Daily",
+    "last24Hours": "Last 24 hours"
+  }
+}

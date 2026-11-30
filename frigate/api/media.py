@@ -134,6 +134,7 @@ async def mjpeg_feed(
         "mask": params.mask,
         "motion_boxes": params.motion,
         "regions": params.regions,
+        "flow": params.flow,
     }
     if camera_name in request.app.frigate_config.cameras:
         # return a multipart response
@@ -235,6 +236,7 @@ async def latest_frame(
         "motion_boxes": params.motion,
         "paths": params.paths,
         "regions": params.regions,
+        "flow": params.flow,
     }
     quality_params = get_image_quality_params(extension.value, params.quality)
 

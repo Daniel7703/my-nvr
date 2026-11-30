@@ -6,6 +6,7 @@ export const CAMERA_PAGE_BY_SECTION: Record<string, string> = {
   snapshots: "cameraSnapshots",
   motion: "cameraMotion",
   objects: "cameraObjects",
+  flow_counting: "cameraFlowCounting",
   review: "cameraReview",
   audio: "cameraAudioEvents",
   audio_transcription: "cameraAudioTranscription",

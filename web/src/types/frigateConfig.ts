@@ -116,6 +116,21 @@ export interface CameraConfig {
     cmd: string;
     roles: string[];
   }[];
+  flow_counting: {
+    enabled: boolean;
+    lines: {
+      name: string;
+      enabled: boolean;
+      coordinates: number[][];
+      labels: string[];
+      forward: string;
+      reverse: string;
+      anchor: "bottom_center" | "center";
+      hysteresis: number;
+      cooldown: number;
+    }[];
+    retention_days: number;
+  };
   live: {
     height: number;
     quality: number;

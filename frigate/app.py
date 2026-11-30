@@ -62,6 +62,7 @@ from frigate.log import _stop_logging
 from frigate.models import (
     Event,
     Export,
+    FlowCount,
     Notice,
     NoticeStats,
     Previews,
@@ -88,6 +89,7 @@ from frigate.stats.emitter import StatsEmitter
 from frigate.stats.util import stats_init
 from frigate.storage import StorageMaintainer
 from frigate.timeline import TimelineProcessor
+from frigate.track.flow_writer import FlowCountWriter
 from frigate.track.object_processing import TrackedObjectProcessor
 from frigate.util.builtin import empty_and_close_queue
 from frigate.util.image import UntrackedSharedMemory
@@ -185,6 +187,9 @@ class FrigateApp:
 
         # Queue for timeline events
         self.timeline_queue: Queue = mp.Queue()
+
+        # Queue for flow counting crossings from the camera state processor
+        self.flow_count_queue: Queue = mp.Queue()
 
     def init_database(self) -> None:
         def vacuum_db(db: SqliteDatabase) -> None:
@@ -294,6 +299,7 @@ class FrigateApp:
         models = [
             Event,
             Export,
+            FlowCount,
             Notice,
             NoticeStats,
             Previews,
@@ -449,8 +455,17 @@ class FrigateApp:
             self.detected_frames_queue,
             self.ptz_autotracker_thread,
             self.stop_event,
+            self.flow_count_queue,
         )
         self.detected_frames_processor.start()
+
+    def start_flow_count_writer(self) -> None:
+        self.flow_count_writer = FlowCountWriter(
+            self.flow_count_queue,
+            self.stop_event,
+            self.dispatcher,
+        )
+        self.flow_count_writer.start()
 
     def start_video_output_processor(self) -> None:
         output_processor = OutputProcess(self.config, self.stop_event)
@@ -696,6 +711,7 @@ class FrigateApp:
         self.start_video_output_processor()
         self.start_ptz_autotracker()
         self.start_detected_frames_processor()
+        self.start_flow_count_writer()
         self.start_camera_processor()
         self.start_audio_processor()
         self.start_storage_maintainer()
@@ -780,6 +796,8 @@ class FrigateApp:
 
         self.detected_frames_processor.join()
         empty_and_close_queue(self.detected_frames_queue)
+        self.flow_count_writer.join()
+        empty_and_close_queue(self.flow_count_queue)
         logger.info("Detected frames queue closed")
 
         self.timeline_processor.join()

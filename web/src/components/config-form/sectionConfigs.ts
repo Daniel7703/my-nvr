@@ -26,6 +26,7 @@ import detect from "./section-configs/detect";
 import environmentVars from "./section-configs/environment_vars";
 import faceRecognition from "./section-configs/face_recognition";
 import ffmpeg from "./section-configs/ffmpeg";
+import flowCounting from "./section-configs/flow_counting";
 import genai from "./section-configs/genai";
 import live from "./section-configs/live";
 import logger from "./section-configs/logger";
@@ -53,6 +54,7 @@ export const sectionConfigs: Record<string, SectionConfigOverrides> = {
   snapshots,
   motion,
   objects,
+  flow_counting: flowCounting,
   review,
   audio,
   live,

@@ -85,6 +85,17 @@
     "mask": "Mask",
     "motion": "Motion",
     "regions": "Regions",
-    "paths": "Paths"
+    "paths": "Paths",
+    "flow": "Flow counting",
+    "flowPanel": {
+      "title": "Current hour",
+      "disabled": "Flow counting is not enabled for this camera.",
+      "loadFailed": "Unable to load flow counts.",
+      "retry": "Retry",
+      "noLines": {
+        "title": "No counting lines",
+        "description": "Add and enable a counting line for this camera to see counts here."
+      }
+    }
   }
 }

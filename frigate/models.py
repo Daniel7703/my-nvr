@@ -213,3 +213,16 @@ class NoticeStats(Model):
     reported_occurrences = IntegerField(default=0)
     reported_acknowledgements = IntegerField(default=0)
     reported_mutes = IntegerField(default=0)
+
+
+class FlowCount(Model):
+    id = CharField(null=False, primary_key=True, max_length=32)
+    camera = CharField(index=True, max_length=20)
+    line = CharField(max_length=100)
+    direction = CharField(max_length=100)
+    label = CharField(max_length=20)
+    bucket_start = DateTimeField(index=True)
+    count = IntegerField(default=0)
+
+    class Meta:
+        indexes = ((("camera", "line", "direction", "label", "bucket_start"), True),)

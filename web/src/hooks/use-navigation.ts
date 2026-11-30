@@ -7,7 +7,7 @@ import { FaCompactDisc, FaVideo } from "react-icons/fa";
 import { IoSearch } from "react-icons/io5";
 import { LuConstruction } from "react-icons/lu";
 import { MdCategory, MdChat, MdVideoLibrary } from "react-icons/md";
-import { TbFaceId } from "react-icons/tb";
+import { TbArrowsExchange, TbFaceId } from "react-icons/tb";
 import useSWR from "swr";
 import { useIsAdmin } from "./use-is-admin";
 
@@ -19,6 +19,7 @@ export const ID_PLAYGROUND = 5;
 export const ID_FACE_LIBRARY = 6;
 export const ID_CLASSIFICATION = 7;
 export const ID_CHAT = 8;
+export const ID_FLOW = 9;
 
 export default function useNavigation(
   variant: "primary" | "secondary" = "primary",
@@ -34,6 +35,16 @@ export default function useNavigation(
         agent?.roles?.includes("chat"),
       ),
     [config?.genai],
+  );
+
+  const hasFlowLines = useMemo(
+    () =>
+      Object.values(config?.cameras ?? {}).some(
+        (camera) =>
+          camera.flow_counting?.enabled &&
+          camera.flow_counting.lines.some((line) => line.enabled),
+      ),
+    [config?.cameras],
   );
 
   return useMemo(
@@ -59,6 +70,14 @@ export default function useNavigation(
           icon: IoSearch,
           title: "menu.explore",
           url: "/explore",
+        },
+        {
+          id: ID_FLOW,
+          variant,
+          icon: TbArrowsExchange,
+          title: "menu.flow",
+          url: "/flow",
+          enabled: isDesktop && hasFlowLines,
         },
         {
           id: ID_EXPORT,
@@ -100,6 +119,12 @@ export default function useNavigation(
           enabled: isDesktop && isAdmin && hasChatAgent,
         },
       ] as NavData[],
-    [config?.face_recognition?.enabled, hasChatAgent, variant, isAdmin],
+    [
+      config?.face_recognition?.enabled,
+      hasChatAgent,
+      hasFlowLines,
+      variant,
+      isAdmin,
+    ],
   );
 }

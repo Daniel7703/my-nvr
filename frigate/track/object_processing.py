@@ -43,6 +43,7 @@ from frigate.events.types import EventStateEnum, EventTypeEnum
 from frigate.models import Event, ReviewSegment, Timeline
 from frigate.output.birdseye import get_canvas_shape
 from frigate.ptz.autotrack import PtzAutoTracker
+from frigate.track.flow_counter import FlowCounter
 from frigate.track.tracked_object import TrackedObject
 from frigate.util.image import SharedMemoryFrameManager
 
@@ -63,6 +64,7 @@ class TrackedObjectProcessor(threading.Thread):
         tracked_objects_queue: MpQueue,
         ptz_autotracker_thread: PtzAutoTracker,
         stop_event: MpEvent,
+        flow_count_queue: Any | None = None,
     ) -> None:
         super().__init__(name="detected_frames_processor")
         self.config = config
@@ -71,6 +73,8 @@ class TrackedObjectProcessor(threading.Thread):
         self.stop_event: MpEvent = stop_event
         self.camera_states: dict[str, CameraState] = {}
         self.camera_states_lock = threading.Lock()
+        self.flow_count_queue = flow_count_queue
+        self.flow_counters: dict[str, FlowCounter] = {}
         self.frame_manager = SharedMemoryFrameManager()
         self.birdseye_yuv_shape: tuple[int, int] | None = None
 
@@ -256,6 +260,11 @@ class TrackedObjectProcessor(threading.Thread):
 
         camera_state = CameraState(
             camera, self.config, self.frame_manager, self.ptz_autotracker_thread
+        )
+        self.flow_counters[camera] = FlowCounter(
+            camera,
+            camera_state.camera_config.flow_counting,
+            camera_state.camera_config.frame_shape,
         )
         camera_state.on("start", start)
         camera_state.on("autotrack", autotrack)
@@ -782,6 +791,7 @@ class TrackedObjectProcessor(threading.Thread):
 
                     self.camera_activity.pop(camera, None)
                     self.last_motion_detected.pop(camera, None)
+                    self.flow_counters.pop(camera, None)
 
                 self.requestor.send_data(UPDATE_CAMERA_ACTIVITY, self.camera_activity)
 
@@ -875,6 +885,15 @@ class TrackedObjectProcessor(threading.Thread):
             camera_state.update(
                 frame_name, frame_time, current_tracked_objects, motion_boxes, regions
             )
+
+            flow_counter = self.flow_counters.get(camera)
+
+            if flow_counter is not None:
+                for crossing in flow_counter.process(
+                    frame_time, camera_state.tracked_objects.values()
+                ):
+                    if self.flow_count_queue is not None:
+                        self.flow_count_queue.put(crossing)
 
             self.update_mqtt_motion(camera, camera_config, frame_time, motion_boxes)
 

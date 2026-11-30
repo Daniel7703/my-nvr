@@ -69,6 +69,7 @@
     "cameraSnapshots": "快照",
     "cameraMotion": "画面变动检测",
     "cameraObjects": "目标",
+    "cameraFlowCounting": "流量统计",
     "cameraConfigReview": "核查",
     "cameraAudioEvents": "音频检测",
     "cameraAudioTranscription": "音频转录",
@@ -481,6 +482,10 @@
       "title": "行动轨迹",
       "desc": "显示被追踪目标的行动轨迹关键点",
       "tips": "<p><strong>行动轨迹</strong></p><p>将使用<strong>线条</strong>和<strong>点</strong>来标示被追踪目标在其活动周期内移动的关键位置点。</p>"
+    },
+    "flow": {
+      "title": "流量统计",
+      "desc": "在画面上显示计数线与方向，并展示当前小时的流量计数"
     },
     "audio": {
       "title": "音频",
@@ -1686,6 +1691,25 @@
     },
     "audioTranscriptionModelSize": {
       "notApplicable": "生成式 AI 服务商不适用"
+    },
+    "flowCounting": {
+      "lines": "计数线",
+      "linesHelp": "每条计数线按两个方向统计穿过它的跟踪目标。",
+      "addLine": "添加计数线",
+      "removeLine": "删除计数线",
+      "empty": "还没有计数线。添加一条计数线来定义人流或车流的统计位置。",
+      "name": "计数线名称",
+      "enabled": "启用",
+      "labels": "目标标签",
+      "labelsHelp": "用英文逗号分隔的目标标签，例如 person, car。",
+      "forward": "正向名称",
+      "reverse": "反向名称",
+      "anchor": "跟踪锚点",
+      "anchorBottomCenter": "目标框底边中点",
+      "anchorCenter": "目标框中心",
+      "hysteresis": "迟滞带",
+      "cooldown": "冷却时间（秒）",
+      "canvasHint": "在画面上点击放置两个端点，然后拖动端点调整计数线。绿色箭头表示正向。"
     }
   },
   "cameraConfig": {
@@ -2031,6 +2055,8 @@
       "parking_lot": "停车场",
       "warehouse": "仓库",
       "subway_station": "地铁站",
+      "plaza": "广场",
+      "road_traffic": "公路车流",
       "generic": "通用"
     },
     "activitySceneFill": {

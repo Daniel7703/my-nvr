@@ -231,6 +231,58 @@
             }
         }
     },
+    "flow_counting": {
+        "label": "流量统计",
+        "description": "统计穿过计数线的人流和车流。计数记录与事件、核查分开存储。",
+        "enabled": {
+            "label": "启用流量统计",
+            "description": "为此摄像头启用跨线计数。默认关闭，不影响事件、核查、区域或录制。"
+        },
+        "lines": {
+            "label": "计数线",
+            "description": "在此摄像头上定义的计数线，每条线统计穿过它的跟踪目标。",
+            "name": {
+                "label": "计数线名称",
+                "description": "此摄像头内计数线的唯一名称，用于存储和查询计数。"
+            },
+            "enabled": {
+                "label": "启用",
+                "description": "启用或停用这条计数线的统计。"
+            },
+            "coordinates": {
+                "label": "端点",
+                "description": "定义计数线的两个相对坐标点（0 到 1）：[[x1, y1], [x2, y2]]。"
+            },
+            "labels": {
+                "label": "目标标签",
+                "description": "穿过计数线时计入统计的目标标签。留空则统计所有跟踪目标。"
+            },
+            "forward": {
+                "label": "正向名称",
+                "description": "目标从计数线方向的右侧穿到左侧时报告的名称。"
+            },
+            "reverse": {
+                "label": "反向名称",
+                "description": "目标以相反方向穿过计数线时报告的名称。"
+            },
+            "anchor": {
+                "label": "跟踪锚点",
+                "description": "用于判断是否跨线的目标框位置。地面上的人和车辆适合使用底边中点。"
+            },
+            "hysteresis": {
+                "label": "迟滞带",
+                "description": "目标离开计数线多远才记录一次方向变化，按画面短边的比例计算。用于抑制抖动。"
+            },
+            "cooldown": {
+                "label": "冷却时间（秒）",
+                "description": "同一目标在同一条计数线上两次计数之间的最小秒数。用于抑制快速往返穿越。"
+            }
+        },
+        "retention_days": {
+            "label": "计数保留天数",
+            "description": "流量计数记录的保留天数。设为 0 时跟随摄像头的录像保留策略。"
+        }
+    },
     "mqtt": {
         "label": "MQTT",
         "description": "MQTT 图像发布设置。",

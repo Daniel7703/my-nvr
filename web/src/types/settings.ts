@@ -35,6 +35,7 @@ export const settingsViewGroups = [
     views: [
       "cameraDetect",
       "cameraObjects",
+      "cameraFlowCounting",
       "cameraMotion",
       "motionTuner",
       "cameraFfmpeg",

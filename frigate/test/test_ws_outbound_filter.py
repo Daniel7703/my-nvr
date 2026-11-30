@@ -166,6 +166,11 @@ class TestClassifyOutbound(unittest.TestCase):
             self._classify("tracked_object_update"), ("payload_camera", ("camera",))
         )
 
+    def test_flow_counting_marks_payload_camera_path(self):
+        self.assertEqual(
+            self._classify("flow_counting"), ("payload_camera", ("camera",))
+        )
+
     # --- Reshape ---
 
     def test_camera_activity_is_reshape_by_camera_key(self):
@@ -714,6 +719,28 @@ class TestPublishEndToEnd(unittest.TestCase):
         self.client.publish("events", json.dumps({"after": {"camera": "garage"}}))
         self.assertEqual(len(self.admin.sent), 1)
         self.assertEqual(len(self.restricted.sent), 0)
+
+    def test_flow_counting_filtered_by_payload_camera(self):
+        payload = {
+            "camera": "garage",
+            "line": "gate",
+            "direction": "in",
+            "label": "person",
+            "bucket_start": "2026-01-01T10:00:00",
+            "count": 1,
+            "total": 5,
+            "timestamp": 1767261600.0,
+        }
+        self.client.publish("flow_counting", json.dumps(payload))
+        self.assertEqual(len(self.admin.sent), 1)
+        self.assertEqual(len(self.restricted.sent), 0)
+        self.assertEqual(len(self.anon.sent), 0)
+
+        payload["camera"] = "front_door"
+        self.client.publish("flow_counting", json.dumps(payload))
+        self.assertEqual(len(self.admin.sent), 2)
+        self.assertEqual(len(self.restricted.sent), 1)
+        self.assertEqual(len(self.anon.sent), 0)
 
     def test_camera_activity_reshaped_per_recipient(self):
         self.client.publish(

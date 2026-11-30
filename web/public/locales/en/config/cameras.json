@@ -231,6 +231,58 @@
       }
     }
   },
+  "flow_counting": {
+    "label": "Flow counting",
+    "description": "Crossing-line counting for people and vehicles. Counts are stored separately from events and reviews.",
+    "enabled": {
+      "label": "Enable flow counting",
+      "description": "Enable crossing-line counting for this camera. Disabled by default and does not affect events, reviews, zones, or recordings."
+    },
+    "lines": {
+      "label": "Counting lines",
+      "description": "Counting lines defined on this camera. Each line counts tracked objects that cross it.",
+      "name": {
+        "label": "Line name",
+        "description": "Unique name for this counting line on the camera. Used to store and query its counts."
+      },
+      "enabled": {
+        "label": "Enabled",
+        "description": "Enable or disable counting for this line."
+      },
+      "coordinates": {
+        "label": "Endpoints",
+        "description": "Exactly two relative points (0 to 1) that define the line: [[x1, y1], [x2, y2]]."
+      },
+      "labels": {
+        "label": "Labels",
+        "description": "Object labels that are counted when they cross this line. An empty list counts every tracked label."
+      },
+      "forward": {
+        "label": "Forward direction name",
+        "description": "Name reported when an object crosses the line from the right side to the left side of the line direction."
+      },
+      "reverse": {
+        "label": "Reverse direction name",
+        "description": "Name reported when an object crosses the line in the opposite direction."
+      },
+      "anchor": {
+        "label": "Anchor point",
+        "description": "Point on the object box used for the crossing test. Bottom center suits people and vehicles on the ground."
+      },
+      "hysteresis": {
+        "label": "Hysteresis",
+        "description": "Distance from the line, as a fraction of the frame's short side, that an object must clear before a side change is recorded. Suppresses jitter."
+      },
+      "cooldown": {
+        "label": "Cooldown seconds",
+        "description": "Minimum seconds between two counts for the same object on the same line. Suppresses quick back-and-forth crossings."
+      }
+    },
+    "retention_days": {
+      "label": "Count retention days",
+      "description": "Days to keep flow count records. Set to 0 to follow the camera's recording retention."
+    }
+  },
   "live": {
     "label": "Live playback",
     "description": "Settings used by the Web UI to control live stream selection, resolution and quality.",

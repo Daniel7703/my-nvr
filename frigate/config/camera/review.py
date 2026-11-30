@@ -48,6 +48,8 @@ class ActivityContextEnum(str, Enum):
     parking_lot = "parking_lot"
     warehouse = "warehouse"
     subway_station = "subway_station"
+    plaza = "plaza"
+    road_traffic = "road_traffic"
     generic = "generic"
 
 

@@ -1,0 +1,22 @@
+{
+  "documentTitle": "流量统计 - Frigate",
+  "loadFailed": "无法加载流量统计数据",
+  "total": "通过总量",
+  "noLines": {
+    "title": "尚未配置计数线",
+    "description": "请在 设置 > 流量统计 中为摄像头添加至少一条计数线，才能开始统计跨线数量。"
+  },
+  "noData": {
+    "title": "该时间范围内没有通过记录",
+    "description": "请尝试调整时间范围、方向或计数线。"
+  },
+  "filters": {
+    "camera": "摄像头",
+    "line": "计数线",
+    "direction": "方向",
+    "allDirections": "全部方向",
+    "hour": "按小时",
+    "day": "按天",
+    "last24Hours": "最近 24 小时"
+  }
+}

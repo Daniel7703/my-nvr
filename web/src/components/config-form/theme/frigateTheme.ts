@@ -59,6 +59,7 @@ import { DictAsYamlField } from "./fields/DictAsYamlField";
 import { KnownPlatesField } from "./fields/KnownPlatesField";
 import { LiveStreamsField } from "./fields/LiveStreamsField";
 import { LiveTranscodeField } from "./fields/LiveTranscodeField";
+import { FlowLinesField } from "./fields/FlowLinesField";
 
 export interface FrigateTheme {
   widgets: RegistryWidgetsType;
@@ -125,5 +126,6 @@ export const frigateTheme: FrigateTheme = {
     KnownPlatesField: KnownPlatesField,
     LiveStreamsField: LiveStreamsField,
     LiveTranscodeField: LiveTranscodeField,
+    FlowLinesField: FlowLinesField,
   },
 };

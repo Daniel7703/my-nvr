@@ -10,7 +10,14 @@ webrtc:
 streams:
   demo: exec:ffmpeg -stream_loop -1 -re -i /media/frigate/demo.mp4 -c:v copy -an -f rtsp {output}
   cam2: exec:ffmpeg -stream_loop -1 -re -ss 12 -i /media/frigate/demo2.mp4 -c:v copy -an -f rtsp {output}
+  # debug/ 下的测试视频，各自循环成一路 RTSP，供 Frigate 直播与摄像头管理使用
+  activity: exec:ffmpeg -stream_loop -1 -re -i /media/frigate/people-activity.mp4 -c:v copy -an -f rtsp {output}
+  traffic01: exec:ffmpeg -stream_loop -1 -re -i /media/frigate/people-traffic01.mp4 -c:v copy -an -f rtsp {output}
+  traffic4k: exec:ffmpeg -stream_loop -1 -re -i /media/frigate/traffic-4k-1.mp4 -c:v copy -an -f rtsp {output}
+  traffic02: exec:ffmpeg -stream_loop -1 -re -i /media/frigate/traffic02.mp4 -c:v copy -an -f rtsp {output}
   # 电脑摄像头：V4L2 输出 MJPEG，录像是 h264 直存，所以由 go2rtc 转码一路 h264
   # 用 exec 而不是 ffmpeg: 源，因为 ffmpeg: 源不会把 v4l2 专用参数传给输入
   # 沙箱内设备固定为 /dev/video0，换彩色/红外由 up.sh 的 WEBCAM_DEV 决定
   webcam: exec:/opt/frigate/.devrun/webcam-src.sh {output}
+  legit:
+    - rtsp://10.0.0.1:554/video
