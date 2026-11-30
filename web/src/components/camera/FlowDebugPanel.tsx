@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import useSWR from "swr";
+import { useWsMessageSubscribe } from "@/api/ws";
 import ActivityIndicator from "@/components/indicators/activity-indicator";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,6 +15,11 @@ type FlowDebugPanelProps = {
 };
 
 const REFRESH_INTERVAL_MS = 5000;
+
+// Keep the function identity stable: SWR restarts its refresh timer whenever
+// this option changes, so an inline arrow would reset the timer on every
+// render and polling would never fire.
+const flowRefreshInterval = () => (document.hidden ? 0 : REFRESH_INTERVAL_MS);
 
 export default function FlowDebugPanel({ cameraConfig }: FlowDebugPanelProps) {
   const { t, i18n } = useTranslation(["components/camera"]);
@@ -65,7 +71,23 @@ export default function FlowDebugPanel({ cameraConfig }: FlowDebugPanelProps) {
     isLoading,
     mutate,
   } = useSWR<FlowSummary>(summaryKey, {
-    refreshInterval: () => (document.hidden ? 0 : REFRESH_INTERVAL_MS),
+    refreshInterval: flowRefreshInterval,
+  });
+
+  // Counts are written in batches roughly once per second and pushed over
+  // the websocket, so refetch as soon as this camera reports a new count
+  // instead of waiting for the next poll.
+  useWsMessageSubscribe((message) => {
+    if (message.topic !== "flow_counting") {
+      return;
+    }
+
+    const payload = message.payload as { camera?: string } | null;
+    if (payload?.camera !== cameraConfig.name) {
+      return;
+    }
+
+    void mutate();
   });
 
   const counts = useMemo(() => {
