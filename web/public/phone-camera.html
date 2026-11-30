@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <title>Frigate Phone Camera</title>
+    <link rel="stylesheet" href="phone-camera.css" />
+  </head>
+  <body>
+    <main class="app">
+      <header class="header">
+        <p class="eyebrow">Frigate</p>
+        <h1>Phone Camera</h1>
+        <p class="muted">
+          Publish this phone's camera to Frigate. Keep this page open and the
+          screen on while publishing.
+        </p>
+      </header>
+
+      <section id="pair-panel" class="panel">
+        <h2>Pair this phone</h2>
+        <p class="muted">
+          Open the pairing link from Frigate, or enter the camera name and
+          one-time pairing code below.
+        </p>
+        <form id="pair-form" class="form">
+          <label>
+            Camera name
+            <input
+              id="pair-camera"
+              name="camera"
+              autocomplete="off"
+              autocapitalize="none"
+              spellcheck="false"
+              required
+            />
+          </label>
+          <label>
+            Pairing code
+            <input
+              id="pair-code"
+              name="code"
+              autocomplete="one-time-code"
+              autocapitalize="characters"
+              spellcheck="false"
+              required
+            />
+          </label>
+          <button id="pair-button" type="submit">Pair</button>
+        </form>
+        <p id="pair-error" class="error" hidden></p>
+      </section>
+
+      <section id="publish-panel" class="panel" hidden>
+        <div class="publish-heading">
+          <div>
+            <p class="eyebrow">Camera</p>
+            <h2 id="camera-name"></h2>
+          </div>
+          <span id="connection-badge" class="badge">Idle</span>
+        </div>
+
+        <p id="token-state" class="muted"></p>
+
+        <div class="capture-settings">
+          <label>
+            Resolution
+            <select id="resolution">
+              <option value="1280" selected>1280x720</option>
+              <option value="1920">1920x1080</option>
+              <option value="640">640x480</option>
+            </select>
+          </label>
+          <label>
+            Frame rate
+            <select id="frame-rate">
+              <option value="10" selected>10 fps</option>
+              <option value="15">15 fps</option>
+              <option value="24">24 fps</option>
+            </select>
+          </label>
+        </div>
+        <p class="muted capture-note">
+          Audio is disabled in this version; video is published as H.264.
+        </p>
+
+        <div class="actions">
+          <button id="start-button" type="button">Start publishing</button>
+          <button id="stop-button" type="button" class="secondary" hidden>
+            Stop
+          </button>
+          <button id="forget-button" type="button" class="link">
+            Forget pairing
+          </button>
+        </div>
+
+        <dl class="stats">
+          <div>
+            <dt>Status</dt>
+            <dd id="status-text">Idle</dd>
+          </div>
+          <div>
+            <dt>Resolution</dt>
+            <dd id="resolution-text">-</dd>
+          </div>
+          <div>
+            <dt>Codec</dt>
+            <dd id="codec-text">-</dd>
+          </div>
+          <div>
+            <dt>Bitrate</dt>
+            <dd id="bitrate-text">-</dd>
+          </div>
+          <div>
+            <dt>Wake lock</dt>
+            <dd id="wake-lock-text">Not requested</dd>
+          </div>
+        </dl>
+
+        <p id="publish-error" class="error" hidden></p>
+
+        <video id="preview" autoplay muted playsinline></video>
+
+        <ul class="limits">
+          <li>Keep this page in the foreground and the screen on.</li>
+          <li>
+            Locking the phone or switching apps stops publishing. Background and
+            24/7 streaming are not supported.
+          </li>
+          <li>Open Frigate over HTTPS with a certificate the phone trusts.</li>
+          <li>The phone must reach WebRTC port 8555 over TCP and UDP.</li>
+          <li>The session must negotiate H.264; VP8/VP9-only is rejected.</li>
+        </ul>
+      </section>
+    </main>
+
+    <script src="phone-camera.js" defer></script>
+  </body>
+</html>

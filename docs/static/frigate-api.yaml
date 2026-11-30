@@ -3596,6 +3596,215 @@ paths:
       security:
         - frigateUserAuth: []
       x-required-role: any
+  /phone_camera:
+    get:
+      tags:
+        - Phone Camera
+      summary: Get Phone Cameras
+      description: |-
+        **Access:** Admin role required.
+
+        Return every configured phone camera.
+
+        Pairing codes and token hashes are never included in this response.
+      operationId: get_phone_cameras_phone_camera_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+    post:
+      tags:
+        - Phone Camera
+      summary: Create Phone Camera
+      description: |-
+        **Access:** Admin role required.
+
+        Create a phone camera, its empty stream, and a one-time pairing code.
+      operationId: create_phone_camera_phone_camera_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PhoneCameraCreateBody'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+  /phone_camera/{camera}:
+    get:
+      tags:
+        - Phone Camera
+      summary: Get Phone Camera
+      description: |-
+        **Access:** Admin role required.
+
+        Return one phone camera's state.
+      operationId: get_phone_camera_phone_camera__camera__get
+      parameters:
+        - name: camera
+          in: path
+          required: true
+          schema:
+            type: string
+            title: Camera
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+    delete:
+      tags:
+        - Phone Camera
+      summary: Delete Phone Camera
+      description: |-
+        **Access:** Admin role required.
+
+        Delete a phone camera, its stream, and its pairing state.
+      operationId: delete_phone_camera_phone_camera__camera__delete
+      parameters:
+        - name: camera
+          in: path
+          required: true
+          schema:
+            type: string
+            title: Camera
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+  /phone_camera/pair:
+    post:
+      tags:
+        - Phone Camera
+      summary: Pair Phone Camera
+      description: |-
+        **Access:** Public — no authentication required.
+
+        Exchange a one-time pairing code for a scoped device token.
+      operationId: pair_phone_camera_phone_camera_pair_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PhoneCameraPairBody'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security: []
+      x-required-role: public
+  /phone_camera/{camera}/revoke:
+    post:
+      tags:
+        - Phone Camera
+      summary: Revoke Phone Camera
+      description: |-
+        **Access:** Admin role required.
+
+        Revoke every publish token issued for a phone camera.
+      operationId: revoke_phone_camera_phone_camera__camera__revoke_post
+      parameters:
+        - name: camera
+          in: path
+          required: true
+          schema:
+            type: string
+            title: Camera
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+  /phone_camera/{camera}/pairing:
+    post:
+      tags:
+        - Phone Camera
+      summary: Create Phone Camera Pairing
+      description: |-
+        **Access:** Admin role required.
+
+        Issue a fresh one-time pairing code for an existing phone camera.
+      operationId: 
+        create_phone_camera_pairing_phone_camera__camera__pairing_post
+      parameters:
+        - name: camera
+          in: path
+          required: true
+          schema:
+            type: string
+            title: Camera
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
   /exports:
     get:
       tags:
@@ -9601,6 +9810,31 @@ components:
         - status
       title: MotionSearchStatusResponse
       description: Response containing job status and results.
+    PhoneCameraCreateBody:
+      properties:
+        name:
+          type: string
+          title: Name
+          description: Name for the new phone camera
+      type: object
+      required:
+        - name
+      title: PhoneCameraCreateBody
+    PhoneCameraPairBody:
+      properties:
+        camera:
+          type: string
+          title: Camera
+          description: Phone camera to pair
+        code:
+          type: string
+          title: Code
+          description: One-time pairing code
+      type: object
+      required:
+        - camera
+        - code
+      title: PhoneCameraPairBody
     PlaybackSourceEnum:
       type: string
       enum:

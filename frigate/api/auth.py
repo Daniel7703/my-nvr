@@ -10,6 +10,7 @@ import re
 import secrets
 import threading
 import time
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -39,6 +40,8 @@ from frigate.config import AuthConfig, ProxyConfig
 from frigate.const import CONFIG_DIR, JWT_SECRET_ENV_VAR, PASSWORD_HASH_ALGORITHM
 from frigate.models import User
 from frigate.notices import raise_notice
+from frigate.phone_camera.state import PhoneCameraStateStore
+from frigate.phone_camera.tokens import validate_device_token
 from frigate.util.live_streams import is_transcode_stream_name
 from frigate.util.origin import origin_allowed
 
@@ -74,6 +77,7 @@ def require_admin_by_default():
         "/auth/first_time_login",
         "/login",
         "/logout",
+        "/phone_camera/pair",
         # Authenticated user endpoints (allow_any_authenticated)
         "/profile",
         "/profiles",
@@ -796,6 +800,18 @@ def auth(request: Request):
 
         return success_response
 
+    # A phone camera publishes with a scoped device token instead of a user
+    # session. Validate it before the normal JWT flow so it can never be
+    # treated as a logged-in user.
+    phone_token = request.headers.get("x-phone-camera-token")
+    if phone_token is not None:
+        phone_status = _phone_publish_status(phone_token, original_url, request)
+        if phone_status is not None:
+            return Response("", status_code=phone_status)
+
+        success_response.headers["remote-user"] = "phone"
+        return success_response
+
     # now apply authentication
     fail_response.headers["location"] = "/login"
 
@@ -1403,6 +1419,108 @@ def deny_response_for_go2rtc_stream(
         if not (_get_stream_owner_cameras(request, src) & allowed_cameras):
             return 403
 
+    return None
+
+
+def _phone_token_id(token: str) -> str:
+    """Return a short, non-reversible identifier for a phone token."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()[:12]
+
+
+def _phone_publish_status(
+    token: str, original_url: str | None, request: Request
+) -> int | None:
+    """Validate a scoped phone publish token for a WHIP request.
+
+    Returns None when the token may publish to exactly the camera named by the
+    request's single `dst` parameter, otherwise 401.
+    """
+    token_id = _phone_token_id(token)
+
+    if not original_url or request.app.jwt_token is None:
+        logger.warning(
+            "Phone camera publish denied: result=invalid_request token_id=%s",
+            token_id,
+        )
+        return 401
+
+    path, query = split_request_uri(original_url)
+    if not normalize_request_path(path).endswith("/api/go2rtc/webrtc"):
+        logger.warning(
+            "Phone camera publish denied: result=invalid_path token_id=%s",
+            token_id,
+        )
+        return 401
+
+    destinations = parse_qs(query, keep_blank_values=True).get("dst", [])
+    if len(destinations) != 1 or not destinations[0]:
+        logger.warning(
+            "Phone camera publish denied: result=invalid_dst token_id=%s",
+            token_id,
+        )
+        return 401
+
+    camera = destinations[0]
+    frigate_config = request.app.frigate_config
+    if camera not in frigate_config.cameras:
+        logger.warning(
+            "Phone camera publish denied: camera=%r result=unknown_camera token_id=%s",
+            camera,
+            token_id,
+        )
+        return 401
+
+    store = getattr(request.app.state, "phone_camera_state_store", None)
+    if store is None:
+        store = PhoneCameraStateStore()
+        request.app.state.phone_camera_state_store = store
+
+    state = store.get(camera)
+    if state is None:
+        logger.warning(
+            "Phone camera publish denied: camera=%r result=unpaired token_id=%s",
+            camera,
+            token_id,
+        )
+        return 401
+
+    claims = validate_device_token(
+        token,
+        request.app.jwt_token,
+        camera=camera,
+        version=state.version,
+    )
+    if claims is None:
+        logger.warning(
+            "Phone camera publish denied: camera=%r result=invalid_token token_id=%s",
+            camera,
+            token_id,
+        )
+        return 401
+
+    # Re-check the version inside the store lock so a concurrent revoke cannot
+    # be overtaken by this publish request.
+    published = store.update(
+        camera,
+        lambda current: (
+            replace(current, last_publish_at=time.time())
+            if current.version == claims.version
+            else None
+        ),
+    )
+    if published is None:
+        logger.warning(
+            "Phone camera publish denied: camera=%r result=revoked token_id=%s",
+            camera,
+            token_id,
+        )
+        return 401
+
+    logger.info(
+        "Phone camera publish allowed: camera=%r result=allowed token_id=%s",
+        camera,
+        token_id,
+    )
     return None
 
 

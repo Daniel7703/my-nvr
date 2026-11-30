@@ -37,7 +37,12 @@ const VOD_ENABLED = (process.env.GATEWAY_VOD || "on") !== "off";
 
 // 对应 nginx 里 auth_request off 的三个 location，路径为剥掉 /api 后的形态。
 // 按路径精确匹配、不限定方法：后端的 /logout 是 GET，登录是 POST，重置是 GET。
-const AUTH_EXEMPT = new Set(["/login", "/logout", "/auth/first_time_login"]);
+const AUTH_EXEMPT = new Set([
+  "/login",
+  "/logout",
+  "/auth/first_time_login",
+  "/phone_camera/pair",
+]);
 
 const MIME = {
   ".mp4": "video/mp4",
@@ -112,14 +117,26 @@ function isAuthExempt(method, url) {
 
 // 模拟 nginx 的 auth_request /auth 子请求
 // listenPort 决定声明自己是内部端口还是对外端口，必须取实际监听端口
+function requestHost(req, listenPort) {
+  const forwarded = req.headers["x-forwarded-host"];
+  if (forwarded) return String(forwarded).split(",")[0].trim();
+  return req.headers.host || `localhost:${listenPort}`;
+}
+
+function requestProto(req) {
+  const forwarded = req.headers["x-forwarded-proto"];
+  if (forwarded) return String(forwarded).split(",")[0].trim();
+  return "http";
+}
+
 function authSubrequest(req, listenPort) {
   return new Promise((resolve) => {
-    const host = req.headers.host || `localhost:${listenPort}`;
+    const host = requestHost(req, listenPort);
     const headers = {
       "x-original-method": req.method,
       "x-original-url": req.url,
       "x-server-port": String(listenPort),
-      "x-forwarded-proto": "http",
+      "x-forwarded-proto": requestProto(req),
       "x-original-host": host,
       "x-forwarded-host": host,
       "x-csrf-token": "1",
@@ -131,6 +148,11 @@ function authSubrequest(req, listenPort) {
       headers.authorization = req.headers.authorization;
     }
     if (req.headers.cookie) headers.cookie = req.headers.cookie;
+    // Scoped phone publish credentials (only the go2rtc WHIP endpoint accepts
+    // them). Mirrors auth_location.conf in the image's nginx config.
+    if (req.headers["x-phone-camera-token"]) {
+      headers["x-phone-camera-token"] = req.headers["x-phone-camera-token"];
+    }
 
     const up = http.request(
       { host: API.host, port: API.port, path: "/auth", method: "GET", headers },
@@ -198,7 +220,7 @@ function serveStatic(req, res, filePath) {
 function createGateway(listenPort) {
   const server = http.createServer(async (req, res) => {
     const hit = pickPath(req.url);
-    const host = req.headers.host || `localhost:${listenPort}`;
+    const host = requestHost(req, listenPort);
     const exempt = isAuthExempt(req.method, req.url);
 
     let auth = null;
@@ -262,7 +284,7 @@ function createGateway(listenPort) {
       ...req.headers,
       host: `${targetHost}:${port}`,
       "x-forwarded-host": host,
-      "x-forwarded-proto": "http",
+      "x-forwarded-proto": requestProto(req),
       "x-original-url": req.url,
     };
     if (auth && auth.user) headers["remote-user"] = auth.user;
@@ -311,14 +333,14 @@ function createGateway(listenPort) {
     }
 
     const target = hit.target || API;
-    const host = req.headers.host || `localhost:${listenPort}`;
+    const host = requestHost(req, listenPort);
     const upstream = net.connect(target.port, target.host, () => {
       const lines = [`${req.method} ${hit.path || req.url} HTTP/1.1`];
       const headers = {
         ...req.headers,
         host: `${target.host}:${target.port}`,
         "x-forwarded-host": host,
-        "x-forwarded-proto": "http",
+        "x-forwarded-proto": requestProto(req),
       };
       // jsmpeg 与服务端 WS 广播按 remote-role 判断摄像头可见性，
       // 升级请求不带身份头时后端会认为没有角色并丢弃所有帧

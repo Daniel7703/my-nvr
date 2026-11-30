@@ -18,6 +18,7 @@ import useSWR from "swr";
 import { FrigateConfig } from "@/types/frigateConfig";
 import { useTranslation } from "react-i18next";
 import CameraWizardDialog from "@/components/settings/CameraWizardDialog";
+import PhoneCameraDialog from "@/components/settings/PhoneCameraDialog";
 import DeleteCameraDialog from "@/components/overlay/dialog/DeleteCameraDialog";
 import {
   LuCheck,
@@ -27,6 +28,7 @@ import {
   LuPencil,
   LuPlus,
   LuRefreshCcw,
+  LuSmartphone,
   LuTrash2,
 } from "react-icons/lu";
 import CloneCameraDialog from "@/components/settings/CloneCameraDialog";
@@ -97,6 +99,7 @@ export default function CameraManagementView({
     useSWR<FrigateConfig>("config");
 
   const [showWizard, setShowWizard] = useState(false);
+  const [showPhoneCamera, setShowPhoneCamera] = useState(false);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [showCloneDialog, setShowCloneDialog] = useState(false);
 
@@ -257,6 +260,14 @@ export default function CameraManagementView({
                 <LuPlus className="h-4 w-4" />
                 {t("cameraManagement.addCamera")}
               </Button>
+              <Button
+                variant="outline"
+                onClick={() => setShowPhoneCamera(true)}
+                className="mb-2 flex max-w-48 items-center gap-2"
+              >
+                <LuSmartphone className="h-4 w-4" />
+                {t("phoneCamera.add")}
+              </Button>
               {enabledCameras.length + disabledCameras.length > 0 && (
                 <Button
                   variant="destructive"
@@ -385,6 +396,11 @@ export default function CameraManagementView({
       <CameraWizardDialog
         open={showWizard}
         onClose={() => setShowWizard(false)}
+      />
+      <PhoneCameraDialog
+        open={showPhoneCamera}
+        onClose={() => setShowPhoneCamera(false)}
+        onChanged={updateConfig}
       />
       <DeleteCameraDialog
         show={showDeleteDialog}

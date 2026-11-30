@@ -3,7 +3,7 @@
 set -u
 
 cd /opt/frigate
-export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export PATH="/opt/frigate/.devrun/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 export PYTHONUNBUFFERED=1
 export PYTHONDONTWRITEBYTECODE=1
 export GO2RTC_ALLOW_ARBITRARY_EXEC=true
@@ -20,6 +20,9 @@ if [ "${1:-up}" = "validate" ]; then
 fi
 
 mkdir -p /tmp/cache "$LOGS"
+# Matches the image's s6 service path; the dev-only s6-svc shim lives in
+# .devrun/bin and restarts the unsupervised go2rtc process.
+mkdir -p /var/run/service/go2rtc
 
 if [ -x /opt/frigate/.devrun/bin/go2rtc ]; then
   echo "[devrun] start go2rtc"

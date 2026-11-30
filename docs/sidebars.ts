@@ -89,6 +89,7 @@ const sidebars: SidebarsConfig = {
           "configuration/birdseye",
           "configuration/live",
           "configuration/restream",
+          "configuration/phone_camera",
           "configuration/autotracking",
           "configuration/camera_specific",
         ],

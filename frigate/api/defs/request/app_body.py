@@ -55,6 +55,15 @@ class CameraSetBody(BaseModel):
     value: str = Field(..., description="The value to set for the feature")
 
 
+class PhoneCameraCreateBody(BaseModel):
+    name: str = Field(..., description="Name for the new phone camera")
+
+
+class PhoneCameraPairBody(BaseModel):
+    camera: str = Field(..., description="Phone camera to pair")
+    code: str = Field(..., description="One-time pairing code")
+
+
 class MediaSyncBody(BaseModel):
     dry_run: bool = Field(
         default=True, description="If True, only report orphans without deleting them"

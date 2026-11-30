@@ -28,6 +28,7 @@ from frigate.api import (
     motion_search,
     notices,
     notification,
+    phone_camera,
     preview,
     record,
     review,
@@ -154,6 +155,7 @@ def create_fastapi_app(
     app.include_router(main_app.router)
     app.include_router(preview.router)
     app.include_router(notification.router)
+    app.include_router(phone_camera.router)
     app.include_router(export.router)
     app.include_router(flow.router)
     app.include_router(hardware.router)
