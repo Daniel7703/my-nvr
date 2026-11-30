@@ -344,16 +344,11 @@ export default function ObjectSettingsView({
             </TabsContent>
           )}
         </Tabs>
-        {options?.flow && (
-          <div className="mt-4">
-            <FlowDebugPanel cameraConfig={cameraConfig} />
-          </div>
-        )}
       </div>
 
       {cameraConfig ? (
-        <div className="flex max-h-[70%] md:h-dvh md:max-h-full md:w-7/12 md:grow">
-          <div ref={containerRef} className="relative size-full min-h-10">
+        <div className="flex max-h-[70%] flex-col md:h-dvh md:max-h-full md:w-7/12 md:grow">
+          <div ref={containerRef} className="relative min-h-10 w-full flex-1">
             <AutoUpdatingCameraImage
               camera={cameraConfig.name}
               searchParams={searchParams}
@@ -369,6 +364,11 @@ export default function ObjectSettingsView({
               />
             )}
           </div>
+          {options?.flow && (
+            <div className="shrink-0">
+              <FlowDebugPanel cameraConfig={cameraConfig} />
+            </div>
+          )}
         </div>
       ) : (
         <Skeleton className="size-full rounded-lg md:rounded-2xl" />
