@@ -26,7 +26,14 @@ mkdir -p /var/run/service/go2rtc
 
 if [ -x /opt/frigate/.devrun/bin/go2rtc ]; then
   echo "[devrun] start go2rtc"
-  /opt/frigate/.devrun/bin/go2rtc -config=/opt/frigate/.devrun/go2rtc.yaml \
+  # Local, untracked config first so go2rtc writes Xiaomi tokens there.
+  if [ ! -f /opt/frigate/.devrun/go2rtc.local.yaml ]; then
+    install -m 600 /opt/frigate/.devrun/go2rtc.local.yaml.example \
+      /opt/frigate/.devrun/go2rtc.local.yaml
+  fi
+  /opt/frigate/.devrun/bin/go2rtc \
+    -config=/opt/frigate/.devrun/go2rtc.local.yaml \
+    -config=/opt/frigate/.devrun/go2rtc.yaml \
     >"$LOGS/go2rtc.log" 2>&1 &
   echo "[devrun] go2rtc pid=$!"
 else

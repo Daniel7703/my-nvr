@@ -108,6 +108,24 @@ WEBCAM_DEV=/dev/video9 ./.devrun/up.sh validate
 | `.devrun/logs/go2rtc.log` | go2rtc |
 | `.devrun/logs/gateway.log` | 网关，`GATEWAY_DEBUG=1` 时逐请求打印 `/auth` 结果与身份 |
 
+## 小米 C700 本地凭据
+
+go2rtc 1.9.14 支持原生 `xiaomi://` 源。开发链路把小米账号 token 放在未跟踪的
+`.devrun/go2rtc.local.yaml`，`inner.sh` 首次启动时会从 `.example` 复制并设置
+`0600`，然后把它作为第一个 `-config`，受版本控制的 `.devrun/go2rtc.yaml`
+作为第二个。go2rtc 的 WebUI 登录会把 token 写入第一个文件，因此不会进入 Git。
+
+```yaml
+xiaomi:
+  "<account_id>": "V1:***"
+streams:
+  xiaomi_c700: xiaomi://<account_id>:cn@192.168.1.13?did=<did>&model=chuangmi.camera.81ac1
+```
+
+在浏览器打开 `http://<host>:1984/`，进入 Add > Xiaomi 登录小米账号并加载设备，
+复制 C700 的 `xiaomi://` 源。详细限制见
+[小米摄像头文档](../docs/docs/configuration/xiaomi_camera.md)。
+
 ## 停止
 
 ```bash

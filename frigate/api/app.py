@@ -586,6 +586,11 @@ def _redact_go2rtc_credentials(go2rtc: dict[str, Any]) -> None:
         for name in list(go2rtc["publish"]):
             redact_credential(go2rtc["publish"], name)
 
+    # Xiaomi account tokens grant access to the camera list and stream keys
+    if isinstance(go2rtc.get("xiaomi"), dict):
+        for account_id in list(go2rtc["xiaomi"]):
+            redact_credential(go2rtc["xiaomi"], account_id)
+
 
 @router.get("/profiles", dependencies=[Depends(allow_any_authenticated())])
 def get_profiles(request: Request):

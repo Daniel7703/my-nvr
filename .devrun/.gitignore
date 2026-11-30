@@ -3,3 +3,4 @@ logs/
 bin/
 models/
 webcam-args
+go2rtc.local.yaml

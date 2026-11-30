@@ -1,0 +1,11 @@
+# Local go2rtc overrides for the development harness.
+#
+# On first start, inner.sh copies this file to go2rtc.local.yaml, which is
+# gitignored. The local file is passed as the first -config, so credentials
+# saved by the go2rtc WebUI are written here instead of the tracked config.
+#
+# xiaomi:
+#   "<account_id>": "<token>"
+#
+# streams:
+#   xiaomi_c700: xiaomi://<account_id>:cn@192.168.1.13?did=<did>&model=chuangmi.camera.81ac1
