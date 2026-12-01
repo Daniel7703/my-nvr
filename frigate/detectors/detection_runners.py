@@ -834,10 +834,14 @@ def get_optimized_runner(
         # MIGraphX in the ROCm image is already handled above
         # There is currently no way to prioritize OpenVINO over CUDA in these images
         if device != "CPU" and is_openvino_gpu_npu_available():
+            # A numeric device is an ONNX Runtime CUDA device id (for example
+            # the "0" in "onnx:0"). OpenVINO has no such id, so fall back to
+            # its own automatic device selection instead of passing "0" to it.
+            openvino_device = "AUTO" if device.isdigit() else device
             return _record_runner(
                 model_path,
                 model_type,
-                OpenVINOModelRunner(model_path, device, model_type, **kwargs),
+                OpenVINOModelRunner(model_path, openvino_device, model_type, **kwargs),
             )
 
     if (

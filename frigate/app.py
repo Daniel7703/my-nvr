@@ -4,6 +4,7 @@ import multiprocessing as mp
 import os
 import secrets
 import shutil
+import time
 from collections.abc import Callable
 from multiprocessing import Queue
 from multiprocessing.managers import DictProxy, SyncManager
@@ -77,6 +78,12 @@ from frigate.models import (
 from frigate.notices import install_registry
 from frigate.notices.registry import NoticeRegistry
 from frigate.object_detection.base import ObjectDetectProcess
+from frigate.object_detection.lifecycle import (
+    STOP_TIMEOUT_SECONDS,
+    ModelLifecycleManager,
+    ModelRuntimeStatePersistence,
+    model_fingerprint,
+)
 from frigate.object_detection.util import create_detection_input_shm
 from frigate.output.output import OutputProcess
 from frigate.ptz.autotrack import PtzAutoTracker
@@ -122,6 +129,12 @@ class FrigateApp:
         self.detection_shms: list[mp.shared_memory.SharedMemory] = []
         self.log_queue: Queue = mp.Queue()
         self.camera_metrics: DictProxy = self.metrics_manager.dict()
+        # scene -> paused, shared with the camera processes so a stopped model
+        # does not leave each region waiting on a 5 second inference timeout
+        self.model_paused: DictProxy = self.metrics_manager.dict(
+            {model.scene: False for model in config.models}
+        )
+        self.model_lifecycle: ModelLifecycleManager | None = None
 
         self.embeddings_metrics = DataProcessorMetrics(
             self.metrics_manager, list(config.classification.custom.keys())
@@ -402,6 +415,12 @@ class FrigateApp:
                 logger.error("Unable to prepare the %s runtime: %s", detector_type, err)
 
     def start_detectors(self) -> None:
+        persistence = ModelRuntimeStatePersistence()
+        fingerprints = {
+            model.scene: model_fingerprint(model) for model in self.config.models
+        }
+        stopped_scenes = persistence.load_stopped(fingerprints)
+
         model_cameras: dict[str, list[str]] = {
             model.scene: [] for model in self.config.models
         }
@@ -432,6 +451,11 @@ class FrigateApp:
         names = iter(runner_names(all_devices))
 
         for model in self.config.models:
+            start = model.scene not in stopped_scenes
+            if not start:
+                self.model_paused[model.scene] = True
+                logger.info("Detection model %s remains stopped", model.scene)
+
             for device in self.config.devices_for_model(model):
                 name = next(names)
                 self.detectors[name] = ObjectDetectProcess(
@@ -441,7 +465,16 @@ class FrigateApp:
                     self.config,
                     build_detector_config(device, model),
                     self.stop_event,
+                    start=start,
                 )
+
+        self.model_lifecycle = ModelLifecycleManager(
+            self.config,
+            self.detectors,
+            self.detection_queues,
+            self.model_paused,
+            persistence,
+        )
 
     def start_ptz_autotracker(self) -> None:
         self.ptz_autotracker_thread = PtzAutoTracker(
@@ -487,6 +520,7 @@ class FrigateApp:
             self.ptz_metrics,
             self.stop_event,
             self.metrics_manager,
+            self.model_paused,
         )
         self.camera_maintainer.start()
 
@@ -752,6 +786,7 @@ class FrigateApp:
                     self.profile_manager,
                     config_holder=self.config_holder,
                     notice_registry=self.notice_registry,
+                    model_lifecycle=self.model_lifecycle,
                 ),
                 host="127.0.0.1",
                 port=5001,
@@ -791,9 +826,14 @@ class FrigateApp:
         if self.onvif_controller:
             self.onvif_controller.close()
 
-        # ensure the detectors are done
-        for detector in self.detectors.values():
-            detector.stop()
+        # ensure the detectors are done, sharing one deadline so a slow
+        # detector does not multiply the shutdown wait
+        detectors = list(self.detectors.values())
+        deadline = time.monotonic() + STOP_TIMEOUT_SECONDS
+        for detector in detectors:
+            detector.local_stop_event.set()
+        for detector in detectors:
+            detector.stop(deadline)
 
         for detection_queue in self.detection_queues.values():
             empty_and_close_queue(detection_queue)

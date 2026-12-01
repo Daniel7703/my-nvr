@@ -6,6 +6,8 @@
  * determine one of them.
  */
 
+import type { DetectorRuntimeState } from "./stats";
+
 export type DetectionModelFormat = string;
 
 export type DetectionModelSource =
@@ -123,3 +125,11 @@ export function getAssetScenes(
 ): string[] {
   return asset?.configured_scenes ?? [];
 }
+
+export type DetectionModelLifecycleResult = {
+  success: boolean;
+  scene: string;
+  state: DetectorRuntimeState;
+  affected_cameras: string[];
+  persisted?: boolean;
+};

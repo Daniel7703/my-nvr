@@ -3526,6 +3526,74 @@ paths:
       security:
         - frigateAdminAuth: []
       x-required-role: admin
+  /models/{scene}/start:
+    post:
+      tags:
+        - Models
+      summary: Start a configured detection model
+      description: |-
+        **Access:** Admin role required.
+
+        Starts every detector process configured for the model
+            scene. The request returns as soon as startup begins; poll the stats
+            endpoint for the model state to change from starting to running.
+      operationId: start_detection_model_models__scene__start_post
+      parameters:
+        - name: scene
+          in: path
+          required: true
+          schema:
+            type: string
+            title: Scene
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+  /models/{scene}/stop:
+    post:
+      tags:
+        - Models
+      summary: Stop a configured detection model
+      description: |-
+        **Access:** Admin role required.
+
+        Stops every detector process configured for the model scene
+            and pauses target detection on cameras that use it. The stop is persisted
+            across restarts until the model is started again.
+      operationId: stop_detection_model_models__scene__stop_post
+      parameters:
+        - name: scene
+          in: path
+          required: true
+          schema:
+            type: string
+            title: Scene
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
   /preview/{camera_name}/start/{start_ts}/end/{end_ts}:
     get:
       tags:

@@ -6,13 +6,35 @@ from unittest.mock import MagicMock, patch
 from frigate.stats.util import get_detector_stats
 
 
-def _detector(detector_type: str) -> MagicMock:
+def _detector(detector_type: str, state: str = "running") -> MagicMock:
     detector = MagicMock()
+    detector.state = state
     detector.detector_config.type = detector_type
     detector.avg_inference_speed.value = 0.01
     detector.detection_start.value = 0.0
     detector.detect_process.pid = 1
     return detector
+
+
+class TestDetectorRuntimeState(unittest.TestCase):
+    def test_running_detector_reports_process_and_speed(self):
+        stats = get_detector_stats({"detectors": {"ov": _detector("openvino")}})
+
+        self.assertEqual(stats["ov"]["state"], "running")
+        self.assertEqual(stats["ov"]["pid"], 1)
+        self.assertEqual(stats["ov"]["inference_speed"], 10.0)
+
+    def test_stopped_detector_clears_process_and_speed(self):
+        detector = _detector("openvino", state="stopped")
+        detector.avg_inference_speed.value = 0.05
+        detector.detection_start.value = 100.0
+
+        stats = get_detector_stats({"detectors": {"ov": detector}})
+
+        self.assertEqual(stats["ov"]["state"], "stopped")
+        self.assertIsNone(stats["ov"]["pid"])
+        self.assertEqual(stats["ov"]["inference_speed"], 0.0)
+        self.assertEqual(stats["ov"]["detection_start"], 0.0)
 
 
 class TestDetectorTemperatures(unittest.TestCase):

@@ -2288,11 +2288,46 @@
         "plus": "Frigate+"
       },
       "status": {
+        "running": "运行中",
+        "starting": "启动中",
+        "stopping": "停止中",
+        "stopped": "已停止",
+        "error": "错误",
         "reporting": "运行中",
         "unknown": "未报告",
         "notConfigured": "未配置",
         "hint": "此模型的检测器进程启动后，将报告推理速度。",
-        "notConfiguredHint": "先将此模型添加到配置，摄像头才能使用。"
+        "runningHint": "模型已加载，检测器进程正在运行。",
+        "startingHint": "模型正在加载。使用该模型的摄像头会保持暂停，直到模型就绪。",
+        "stoppingHint": "模型的检测器进程正在关闭。",
+        "stoppedHint": "模型已停止。使用该模型的摄像头会暂停目标检测，直到再次启动。",
+        "errorHint": "模型启动或停止失败。请检查日志后重试。",
+        "notConfiguredHint": "先将此模型添加到配置，摄像头才能使用。",
+        "speedUnavailable": "未运行"
+      },
+      "start": "启动",
+      "stop": "停止",
+      "starting": "正在启动...",
+      "stopping": "正在停止...",
+      "lifecycle": {
+        "startRequested": "检测模型正在启动。",
+        "startFailed": "无法启动检测模型。",
+        "stopSuccess": "检测模型已停止。",
+        "stopFailed": "无法停止检测模型。"
+      },
+      "stopDialog": {
+        "title": "停止 {{scene}}？",
+        "description": "该模型的检测器进程将停止并释放硬件。",
+        "defaultTitle": "默认模型",
+        "defaultWarning": "所有未显式指定场景的摄像头都使用此模型。停止后，这些摄像头的目标检测将暂停。",
+        "affectedCameras": "受影响的摄像头",
+        "noAffectedCameras": "没有摄像头使用此模型。",
+        "pauseTitle": "目标检测将暂停",
+        "pauseNotice": "录像、运动检测和摄像头视频流继续运行。模型再次启动后，目标检测会恢复。",
+        "reassignHint": "停止前，建议在“摄像头分配”中把这些摄像头分配到其他模型。",
+        "cancel": "取消",
+        "confirm": "停止模型",
+        "failed": "无法停止检测模型。"
       },
       "catalog": {
         "title": "模型目录",

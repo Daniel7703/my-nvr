@@ -43,6 +43,11 @@ from frigate.detectors.detector_config import (
     ModelTypeEnum,
     PixelFormatEnum,
 )
+from frigate.object_detection.lifecycle import (
+    ModelLifecycleError,
+    ModelStateConflictError,
+    UnknownModelError,
+)
 from frigate.util.path import is_contained_in, safe_join, sanitize_path_component
 
 logger = logging.getLogger(__name__)
@@ -1811,3 +1816,88 @@ def delete_model(request: Request, model_id: str):
             },
             status_code=500,
         )
+
+
+def _lifecycle_error_response(error: ModelLifecycleError) -> JSONResponse:
+    if isinstance(error, UnknownModelError):
+        return JSONResponse(
+            content={
+                "success": False,
+                "message": "Unknown detection model scene.",
+            },
+            status_code=error.status_code,
+        )
+
+    if isinstance(error, ModelStateConflictError):
+        return JSONResponse(
+            content={
+                "success": False,
+                "message": "Detection model is changing state. Try again shortly.",
+            },
+            status_code=error.status_code,
+        )
+
+    logger.exception("Detection model lifecycle request failed", exc_info=error)
+    return JSONResponse(
+        content={
+            "success": False,
+            "message": "Unable to change the detection model state.",
+        },
+        status_code=500,
+    )
+
+
+def _run_lifecycle_action(request: Request, scene: str, action: str):
+    lifecycle = getattr(request.app, "model_lifecycle", None)
+
+    if lifecycle is None:
+        return JSONResponse(
+            content={
+                "success": False,
+                "message": "Detection model lifecycle control is unavailable.",
+            },
+            status_code=503,
+        )
+
+    try:
+        if action == "start":
+            result = lifecycle.start_model(scene)
+        else:
+            result = lifecycle.stop_model(scene)
+    except ModelLifecycleError as err:
+        return _lifecycle_error_response(err)
+    except Exception:
+        logger.exception("Unexpected error changing detection model state")
+        return JSONResponse(
+            content={
+                "success": False,
+                "message": "Unable to change the detection model state.",
+            },
+            status_code=500,
+        )
+
+    return JSONResponse(content=result, status_code=200)
+
+
+@router.post(
+    "/models/{scene}/start",
+    dependencies=[Depends(require_role(["admin"]))],
+    summary="Start a configured detection model",
+    description="""Starts every detector process configured for the model
+    scene. The request returns as soon as startup begins; poll the stats
+    endpoint for the model state to change from starting to running.""",
+)
+def start_detection_model(request: Request, scene: str):
+    return _run_lifecycle_action(request, scene, "start")
+
+
+@router.post(
+    "/models/{scene}/stop",
+    dependencies=[Depends(require_role(["admin"]))],
+    summary="Stop a configured detection model",
+    description="""Stops every detector process configured for the model scene
+    and pauses target detection on cameras that use it. The stop is persisted
+    across restarts until the model is started again.""",
+)
+def stop_detection_model(request: Request, scene: str):
+    return _run_lifecycle_action(request, scene, "stop")

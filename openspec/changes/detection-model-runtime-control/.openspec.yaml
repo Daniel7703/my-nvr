@@ -1,0 +1,4 @@
+schema: spec-driven
+created: 2026-12-01
+goal: Add runtime start/stop controls for configured detection models, pause and
+  resume affected cameras, and persist intentional stops across restarts

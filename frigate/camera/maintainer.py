@@ -36,6 +36,7 @@ class CameraMaintainer(threading.Thread):
         ptz_metrics: dict[str, PTZMetrics],
         stop_event: MpEvent,
         metrics_manager: SyncManager,
+        model_paused: DictProxy,
     ):
         super().__init__(name="camera_processor")
         self.config = config
@@ -44,6 +45,7 @@ class CameraMaintainer(threading.Thread):
         self.stop_event = stop_event
         self.camera_metrics = camera_metrics
         self.ptz_metrics = ptz_metrics
+        self.model_paused = model_paused
         self.frame_manager = SharedMemoryFrameManager()
         self.region_grids: dict[str, list[list[dict[str, int]]]] = {}
         self.update_subscriber = CameraConfigUpdateSubscriber(
@@ -144,6 +146,7 @@ class CameraMaintainer(threading.Thread):
             self.ptz_metrics[name],
             self.region_grids[name],
             camera_stop_event,
+            self.model_paused,
             self.config.logger,
         )
         self.camera_processes[name] = camera_process

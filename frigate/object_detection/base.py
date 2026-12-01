@@ -4,7 +4,7 @@ import threading
 import time
 from abc import ABC, abstractmethod
 from collections import deque
-from multiprocessing import Queue, Value
+from multiprocessing import Event, Queue, Value
 from multiprocessing.synchronize import Event as MpEvent
 from typing import Any
 
@@ -141,6 +141,8 @@ class DetectorRunner(FrigateProcess):
         config: FrigateConfig,
         detector_config: BaseDetectorConfig,
         stop_event: MpEvent,
+        local_stop_event: MpEvent,
+        ready_event: MpEvent,
     ) -> None:
         super().__init__(stop_event, PROCESS_PRIORITY_HIGH, name=name, daemon=True)
         self.detection_queue = detection_queue
@@ -149,6 +151,8 @@ class DetectorRunner(FrigateProcess):
         self.start_time = start_time
         self.config = config
         self.detector_config = detector_config
+        self.local_stop_event = local_stop_event
+        self.ready_event = ready_event
         self.outputs: dict[str, Any] = {}
 
     def create_output_shm(self, name: str) -> None:
@@ -166,7 +170,11 @@ class DetectorRunner(FrigateProcess):
         for name in self.cameras:
             self.create_output_shm(name)
 
-        while not self.stop_event.is_set():
+        # the model is loaded and all output segments are attached, so the
+        # lifecycle manager can safely resume the cameras using this scene
+        self.ready_event.set()
+
+        while not self.stop_event.is_set() and not self.local_stop_event.is_set():
             try:
                 connection_id = self.detection_queue.get(timeout=1)
             except queue.Empty:
@@ -212,6 +220,8 @@ class AsyncDetectorRunner(FrigateProcess):
         config: FrigateConfig,
         detector_config: BaseDetectorConfig,
         stop_event: MpEvent,
+        local_stop_event: MpEvent,
+        ready_event: MpEvent,
     ) -> None:
         super().__init__(stop_event, PROCESS_PRIORITY_HIGH, name=name, daemon=True)
         self.detection_queue = detection_queue
@@ -220,6 +230,8 @@ class AsyncDetectorRunner(FrigateProcess):
         self.start_time = start_time
         self.config = config
         self.detector_config = detector_config
+        self.local_stop_event = local_stop_event
+        self.ready_event = ready_event
         self.outputs: dict[str, Any] = {}
         self._frame_manager: SharedMemoryFrameManager | None = None
         self._publisher: ObjectDetectorPublisher | None = None
@@ -233,7 +245,7 @@ class AsyncDetectorRunner(FrigateProcess):
 
     def _detect_worker(self) -> None:
         logger.info("Starting Detect Worker Thread")
-        while not self.stop_event.is_set():
+        while not self.stop_event.is_set() and not self.local_stop_event.is_set():
             try:
                 connection_id = self.detection_queue.get(timeout=1)
             except queue.Empty:
@@ -257,7 +269,7 @@ class AsyncDetectorRunner(FrigateProcess):
 
     def _result_worker(self) -> None:
         logger.info("Starting Result Worker Thread")
-        while not self.stop_event.is_set():
+        while not self.stop_event.is_set() and not self.local_stop_event.is_set():
             assert self._detector is not None
             connection_id, detections = self._detector.async_receive_output()
 
@@ -297,13 +309,17 @@ class AsyncDetectorRunner(FrigateProcess):
         for name in self.cameras:
             self.create_output_shm(name)
 
+        # the model is loaded and all output segments are attached, so the
+        # lifecycle manager can safely resume the cameras using this scene
+        self.ready_event.set()
+
         t_detect = threading.Thread(target=self._detect_worker, daemon=False)
         t_result = threading.Thread(target=self._result_worker, daemon=False)
         t_detect.start()
         t_result.start()
 
         try:
-            while not self.stop_event.is_set():
+            while not self.stop_event.is_set() and not self.local_stop_event.is_set():
                 time.sleep(0.5)
 
             logger.info(
@@ -333,6 +349,7 @@ class ObjectDetectProcess:
         config: FrigateConfig,
         detector_config: BaseDetectorConfig,
         stop_event: MpEvent,
+        start: bool = True,
     ):
         self.name = name
         self.cameras = cameras
@@ -344,22 +361,45 @@ class ObjectDetectProcess:
         self.config = config
         self.detector_config = detector_config
         self.stop_event = stop_event
-        self.start_or_restart()
+        # stops only this detector, leaving other scenes running
+        self.local_stop_event: MpEvent = Event()
+        # set by the runner once the model is loaded and output segments attached
+        self.ready_event: MpEvent = Event()
+        self.state = "running" if start else "stopped"
+        if start:
+            self.start_or_restart()
 
-    def stop(self) -> None:
-        # if the process has already exited on its own, just return
-        if self.detect_process and self.detect_process.exitcode:
+    def _reset_stats(self) -> None:
+        self.avg_inference_speed.value = 0.0
+        self.detection_start.value = 0.0
+
+    def stop(self, deadline: float | None = None) -> None:
+        """Stop this detector, optionally sharing a shutdown deadline.
+
+        Args:
+            deadline: A monotonic time shared by all detectors of a model so
+                they are waited on in parallel rather than one after another.
+        """
+        self.local_stop_event.set()
+        process = self.detect_process
+
+        if process is None:
+            self._reset_stats()
             return
 
-        if self.detect_process is None:
-            return
+        if process.exitcode is None:
+            if deadline is None:
+                deadline = time.monotonic() + 5
 
-        logging.info("Waiting for detection process to exit gracefully...")
-        self.detect_process.join(timeout=30)
-        if self.detect_process.exitcode is None:
-            logging.info("Detection process didn't exit. Force killing...")
-            self.detect_process.kill()
-            self.detect_process.join()
+            logging.info("Waiting for detection process to exit gracefully...")
+            process.join(timeout=max(0.0, deadline - time.monotonic()))
+
+            if process.exitcode is None:
+                logging.info("Detection process didn't exit. Force killing...")
+                process.kill()
+                process.join()
+
+        self._reset_stats()
         logging.info("Detection process has exited...")
 
     def start_or_restart(self) -> None:
@@ -379,7 +419,13 @@ class ObjectDetectProcess:
                 self.detect_process.join()
             logging.info("Detection process has exited...")
 
-        self.detection_start.value = 0.0
+        self._spawn()
+
+    def _spawn(self) -> None:
+        """Create and start a fresh detector process for this device."""
+        self.local_stop_event.clear()
+        self.ready_event.clear()
+        self._reset_stats()
 
         # Async path for MemryX and Axelera (send/receive contract)
         if self.detector_config.type in ("memryx", "axelera"):
@@ -392,6 +438,8 @@ class ObjectDetectProcess:
                 self.config,
                 self.detector_config,
                 self.stop_event,
+                self.local_stop_event,
+                self.ready_event,
             )
         else:
             self.detect_process = DetectorRunner(
@@ -403,6 +451,8 @@ class ObjectDetectProcess:
                 self.config,
                 self.detector_config,
                 self.stop_event,
+                self.local_stop_event,
+                self.ready_event,
             )
         self.detect_process.start()
 

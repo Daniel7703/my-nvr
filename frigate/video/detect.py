@@ -8,6 +8,7 @@ import time
 from collections import deque
 from datetime import UTC, datetime, timedelta
 from multiprocessing import Queue
+from multiprocessing.managers import DictProxy
 from multiprocessing.synchronize import Event as MpEvent
 from typing import Any
 
@@ -125,6 +126,7 @@ class CameraTracker(FrigateProcess):
         ptz_metrics: PTZMetrics,
         region_grid: list[list[dict[str, Any]]],
         stop_event: MpEvent,
+        model_paused: DictProxy,
         log_config: LoggerConfig | None = None,
     ) -> None:
         super().__init__(
@@ -141,6 +143,7 @@ class CameraTracker(FrigateProcess):
         self.camera_metrics = camera_metrics
         self.ptz_metrics = ptz_metrics
         self.region_grid = region_grid
+        self.model_paused = model_paused
         self.log_config = log_config
 
     def run(self) -> None:
@@ -191,6 +194,7 @@ class CameraTracker(FrigateProcess):
             self.stop_event,
             self.ptz_metrics,
             self.region_grid,
+            self.model_paused,
         )
 
         # empty the frame queue
@@ -239,6 +243,21 @@ def detect(
     return detections
 
 
+def detection_enabled(
+    camera_config: CameraConfig,
+    model_config: ModelConfig,
+    model_paused: DictProxy,
+) -> bool:
+    """Whether this camera should send regions to its detection model.
+
+    A model stopped at runtime pauses detection for every camera using it while
+    leaving motion detection and tracking running.
+    """
+    return camera_config.detect.enabled and not model_paused.get(
+        model_config.scene, False
+    )
+
+
 def process_frames(
     requestor: InterProcessRequestor,
     frame_queue: Queue,
@@ -254,6 +273,7 @@ def process_frames(
     stop_event: MpEvent,
     ptz_metrics: PTZMetrics,
     region_grid: list[list[dict[str, Any]]],
+    model_paused: DictProxy,
     exit_on_empty: bool = False,
 ):
     # cameras share one dispatcher, so stagger the daily grid rebuilds
@@ -377,8 +397,10 @@ def process_frames(
         regions = []
         consolidated_detections = []
 
-        # if detection is disabled
-        if not camera_config.detect.enabled:
+        # a stopped model has no detector to answer, so treat it like disabled
+        # detection instead of waiting on the inference timeout for every region
+        if not detection_enabled(camera_config, model_config, model_paused):
+            camera_metrics.detection_fps.value = 0.0
             object_tracker.match_and_update(frame_name, frame_time, [])
         else:
             # get stationary object ids
@@ -488,6 +510,12 @@ def process_frames(
             ]
 
             for region in regions:
+                # the model may be stopped while a frame is being processed;
+                # stop sending regions instead of waiting out each inference
+                if not detection_enabled(camera_config, model_config, model_paused):
+                    camera_metrics.detection_fps.value = 0.0
+                    break
+
                 detections.extend(
                     detect(
                         camera_config.detect,

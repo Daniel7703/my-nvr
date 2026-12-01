@@ -5,7 +5,7 @@ import tempfile
 import unittest
 import uuid
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 import ruamel.yaml
@@ -13,6 +13,10 @@ from fastapi.testclient import TestClient
 
 from frigate.api import detection_models as dm
 from frigate.models import Event
+from frigate.object_detection.lifecycle import (
+    ModelStateConflictError,
+    UnknownModelError,
+)
 from frigate.test.http_api.base_http_test import AuthTestClient, BaseTestHttp
 
 try:
@@ -477,6 +481,112 @@ class TestDetectionModelsApi(BaseTestHttp):
 
         with open(config_path, encoding="utf-8") as config_file:
             self.assertEqual(config_file.read(), original)
+
+    def test_lifecycle_actions_require_admin(self):
+        lifecycle = Mock()
+        self.app.model_lifecycle = lifecycle
+
+        with AuthTestClient(self.app) as client:
+            started = client.post(
+                "/models/default/start", headers=self._viewer_headers()
+            )
+            stopped = client.post(
+                "/models/default/stop", headers=self._viewer_headers()
+            )
+
+        self.assertEqual(started.status_code, 403)
+        self.assertEqual(stopped.status_code, 403)
+        lifecycle.start_model.assert_not_called()
+        lifecycle.stop_model.assert_not_called()
+
+    def test_start_model_returns_lifecycle_result(self):
+        lifecycle = Mock()
+        lifecycle.start_model.return_value = {
+            "success": True,
+            "scene": "default",
+            "state": "starting",
+            "affected_cameras": ["front"],
+        }
+        self.app.model_lifecycle = lifecycle
+
+        with AuthTestClient(self.app) as client:
+            response = client.post("/models/default/start")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), lifecycle.start_model.return_value)
+        lifecycle.start_model.assert_called_once_with("default")
+        lifecycle.stop_model.assert_not_called()
+
+    def test_stop_model_returns_lifecycle_result(self):
+        lifecycle = Mock()
+        lifecycle.stop_model.return_value = {
+            "success": True,
+            "scene": "default",
+            "state": "stopped",
+            "affected_cameras": ["front"],
+            "persisted": True,
+        }
+        self.app.model_lifecycle = lifecycle
+
+        with AuthTestClient(self.app) as client:
+            response = client.post("/models/default/stop")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), lifecycle.stop_model.return_value)
+        lifecycle.stop_model.assert_called_once_with("default")
+        lifecycle.start_model.assert_not_called()
+
+    def test_lifecycle_unknown_scene_returns_404(self):
+        lifecycle = Mock()
+        lifecycle.start_model.side_effect = UnknownModelError("missing")
+        self.app.model_lifecycle = lifecycle
+
+        with AuthTestClient(self.app) as client:
+            response = client.post("/models/missing/start")
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.json()["message"], "Unknown detection model scene.")
+
+    def test_lifecycle_transition_conflict_returns_409(self):
+        lifecycle = Mock()
+        lifecycle.stop_model.side_effect = ModelStateConflictError("busy")
+        self.app.model_lifecycle = lifecycle
+
+        with AuthTestClient(self.app) as client:
+            response = client.post("/models/default/stop")
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(
+            response.json()["message"],
+            "Detection model is changing state. Try again shortly.",
+        )
+
+    def test_lifecycle_unavailable_returns_503(self):
+        self.app.model_lifecycle = None
+
+        with AuthTestClient(self.app) as client:
+            response = client.post("/models/default/start")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(
+            response.json()["message"],
+            "Detection model lifecycle control is unavailable.",
+        )
+
+    def test_lifecycle_internal_error_does_not_leak_details(self):
+        lifecycle = Mock()
+        lifecycle.start_model.side_effect = RuntimeError("boom")
+        self.app.model_lifecycle = lifecycle
+
+        with AuthTestClient(self.app) as client:
+            response = client.post("/models/default/start")
+
+        self.assertEqual(response.status_code, 500)
+        self.assertNotIn("boom", response.text)
+        self.assertEqual(
+            response.json()["message"],
+            "Unable to change the detection model state.",
+        )
 
 
 if __name__ == "__main__":

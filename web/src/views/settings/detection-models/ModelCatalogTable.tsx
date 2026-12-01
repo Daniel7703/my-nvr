@@ -1,6 +1,12 @@
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { LuPlus, LuRefreshCw, LuTrash2 } from "react-icons/lu";
+import {
+  LuPlay,
+  LuPlus,
+  LuRefreshCw,
+  LuSquare,
+  LuTrash2,
+} from "react-icons/lu";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -39,13 +45,48 @@ type ModelCatalogTableProps = {
   rows: DetectionModelCatalogRow[];
   isAdmin: boolean;
   validatingId?: string;
+  lifecycleBusyScene?: string;
   onImport: () => void;
   onOpenAdvanced: () => void;
   onAdd: (asset: DetectionModelAsset) => void;
   onDelete: (asset: DetectionModelAsset) => void;
   onValidate: (asset: DetectionModelAsset) => void;
   onSetDefault: (scene: string) => void;
+  onStart: (scene: string) => void;
+  onStop: (scene: string) => void;
 };
+
+function statusLabel(t: TFunction, state: DetectionModelCatalogRow["state"]) {
+  return t(`detectionModels.manage.status.${state}`, {
+    ns: "views/settings",
+  });
+}
+
+function statusHint(t: TFunction, state: DetectionModelCatalogRow["state"]) {
+  if (state === "unknown") {
+    return t("detectionModels.manage.status.hint", { ns: "views/settings" });
+  }
+
+  return t(`detectionModels.manage.status.${state}Hint`, {
+    ns: "views/settings",
+  });
+}
+
+function statusClassName(state: DetectionModelCatalogRow["state"]) {
+  switch (state) {
+    case "running":
+      return "border-success/40 text-success";
+    case "starting":
+    case "stopping":
+      return "border-amber-500/40 text-amber-500";
+    case "error":
+      return "border-destructive/40 text-destructive";
+    case "stopped":
+      return "border-muted-foreground/40 text-muted-foreground";
+    default:
+      return undefined;
+  }
+}
 
 function sourceLabel(t: TFunction, source: DetectionModelCatalogRow["source"]) {
   switch (source) {
@@ -77,12 +118,15 @@ export default function ModelCatalogTable({
   rows,
   isAdmin,
   validatingId,
+  lifecycleBusyScene,
   onImport,
   onOpenAdvanced,
   onAdd,
   onDelete,
   onValidate,
   onSetDefault,
+  onStart,
+  onStop,
 }: ModelCatalogTableProps) {
   const { t } = useTranslation(["views/settings", "common"]);
 
@@ -214,22 +258,20 @@ export default function ModelCatalogTable({
                       <Badge
                         variant="outline"
                         className={
-                          row.reporting
-                            ? "border-success/40 text-success"
+                          row.configured
+                            ? statusClassName(row.state)
                             : undefined
                         }
                       >
                         {!row.configured
                           ? t("detectionModels.manage.status.notConfigured")
-                          : row.reporting
-                            ? t("detectionModels.manage.status.reporting")
-                            : t("detectionModels.manage.status.unknown")}
+                          : statusLabel(t, row.state)}
                       </Badge>
                     </TooltipTrigger>
                     <TooltipContent className="max-w-64">
                       {!row.configured
                         ? t("detectionModels.manage.status.notConfiguredHint")
-                        : t("detectionModels.manage.status.hint")}
+                        : statusHint(t, row.state)}
                     </TooltipContent>
                   </Tooltip>
                 </TableCell>
@@ -237,7 +279,9 @@ export default function ModelCatalogTable({
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <span className="text-sm">
-                        {speed ?? t("detectionModels.manage.unknown")}
+                        {row.configured && row.state !== "running"
+                          ? t("detectionModels.manage.status.speedUnavailable")
+                          : (speed ?? t("detectionModels.manage.unknown"))}
                       </span>
                     </TooltipTrigger>
                     <TooltipContent className="max-w-64">
@@ -247,6 +291,51 @@ export default function ModelCatalogTable({
                 </TableCell>
                 <TableCell className="align-top">
                   <div className="flex flex-wrap justify-end gap-2">
+                    {row.configured && isAdmin ? (
+                      row.state === "running" || row.state === "stopping" ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="text-destructive hover:text-destructive"
+                          onClick={() => onStop(row.scene)}
+                          disabled={
+                            row.state === "stopping" ||
+                            lifecycleBusyScene === row.scene
+                          }
+                        >
+                          {row.state === "stopping" ? (
+                            <LuRefreshCw className="animate-spin" />
+                          ) : (
+                            <LuSquare />
+                          )}
+                          {row.state === "stopping"
+                            ? t("detectionModels.manage.stopping")
+                            : t("detectionModels.manage.stop")}
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => onStart(row.scene)}
+                          disabled={
+                            row.state === "starting" ||
+                            row.state === "unknown" ||
+                            lifecycleBusyScene === row.scene
+                          }
+                        >
+                          {row.state === "starting" ? (
+                            <LuRefreshCw className="animate-spin" />
+                          ) : (
+                            <LuPlay />
+                          )}
+                          {row.state === "starting"
+                            ? t("detectionModels.manage.starting")
+                            : t("detectionModels.manage.start")}
+                        </Button>
+                      )
+                    ) : null}
                     {row.configured && !isDefault && isAdmin ? (
                       <Button
                         type="button"

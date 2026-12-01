@@ -2311,11 +2311,46 @@
         "plus": "Frigate+"
       },
       "status": {
+        "running": "Running",
+        "starting": "Starting",
+        "stopping": "Stopping",
+        "stopped": "Stopped",
+        "error": "Error",
         "reporting": "Running",
         "unknown": "Not reporting",
         "notConfigured": "Not configured",
         "hint": "Inference speed is reported after this model's detector processes start.",
-        "notConfiguredHint": "Add this model to the configuration before cameras can use it."
+        "runningHint": "The model is loaded and its detector processes are running.",
+        "startingHint": "The model is loading. Cameras that use it stay paused until it is ready.",
+        "stoppingHint": "The model's detector processes are shutting down.",
+        "stoppedHint": "The model is stopped. Cameras that use it pause object detection until it is started again.",
+        "errorHint": "The model failed to start or stop. Check the logs and try again.",
+        "notConfiguredHint": "Add this model to the configuration before cameras can use it.",
+        "speedUnavailable": "Not running"
+      },
+      "start": "Start",
+      "stop": "Stop",
+      "starting": "Starting...",
+      "stopping": "Stopping...",
+      "lifecycle": {
+        "startRequested": "Detection model is starting.",
+        "startFailed": "The detection model could not be started.",
+        "stopSuccess": "Detection model stopped.",
+        "stopFailed": "The detection model could not be stopped."
+      },
+      "stopDialog": {
+        "title": "Stop {{scene}}?",
+        "description": "The model's detector processes will stop and release their hardware.",
+        "defaultTitle": "Default model",
+        "defaultWarning": "Every camera without an explicit scene uses this model. Stopping it pauses object detection for all of them.",
+        "affectedCameras": "Affected cameras",
+        "noAffectedCameras": "No cameras use this model.",
+        "pauseTitle": "Object detection will pause",
+        "pauseNotice": "Recording, motion detection, and the camera streams keep running. Object detection resumes when the model starts again.",
+        "reassignHint": "Before stopping, consider assigning these cameras to another model in Camera assignments.",
+        "cancel": "Cancel",
+        "confirm": "Stop model",
+        "failed": "The detection model could not be stopped."
       },
       "catalog": {
         "title": "Model catalog",

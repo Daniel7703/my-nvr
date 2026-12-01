@@ -127,6 +127,26 @@ async function installRoutes(
   await page.route("**/api/models", (route) =>
     route.fulfill({ json: currentAssets }),
   );
+  await page.route("**/api/stats", (route) =>
+    route.fulfill({
+      json: {
+        detectors: {
+          cpu: {
+            state: "running",
+            inference_speed: 12.5,
+            pid: 101,
+            detection_start: 1,
+          },
+          "openvino:GPU.0": {
+            state: "running",
+            inference_speed: 8.5,
+            pid: 102,
+            detection_start: 1,
+          },
+        },
+      },
+    }),
+  );
   await page.route("**/api/models/*", async (route) => {
     if (route.request().method() === "DELETE") {
       currentAssets = [];
@@ -368,5 +388,77 @@ test.describe("Detection model manager @medium", () => {
     await expect(
       frigateApp.page.getByRole("row").filter({ hasText: "yolo26n.onnx" }),
     ).toHaveCount(0);
+  });
+
+  test("a running model can be stopped and started again", async ({
+    frigateApp,
+  }) => {
+    let modelState: "running" | "stopped" = "running";
+    const page = frigateApp.page;
+
+    await installRoutes(page, [], MODELS, "default");
+    await page.route("**/api/stats", (route) =>
+      route.fulfill({
+        json: {
+          detectors: {
+            cpu: {
+              state: modelState,
+              inference_speed: modelState === "running" ? 12.5 : 0,
+              pid: modelState === "running" ? 101 : null,
+              detection_start: modelState === "running" ? 1 : 0,
+            },
+            "openvino:GPU.0": {
+              state: "running",
+              inference_speed: 8.5,
+              pid: 102,
+              detection_start: 1,
+            },
+          },
+        },
+      }),
+    );
+    await page.route("**/api/models/default/stop", async (route) => {
+      modelState = "stopped";
+      await route.fulfill({
+        json: {
+          success: true,
+          scene: "default",
+          state: "stopped",
+          affected_cameras: ["front_door"],
+          persisted: true,
+        },
+      });
+    });
+    await page.route("**/api/models/default/start", async (route) => {
+      modelState = "running";
+      await route.fulfill({
+        json: {
+          success: true,
+          scene: "default",
+          state: "starting",
+          affected_cameras: ["front_door"],
+        },
+      });
+    });
+
+    await openPage(page);
+
+    const row = page.getByRole("row").filter({ hasText: "cpu" });
+    await expect(row.getByRole("button", { name: "Stop" })).toBeVisible();
+    await row.getByRole("button", { name: "Stop" }).click();
+
+    const dialog = page.getByRole("alertdialog");
+    await expect(dialog).toContainText("Stop default?");
+    await expect(dialog).toContainText("Front Door");
+    await expect(dialog).toContainText("Default model");
+    await dialog.getByRole("button", { name: "Stop model" }).click();
+
+    await expect(row).toContainText("Stopped");
+    await expect(row).toContainText("Not running");
+    await expect(row.getByRole("button", { name: "Start" })).toBeVisible();
+
+    await row.getByRole("button", { name: "Start" }).click();
+    await expect(row).toContainText("Running");
+    await expect(row.getByRole("button", { name: "Stop" })).toBeVisible();
   });
 });

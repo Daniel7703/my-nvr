@@ -100,6 +100,26 @@ class TestLoadRegistry(unittest.TestCase):
         self.assertIsInstance(runner, ONNXModelRunner)
         self.assertEqual(loaded_devices["/models/arcface.onnx"], ("arcface", "CPU"))
 
+    def test_numeric_cuda_device_falls_back_to_openvino_auto(self):
+        with (
+            patch.object(detection_runners, "is_rknn_compatible", return_value=False),
+            patch.object(detection_runners, "get_lighter_ane_devices", return_value=[]),
+            patch.object(detection_runners, "get_migraphx_devices", return_value=[]),
+            patch.object(
+                detection_runners,
+                "get_ort_providers",
+                return_value=(["CPUExecutionProvider"], [{}]),
+            ),
+            patch.object(
+                detection_runners, "is_openvino_gpu_npu_available", return_value=True
+            ),
+            patch.object(detection_runners, "OpenVINOModelRunner") as openvino,
+        ):
+            runner = get_optimized_runner("/models/yolo.onnx", "0", "yolo-generic")
+
+        self.assertIs(runner, openvino.return_value)
+        self.assertEqual(openvino.call_args.args[:2], ("/models/yolo.onnx", "AUTO"))
+
     def test_only_cpu_enrichment_sessions_disable_spinning(self):
         for provider, expected in [
             ("CPUExecutionProvider", "0"),

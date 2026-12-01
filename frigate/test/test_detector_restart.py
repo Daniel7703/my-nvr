@@ -20,6 +20,8 @@ def _make_detector(
     detector.config = Mock()
     detector.detector_config = SimpleNamespace(type="onnx")
     detector.stop_event = stop_event
+    detector.local_stop_event = Mock()
+    detector.ready_event = Mock()
     return detector
 
 
@@ -68,8 +70,44 @@ class TestDetectorRestart(unittest.TestCase):
             detector.config,
             detector.detector_config,
             stop_event,
+            detector.local_stop_event,
+            detector.ready_event,
         )
         detector_runner.return_value.start.assert_called_once_with()
+
+
+class TestDetectorInitialState(unittest.TestCase):
+    @patch("frigate.object_detection.base.ObjectDetectProcess.start_or_restart")
+    def test_stopped_detector_is_not_started(self, start_or_restart: Mock) -> None:
+        detector = ObjectDetectProcess(
+            "test",
+            Mock(),
+            ["front"],
+            Mock(),
+            SimpleNamespace(type="onnx"),
+            Mock(),
+            start=False,
+        )
+
+        start_or_restart.assert_not_called()
+        self.assertEqual(detector.state, "stopped")
+        self.assertIsNone(detector.detect_process)
+        self.assertFalse(detector.local_stop_event.is_set())
+        self.assertFalse(detector.ready_event.is_set())
+
+    @patch("frigate.object_detection.base.ObjectDetectProcess.start_or_restart")
+    def test_default_detector_starts(self, start_or_restart: Mock) -> None:
+        detector = ObjectDetectProcess(
+            "test",
+            Mock(),
+            ["front"],
+            Mock(),
+            SimpleNamespace(type="onnx"),
+            Mock(),
+        )
+
+        start_or_restart.assert_called_once_with()
+        self.assertEqual(detector.state, "running")
 
 
 if __name__ == "__main__":

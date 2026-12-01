@@ -41,10 +41,14 @@ export type CpuStats = {
   mem: string;
 };
 
+export type DetectorRuntimeState =
+  "starting" | "running" | "stopping" | "stopped" | "error" | "unknown";
+
 export type DetectorStats = {
   detection_start: number;
   inference_speed: number;
   pid: number;
+  state?: DetectorRuntimeState;
   temperature?: number;
   cpu?: string;
   mem?: string;

@@ -10,6 +10,7 @@ import type {
   DetectionModelAsset,
   DetectionModelErrorDetails,
   DetectionModelImportResponse,
+  DetectionModelLifecycleResult,
   DetectionModelMetadata,
   DetectionModelUploadImport,
   DetectionModelUrlImport,
@@ -206,4 +207,24 @@ export async function validateDetectionModel(
 
 export async function deleteDetectionModel(modelId: string): Promise<void> {
   await axios.delete(`models/${encodeURIComponent(modelId)}`);
+}
+
+export async function startDetectionModel(
+  scene: string,
+): Promise<DetectionModelLifecycleResult> {
+  const response = await axios.post<DetectionModelLifecycleResult>(
+    `models/${encodeURIComponent(scene)}/start`,
+  );
+
+  return response.data;
+}
+
+export async function stopDetectionModel(
+  scene: string,
+): Promise<DetectionModelLifecycleResult> {
+  const response = await axios.post<DetectionModelLifecycleResult>(
+    `models/${encodeURIComponent(scene)}/stop`,
+  );
+
+  return response.data;
 }

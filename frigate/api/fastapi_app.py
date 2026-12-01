@@ -48,6 +48,7 @@ from frigate.debug_replay import DebugReplayManager, debug_replay_auto_stop_watc
 from frigate.embeddings import EmbeddingsContext
 from frigate.genai import GenAIClientManager
 from frigate.notices.registry import NoticeRegistry
+from frigate.object_detection.lifecycle import ModelLifecycleManager
 from frigate.ptz.onvif import OnvifController
 from frigate.stats.emitter import StatsEmitter
 from frigate.storage import StorageMaintainer
@@ -85,6 +86,7 @@ def create_fastapi_app(
     enforce_default_admin: bool = True,
     config_holder: ConfigHolder | None = None,
     notice_registry: NoticeRegistry | None = None,
+    model_lifecycle: ModelLifecycleManager | None = None,
 ):
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -185,6 +187,7 @@ def create_fastapi_app(
     app.dispatcher = dispatcher
     app.profile_manager = profile_manager
     app.config_holder = config_holder
+    app.model_lifecycle = model_lifecycle
 
     if frigate_config.auth.enabled:
         secret = get_jwt_secret()

@@ -22,9 +22,11 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import Heading from "@/components/ui/heading";
 import {
-  listDetectionModels,
-  validateDetectionModel,
   getDetectionModelError,
+  listDetectionModels,
+  startDetectionModel,
+  stopDetectionModel,
+  validateDetectionModel,
 } from "@/api/detectionModels";
 import { useRestart } from "@/api/ws";
 import { useIsAdmin } from "@/hooks/use-is-admin";
@@ -44,6 +46,7 @@ import DeleteModelDialog from "./detection-models/DeleteModelDialog";
 import GlobalDefaultCard from "./detection-models/GlobalDefaultCard";
 import ImportModelDialog from "./detection-models/ImportModelDialog";
 import ModelCatalogTable from "./detection-models/ModelCatalogTable";
+import { StopModelDialog } from "./detection-models/StopModelDialog";
 import {
   buildCatalogRows,
   getAssetUsage,
@@ -101,6 +104,11 @@ export default function DetectionModelsView(props: SettingsPageProps) {
   );
   const [validatingId, setValidatingId] = useState<string>();
   const [restartDialogOpen, setRestartDialogOpen] = useState(false);
+  const [stopTarget, setStopTarget] = useState<{
+    scene: string;
+    cameras: string[];
+  } | null>(null);
+  const [lifecycleBusyScene, setLifecycleBusyScene] = useState<string>();
   const lastSceneSignature = useRef("");
 
   const {
@@ -108,7 +116,15 @@ export default function DetectionModelsView(props: SettingsPageProps) {
     error: configError,
     mutate: mutateConfig,
   } = useSWR<FrigateConfig>("config");
-  const { data: stats } = useSWR<FrigateStats>("stats");
+  const { data: stats, mutate: mutateStats } = useSWR<FrigateStats>("stats", {
+    refreshInterval: (latest) =>
+      Object.values(latest?.detectors ?? {}).some(
+        (detector) =>
+          detector.state === "starting" || detector.state === "stopping",
+      )
+        ? 2000
+        : 0,
+  });
   const {
     data: assets,
     error: assetsError,
@@ -225,6 +241,77 @@ export default function DetectionModelsView(props: SettingsPageProps) {
       setDefaultTarget(scene);
     },
     [dirtyCameras.length, t],
+  );
+
+  const handleStart = useCallback(
+    async (scene: string) => {
+      setLifecycleBusyScene(scene);
+
+      try {
+        const result = await startDetectionModel(scene);
+
+        if (result.state === "error") {
+          toast.error(t("detectionModels.manage.lifecycle.startFailed"), {
+            position: "top-center",
+          });
+        } else {
+          toast.success(t("detectionModels.manage.lifecycle.startRequested"), {
+            position: "top-center",
+          });
+        }
+      } catch (error) {
+        toast.error(
+          getDetectionModelError(error).message ??
+            t("detectionModels.manage.lifecycle.startFailed"),
+          { position: "top-center" },
+        );
+      } finally {
+        setLifecycleBusyScene(undefined);
+        void mutateStats();
+      }
+    },
+    [mutateStats, t],
+  );
+
+  const handleStop = useCallback(
+    (scene: string) => {
+      const row = catalogRows.find(
+        (candidate) => candidate.configured && candidate.scene === scene,
+      );
+
+      setStopTarget({
+        scene,
+        cameras: (row?.cameras ?? []).map((camera) =>
+          resolveCameraName(effectiveConfig, camera),
+        ),
+      });
+    },
+    [catalogRows, effectiveConfig],
+  );
+
+  const handleConfirmStop = useCallback(
+    async (scene: string) => {
+      setLifecycleBusyScene(scene);
+
+      try {
+        await stopDetectionModel(scene);
+        toast.success(t("detectionModels.manage.lifecycle.stopSuccess"), {
+          position: "top-center",
+        });
+        return true;
+      } catch (error) {
+        toast.error(
+          getDetectionModelError(error).message ??
+            t("detectionModels.manage.lifecycle.stopFailed"),
+          { position: "top-center" },
+        );
+        return false;
+      } finally {
+        setLifecycleBusyScene(undefined);
+        void mutateStats();
+      }
+    },
+    [mutateStats, t],
   );
 
   const handleSetDefault = useCallback(async () => {
@@ -576,6 +663,9 @@ export default function DetectionModelsView(props: SettingsPageProps) {
             onDelete={setDeleteAsset}
             onValidate={handleValidate}
             onSetDefault={handleRequestSetDefault}
+            lifecycleBusyScene={lifecycleBusyScene}
+            onStart={handleStart}
+            onStop={handleStop}
           />
 
           <GlobalDefaultCard
@@ -665,6 +755,13 @@ export default function DetectionModelsView(props: SettingsPageProps) {
         asset={deleteTarget}
         onClose={() => setDeleteAsset(null)}
         onDeleted={handleDeleted}
+      />
+      <StopModelDialog
+        open={stopTarget !== null}
+        scene={stopTarget?.scene ?? null}
+        cameras={stopTarget?.cameras ?? []}
+        onClose={() => setStopTarget(null)}
+        onConfirm={handleConfirmStop}
       />
 
       <AlertDialog

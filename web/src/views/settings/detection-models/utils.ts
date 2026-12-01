@@ -18,7 +18,7 @@ import type {
   DetectionModelConfig,
   FrigateConfig,
 } from "@/types/frigateConfig";
-import type { FrigateStats } from "@/types/stats";
+import type { DetectorRuntimeState, FrigateStats } from "@/types/stats";
 import { runnerNames } from "@/utils/health";
 import { DEFAULT_SCENE, getModelForCamera } from "@/utils/modelUtil";
 import { isReplayCamera } from "@/utils/cameraUtil";
@@ -52,6 +52,7 @@ export type DetectionModelCatalogRow = {
   configured: boolean;
   cameras: string[];
   devices: string[];
+  state: DetectorRuntimeState;
   reporting: boolean;
   inferenceSpeed?: number;
 };
@@ -190,38 +191,64 @@ export function getModelDetectorStats(
   config: FrigateConfig | undefined,
   model: RuntimeDetectionModel,
   stats: FrigateStats | undefined,
-): { names: string[]; reporting: boolean; inferenceSpeed?: number } {
+): {
+  names: string[];
+  state: DetectorRuntimeState;
+  reporting: boolean;
+  inferenceSpeed?: number;
+} {
   const models = getRuntimeModels(config);
   const names = runnerNames(models);
   const index = models.indexOf(model);
 
   if (index < 0) {
-    return { names: [], reporting: false };
+    return { names: [], state: "unknown", reporting: false };
   }
 
   let cursor = 0;
+
   for (let current = 0; current < index; current += 1) {
     cursor += models[current].devices?.length ?? 0;
   }
 
   const modelNames = names.slice(cursor, cursor + (model.devices?.length ?? 0));
   const detectors = stats?.detectors;
+  const states = modelNames.map(
+    (name) => detectors?.[name]?.state ?? "unknown",
+  );
+  let state: DetectorRuntimeState = "unknown";
+
+  if (states.includes("error")) {
+    state = "error";
+  } else if (states.includes("starting")) {
+    state = "starting";
+  } else if (states.includes("stopping")) {
+    state = "stopping";
+  } else if (
+    states.length > 0 &&
+    states.every((value) => value === "stopped")
+  ) {
+    state = "stopped";
+  } else if (
+    states.length > 0 &&
+    states.every((value) => value === "running")
+  ) {
+    state = "running";
+  }
+
   const speeds = modelNames
     .map((name) => detectors?.[name]?.inference_speed)
     .filter(
       (speed): speed is number =>
         typeof speed === "number" && Number.isFinite(speed) && speed > 0,
     );
+  const reporting = state === "running";
+  const inferenceSpeed =
+    reporting && speeds.length > 0
+      ? speeds.reduce((total, speed) => total + speed, 0) / speeds.length
+      : undefined;
 
-  return {
-    names: modelNames,
-    reporting:
-      modelNames.length > 0 && modelNames.every((name) => !!detectors?.[name]),
-    inferenceSpeed:
-      speeds.length > 0
-        ? speeds.reduce((total, speed) => total + speed, 0) / speeds.length
-        : undefined,
-  };
+  return { names: modelNames, state, reporting, inferenceSpeed };
 }
 
 export function buildCatalogRows(
@@ -255,6 +282,7 @@ export function buildCatalogRows(
       configured: true,
       cameras: camerasForModel(config, model),
       devices: model.devices ?? [],
+      state: detectorStats.state,
       reporting: detectorStats.reporting,
       inferenceSpeed: detectorStats.inferenceSpeed,
     });
@@ -273,6 +301,7 @@ export function buildCatalogRows(
       configured: false,
       cameras: getAssetReferencedCameras(asset),
       devices: [],
+      state: "unknown",
       reporting: false,
     });
   });

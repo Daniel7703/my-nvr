@@ -123,7 +123,11 @@ def get_detector_stats(
     device_indices: dict[str, dict[str, int]] = {}
 
     for name, detector in stats_tracking["detectors"].items():
-        pid = detector.detect_process.pid if detector.detect_process else None
+        state = getattr(detector, "state", "running")
+        running = state == "running"
+        pid = (
+            detector.detect_process.pid if running and detector.detect_process else None
+        )
         detector_type = detector.detector_config.type
 
         # temperatures are per physical unit, so a repeated device
@@ -133,13 +137,22 @@ def get_detector_stats(
         current_index = type_devices.setdefault(device, len(type_devices))
 
         detector_stat = {
-            "inference_speed": round(detector.avg_inference_speed.value * 1000, 2),  # type: ignore[attr-defined]
+            "inference_speed": (
+                round(detector.avg_inference_speed.value * 1000, 2)  # type: ignore[attr-defined]
+                if running
+                else 0.0
+            ),
             # issue https://github.com/python/typeshed/issues/8799
             # from mypy 0.981 onwards
-            "detection_start": _monotonic_to_wall(detector.detection_start.value),  # type: ignore[attr-defined]
+            "detection_start": (
+                _monotonic_to_wall(detector.detection_start.value)  # type: ignore[attr-defined]
+                if running
+                else 0.0
+            ),
             # issue https://github.com/python/typeshed/issues/8799
             # from mypy 0.981 onwards
             "pid": pid,
+            "state": state,
         }
 
         temps = get_hardware_temperatures(detector_type)

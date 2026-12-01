@@ -184,6 +184,16 @@ Use the camera assignment table to choose a scene for one camera, or select seve
 
 Saving assignment changes writes the configuration file and requires a restart. Frigate does not restart automatically. Review the restart prompt, then restart when convenient. Until the restart completes, the running detectors and the reported inference speed still use the previous configuration.
 
+#### Starting and stopping models
+
+Each configured model in the catalog has a **Start** or **Stop** action. Stopping a model ends every detector process for its devices and releases the hardware. Starting it creates those processes again and loads the model.
+
+When a running model is stopped, cameras that use its scene pause object detection until it starts again. Recording, motion detection, and the camera streams continue. The stop confirmation lists the affected cameras and recommends assigning them to another model first, but the stop is not blocked. Stopping the `default` model pauses every camera that does not select another scene.
+
+A model reports **Starting** while its detector processes load, then **Running** when all of them are ready. Cameras stay paused until then, so they do not wait on inference requests that have no detector. If loading fails or times out, the model shows **Error**, the cameras stay paused, and you can retry **Start**. While a model is starting, stopping, stopped, or in error, the watchdog does not restart Frigate for its missing detector processes.
+
+Stops are saved in the config directory and survive a Frigate restart. A stopped model stays stopped, and its cameras start with object detection paused. Starting the model clears the saved stop. The saved state includes a fingerprint of the model settings. Changing the model path, devices, or input options makes the old stop state invalid, so the model starts normally after the next restart. Deleting the `.model_runtime_state.json` file in the config directory also clears all saved stops.
+
 #### Rolling back and deleting models
 
 To roll back, set the camera scene back to `default`, or make the previous model the default again, then restart. If you remove the `models` list from the configuration entirely, Frigate falls back to its built-in MobileDet model on the CPU detector.

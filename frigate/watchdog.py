@@ -116,6 +116,12 @@ class FrigateWatchdog(threading.Thread):
         now = time.monotonic()
 
         for name, detector in self.detectors.items():
+            # only a running detector should be checked. a stopped detector has
+            # no process by design, and a failing start is reported to the user
+            # instead of restarting all of Frigate.
+            if detector.state != "running":
+                continue
+
             detection_start = detector.detection_start.value
             # issue https://github.com/python/typeshed/issues/8799
             # from mypy 0.981 onwards
