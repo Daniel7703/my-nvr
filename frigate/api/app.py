@@ -315,7 +315,7 @@ async def genai_polish(request: Request, body: GenAIPolishBody):
             ),
             timeout=GENAI_POLISH_TIMEOUT,
         )
-    except asyncio.TimeoutError:
+    except TimeoutError:
         logger.warning(
             "GenAI polish request timed out after %.0f seconds",
             GENAI_POLISH_TIMEOUT,
