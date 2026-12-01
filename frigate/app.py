@@ -102,6 +102,11 @@ from frigate.watchdog import FrigateWatchdog
 
 logger = logging.getLogger(__name__)
 
+# Long-lived streaming responses (MJPEG, clip downloads) never complete.
+# Without a bound, uvicorn waits forever for those connections to close on
+# shutdown, leaving the API listener closed but the process alive.
+UVICORN_GRACEFUL_SHUTDOWN_SECONDS = 10
+
 
 class FrigateApp:
     def __init__(
@@ -753,6 +758,7 @@ class FrigateApp:
                 log_level="error",
                 # outlive nginx's 60s upstream keepalive so nginx closes idle connections first
                 timeout_keep_alive=75,
+                timeout_graceful_shutdown=UVICORN_GRACEFUL_SHUTDOWN_SECONDS,
             )
         finally:
             self.stop()
