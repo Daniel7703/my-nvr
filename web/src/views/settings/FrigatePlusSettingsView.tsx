@@ -153,7 +153,9 @@ export default function FrigatePlusSettingsView(_props: SettingsPageProps) {
                   size="sm"
                   variant="outline"
                   onClick={() =>
-                    navigate("/settings?page=systemDetectorsAndModel")
+                    navigate("/settings?page=systemDetectorsAndModel", {
+                      state: { detectionModelsTab: "advanced" },
+                    })
                   }
                 >
                   {t("frigatePlus.changeInDetectorsAndModel")}

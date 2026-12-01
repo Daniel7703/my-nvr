@@ -14,6 +14,7 @@ class Tags(Enum):
     classification = "Classification"
     logs = "Logs"
     media = "Media"
+    models = "Models"
     motion_search = "Motion Search"
     notices = "Notices"
     notifications = "Notifications"

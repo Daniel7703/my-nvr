@@ -51,6 +51,7 @@ import FrigatePlusSettingsView from "@/views/settings/FrigatePlusSettingsView";
 import MediaSyncSettingsView from "@/views/settings/MediaSyncSettingsView";
 import RegionGridSettingsView from "@/views/settings/RegionGridSettingsView";
 import Go2RtcStreamsSettingsView from "@/views/settings/Go2RtcStreamsSettingsView";
+import DetectionModelsView from "@/views/settings/DetectionModelsView";
 import {
   SingleSectionPage,
   type SettingsPageProps,
@@ -182,7 +183,6 @@ const SystemEnvironmentVariablesSettingsPage = createSectionPage(
 );
 const SystemTelemetrySettingsPage = createSectionPage("telemetry", "global");
 const SystemBirdseyeSettingsPage = createSectionPage("birdseye", "global");
-const SystemDetectionModelsPage = createSectionPage("models", "global");
 const NotificationsSettingsPage = createSectionPage("notifications", "global");
 
 const SystemMqttSettingsPage = createSectionPage("mqtt", "global");
@@ -289,7 +289,7 @@ const SECTION_VIEWS = {
   triggers: TriggerView,
   integrationAudioTranscription: IntegrationAudioTranscriptionSettingsPage,
   systemGo2rtcStreams: Go2RtcStreamsSettingsView,
-  systemDetectorsAndModel: SystemDetectionModelsPage,
+  systemDetectorsAndModel: DetectionModelsView,
   systemDatabase: SystemDatabaseSettingsPage,
   systemMqtt: SystemMqttSettingsPage,
   systemBirdseye: SystemBirdseyeSettingsPage,

@@ -121,6 +121,7 @@ async function installRoutes(
       ? route.fulfill({ json: config })
       : route.fulfill({ json: { success: true } }),
   );
+  await page.route("**/api/models", (route) => route.fulfill({ json: [] }));
   await page.route("**/api/config/raw_paths", (route) =>
     route.fulfill({ json: { models } }),
   );
@@ -143,8 +144,10 @@ async function installRoutes(
 
 const openPage = async (frigateApp: {
   goto: (url: string) => Promise<void>;
+  page: Page;
 }) => {
   await frigateApp.goto(PAGE);
+  await frigateApp.page.getByRole("tab", { name: "Advanced" }).click();
 };
 
 test.describe("Detection models settings @high", () => {

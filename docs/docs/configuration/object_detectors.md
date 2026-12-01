@@ -139,6 +139,57 @@ Scenes are for running **different** models. Do not configure the same model und
 
 :::
 
+### Importing and managing models in the UI
+
+The **Settings > System > Detection models** page has two tabs. **Manage** imports model files, lists the model catalog, and assigns models to cameras. **Advanced** exposes the same `models` list as the configuration form, for options the manager does not cover.
+
+#### Importing a model
+
+Choose **Import model** and select one of these sources:
+
+- **Upload files** for an ONNX `.onnx` model, or an OpenVINO IR `.xml` model with its `.bin` weights file.
+- **From URL** for an `https` URL. URL import rejects loopback, private, and link-local addresses, and redirects to them.
+
+A labelmap is optional, but without one Frigate can not map class indexes to object labels. The wizard accepts a text file with one class per line, or lines in `index name` format. Model files can be up to 512 MB and labelmaps up to 4 MB.
+
+The metadata step records the input layout, pixel format, data type, model type, expected class count, and license. Leave a field on **Detect automatically** unless the model needs an override. Import validation checks the input and output shapes and compares the model class count with the labelmap. The input must be 4D with fixed spatial dimensions, and an end-to-end detection head with a `(1, 300, 6)` output is rejected because the current post-processing does not support it.
+
+An imported file is shown in the catalog immediately, but cameras can not use it until it is added to the configuration. Select **Add to configuration**, name its scene, and pick the hardware that runs it. See [Assigning models to cameras](#assigning-models-to-cameras) for the restart behavior.
+
+#### YOLO26n
+
+Ultralytics YOLO26n is a `640x640`, COCO-80 model that works with the `yolo-generic` detector. Frigate does not distribute YOLO26 weights, so obtain and export them yourself. With Ultralytics installed:
+
+```bash
+yolo export model=yolo26n.pt format=onnx imgsz=640
+```
+
+Use the default export, which keeps the one-to-many output head. Do not pass `nms=False`, because that produces the end-to-end NMS-free head with a `(1, 300, 6)` output, which Frigate rejects. The default ONNX export should have an input shape of `1x3x640x640` and an output shape of `1x84x8400`. For an OpenVINO IR export, use `format=openvino` instead.
+
+In the import wizard, **Apply YOLO26n preset** sets the NCHW layout, RGB pixel format, float input type, `yolo-generic` model type, 80 expected classes, and the AGPL-3.0 license, and requires the `1x3x640x640` input. For uploaded models it also attaches the built-in COCO-80 labelmap. A URL import cannot attach the built-in labelmap, so provide a labelmap URL when the model needs one. A model trained on a different dataset needs its own labelmap, and its class order must match the model output.
+
+After the import, select **Add to configuration**, choose a scene, and assign the hardware that runs it. Set `detect.scene` on the cameras that should use the model, or leave them on `default` to use the global default model. The change requires a restart. To roll back, set those cameras back to `default` and restart.
+
+:::warning
+
+Ultralytics YOLO26 models are AGPL-3.0 licensed. Frigate does not bundle the weights and does not provide a license for them. Check that AGPL-3.0 works for your use before you deploy the model.
+
+:::
+
+#### Assigning models to cameras
+
+The model with the scene `default` is the global default and serves every camera that does not select another scene. The **Default model** card can make another configured model the default. This swaps the scenes of the two models and moves cameras that were pinned to the selected model onto the default scene, so they keep running the same model. Cameras that were using the previous default switch to the new default.
+
+Use the camera assignment table to choose a scene for one camera, or select several cameras and apply a scene at once. The table shows the model that each scene resolves to. After a change, **Review and save** shows the affected cameras before anything is written.
+
+Saving assignment changes writes the configuration file and requires a restart. Frigate does not restart automatically. Review the restart prompt, then restart when convenient. Until the restart completes, the running detectors and the reported inference speed still use the previous configuration.
+
+#### Rolling back and deleting models
+
+To roll back, set the camera scene back to `default`, or make the previous model the default again, then restart. If you remove the `models` list from the configuration entirely, Frigate falls back to its built-in MobileDet model on the CPU detector.
+
+An imported model file can be deleted from the catalog only when no configured model uses it. If the model is in use, the catalog explains which scenes or cameras reference it. Remove the scene entries in **Advanced** and assign the affected cameras to another model as needed, restart Frigate, and then delete the file. Files imported but never added to the configuration can be deleted immediately. Frigate+ models are managed by Frigate+ and can not be deleted from the manager.
+
 ### Choosing a model size
 
 Along with picking a detector for your hardware, you will choose a model's **input resolution** (such as `320x320` or `640x640`) and, for model families like YOLOv9, a **variant size** (`tiny`, `small`, etc.). Both affect the balance between accuracy and the inference time your hardware can sustain.

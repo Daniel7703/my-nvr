@@ -176,7 +176,7 @@ class TestConfig(unittest.TestCase):
             FrigateConfig(**(deep_merge(config, self.minimal)))
 
     @patch("frigate.detectors.detector_config.load_labels")
-    def test_camera_scene_without_a_model_falls_back_to_all(self, mock_labels):
+    def test_camera_scene_without_a_model_is_rejected(self, mock_labels):
         mock_labels.return_value = {}
         config = {
             "models": [{"devices": ["cpu"]}],
@@ -192,9 +192,8 @@ class TestConfig(unittest.TestCase):
             },
         }
 
-        frigate_config = FrigateConfig(**(deep_merge(config, self.minimal)))
-
-        assert frigate_config.model_for_camera("back").scene == "default"
+        with self.assertRaisesRegex(ValidationError, "no model is configured"):
+            FrigateConfig(**(deep_merge(config, self.minimal)))
 
     @patch("frigate.detectors.detector_config.load_labels")
     def test_model_for_camera_resolves_camera_added_after_parse(self, mock_labels):
@@ -306,26 +305,15 @@ class TestConfig(unittest.TestCase):
         }
 
     @patch("frigate.detectors.detector_config.load_labels")
-    def test_models_with_the_same_path_are_combined(self, mock_labels):
+    def test_models_with_the_same_path_are_rejected(self, mock_labels):
         mock_labels.return_value = {}
         config = self._two_scene_config("/etc/hosts", "/etc/hosts")
 
-        with self.assertLogs("frigate.config.config", level="WARNING") as logs:
-            frigate_config = FrigateConfig(**(deep_merge(config, self.minimal)))
-
-        assert len(frigate_config.models) == 1
-        model = frigate_config.primary_model
-        assert model.devices == ["openvino:CPU", "openvino:GPU"]
-        assert [d.raw for d in frigate_config.devices_for_model(model)] == [
-            "openvino:CPU",
-            "openvino:GPU",
-        ]
-        assert frigate_config.model_for_camera("back") is model
-        assert frigate_config.cameras["back"].detect.scene == "default"
-        assert any("same model file" in line for line in logs.output)
+        with self.assertRaisesRegex(ValidationError, "same model file"):
+            FrigateConfig(**(deep_merge(config, self.minimal)))
 
     @patch("frigate.detectors.detector_config.load_labels")
-    def test_models_with_the_same_file_contents_are_combined(self, mock_labels):
+    def test_models_with_the_same_file_contents_are_kept_apart(self, mock_labels):
         mock_labels.return_value = {}
 
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -339,8 +327,8 @@ class TestConfig(unittest.TestCase):
             config = self._two_scene_config(first, copy)
             frigate_config = FrigateConfig(**(deep_merge(config, self.minimal)))
 
-        assert len(frigate_config.models) == 1
-        assert frigate_config.model_for_camera("back").scene == "default"
+        assert len(frigate_config.models) == 2
+        assert frigate_config.model_for_camera("back").scene == "outdoor"
 
     @patch("frigate.detectors.detector_config.load_labels")
     def test_models_with_different_files_are_kept_apart(self, mock_labels):
@@ -361,7 +349,7 @@ class TestConfig(unittest.TestCase):
         assert frigate_config.model_for_camera("back").scene == "outdoor"
 
     @patch("frigate.detectors.detector_config.load_labels")
-    def test_combined_models_keep_the_default_model(self, mock_labels):
+    def test_duplicate_model_paths_are_rejected_even_with_default(self, mock_labels):
         mock_labels.return_value = {}
         config = {
             "models": [
@@ -371,14 +359,27 @@ class TestConfig(unittest.TestCase):
             "cameras": {"back": {"detect": {"scene": "outdoor"}}},
         }
 
-        frigate_config = FrigateConfig(**(deep_merge(config, self.minimal)))
-
-        assert [model.scene for model in frigate_config.models] == ["default"]
-        assert frigate_config.primary_model.devices == ["openvino:CPU", "openvino:GPU"]
-        assert frigate_config.model_for_camera("back").scene == "default"
+        with self.assertRaisesRegex(ValidationError, "same model file"):
+            FrigateConfig(**(deep_merge(config, self.minimal)))
 
     @patch("frigate.detectors.detector_config.load_labels")
     def test_models_on_different_detectors_are_kept_apart(self, mock_labels):
+        mock_labels.return_value = {}
+        config = {
+            "models": [
+                {"path": "/etc/hosts", "devices": ["openvino:CPU"]},
+                {"scene": "outdoor", "path": "/etc/hostname", "devices": ["onnx"]},
+            ],
+        }
+
+        frigate_config = FrigateConfig(**(deep_merge(config, self.minimal)))
+
+        assert len(frigate_config.models) == 2
+
+    @patch("frigate.detectors.detector_config.load_labels")
+    def test_models_on_different_detectors_with_the_same_path_are_rejected(
+        self, mock_labels
+    ):
         mock_labels.return_value = {}
         config = {
             "models": [
@@ -387,9 +388,8 @@ class TestConfig(unittest.TestCase):
             ],
         }
 
-        frigate_config = FrigateConfig(**(deep_merge(config, self.minimal)))
-
-        assert len(frigate_config.models) == 2
+        with self.assertRaisesRegex(ValidationError, "same model file"):
+            FrigateConfig(**(deep_merge(config, self.minimal)))
 
     @patch("frigate.detectors.detector_config.load_labels")
     def test_model_devices_must_share_a_detector(self, mock_labels):

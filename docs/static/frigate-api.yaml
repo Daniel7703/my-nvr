@@ -3371,6 +3371,161 @@ paths:
       security:
         - frigateUserAuth: []
       x-required-role: any
+  /models:
+    get:
+      tags:
+        - Models
+      summary: List imported detection models
+      description: |-
+        **Access:** Any authenticated user.
+
+        Returns the detection models imported through the model manager.
+            Each entry includes its recorded metadata, absolute paths, and whether the
+            current configuration or a camera references it.
+      operationId: get_models_models_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+      security:
+        - frigateUserAuth: []
+      x-required-role: any
+  /models/import/upload:
+    post:
+      tags:
+        - Models
+      summary: Import a detection model by upload
+      description: |-
+        **Access:** Admin role required.
+
+        Uploads and validates an ONNX model or an OpenVINO IR pair
+            (.xml and .bin) with an optional labelmap. Files are written to a temporary
+            directory and published atomically after validation.
+      operationId: import_model_upload_models_import_upload_post
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Body_import_model_upload_models_import_upload_post'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+  /models/import/url:
+    post:
+      tags:
+        - Models
+      summary: Import a detection model from a URL
+      description: |-
+        **Access:** Admin role required.
+
+        Downloads an ONNX model or OpenVINO IR pair from an HTTPS
+            URL and validates it before publishing it atomically. Only public HTTPS
+            hosts are allowed, redirects are checked at every hop, and downloads are
+            capped by size and timeout.
+      operationId: import_model_url_models_import_url_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DetectionModelUrlImportBody'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+  /models/validate:
+    post:
+      tags:
+        - Models
+      summary: Validate an imported detection model
+      description: |-
+        **Access:** Admin role required.
+
+        Re-reads an imported model, compares its input and output
+            shapes with the recorded metadata, and validates a submitted labelmap
+            class count against the model.
+      operationId: validate_model_models_validate_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ValidateDetectionModelBody'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+  /models/{model_id}:
+    delete:
+      tags:
+        - Models
+      summary: Delete an imported detection model
+      description: |-
+        **Access:** Admin role required.
+
+        Deletes an imported model asset after checking that no
+            configured model or camera still references it. Frigate+ models and paths
+            outside the imported model cache cannot be deleted through this API.
+      operationId: delete_model_models__model_id__delete
+      parameters:
+        - name: model_id
+          in: path
+          required: true
+          schema:
+            type: string
+            title: Model Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
   /preview/{camera_name}/start/{start_ts}/end/{end_ts}:
     get:
       tags:
@@ -8457,6 +8612,72 @@ components:
         - success
       title: BatchExportResultModel
       description: Per-item result for a batch export request.
+    Body_import_model_upload_models_import_upload_post:
+      properties:
+        model:
+          type: string
+          contentMediaType: application/octet-stream
+          title: Model
+          description: ONNX model or OpenVINO .xml
+        model_bin:
+          anyOf:
+            - type: string
+              contentMediaType: application/octet-stream
+            - type: 'null'
+          title: Model Bin
+          description: OpenVINO .bin companion
+        labelmap:
+          anyOf:
+            - type: string
+              contentMediaType: application/octet-stream
+            - type: 'null'
+          title: Labelmap
+          description: Optional labelmap .txt
+        metadata:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Metadata
+          description: Optional JSON metadata object
+        model_type:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Model Type
+        preset:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Preset
+        license:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: License
+        input_layout:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Input Layout
+        input_pixel_format:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Input Pixel Format
+        input_dtype:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Input Dtype
+        expected_classes:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          title: Expected Classes
+      type: object
+      required:
+        - model
+      title: Body_import_model_upload_models_import_upload_post
     Body_recognize_face_faces_recognize_post:
       properties:
         file:
@@ -8758,6 +8979,98 @@ components:
       title: DetectionHardware
       description: A kind of detection hardware, and every unit of it that was 
         found.
+    DetectionModelMetadata:
+      properties:
+        model_type:
+          anyOf:
+            - $ref: '#/components/schemas/ModelTypeEnum'
+            - type: 'null'
+          description: Post-processing family, such as 'yolo-generic'.
+        preset:
+          anyOf:
+            - type: string
+              const: yolo26n
+            - type: 'null'
+          title: Preset
+          description: "'yolo26n' applies 640x640 NCHW RGB float and yolo-generic."
+        license:
+          anyOf:
+            - type: string
+              maxLength: 64
+            - type: 'null'
+          title: License
+          description: License identifier recorded with the imported asset, such
+            as 'AGPL-3.0'.
+        input_layout:
+          anyOf:
+            - $ref: '#/components/schemas/InputTensorEnum'
+            - type: 'null'
+          description: Input layout. Inferred from the model shape if omitted.
+        input_pixel_format:
+          anyOf:
+            - $ref: '#/components/schemas/PixelFormatEnum'
+            - type: 'null'
+          description: Input color format. Defaults to 'rgb'.
+        input_dtype:
+          anyOf:
+            - $ref: '#/components/schemas/InputDTypeEnum'
+            - type: 'null'
+          description: Input data type. Inferred from the model if omitted.
+        expected_classes:
+          anyOf:
+            - type: integer
+              maximum: 10000.0
+              minimum: 1.0
+            - type: 'null'
+          title: Expected Classes
+          description: Class count used when the output does not reveal it.
+      additionalProperties: false
+      type: object
+      title: DetectionModelMetadata
+      description: |-
+        Optional metadata supplied while importing a detection model.
+
+        Anything the caller leaves out is inferred from the model file itself.
+    DetectionModelUrlImportBody:
+      properties:
+        url:
+          type: string
+          title: Url
+          description: HTTPS URL of the model file.
+        model_bin_url:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Model Bin Url
+          description: OpenVINO .bin URL when the model is an IR .xml.
+        labelmap_url:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Labelmap Url
+          description: Optional .txt labelmap URL.
+        model_filename:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Model Filename
+          description: Original model filename. Derived from the URL if omitted.
+        labelmap_filename:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Labelmap Filename
+          description: Optional original labelmap filename.
+        metadata:
+          anyOf:
+            - $ref: '#/components/schemas/DetectionModelMetadata'
+            - type: 'null'
+          description: Optional metadata overrides for the imported model.
+      type: object
+      required:
+        - url
+      title: DetectionModelUrlImportBody
+      description: Import a detection model from an HTTPS URL.
     EventCreateResponse:
       properties:
         success:
@@ -9589,6 +9902,21 @@ components:
         - recommended
       title: HwaccelRecommendation
       description: The hardware decoding this system can do.
+    InputDTypeEnum:
+      type: string
+      enum:
+        - float
+        - float_denorm
+        - int
+      title: InputDTypeEnum
+    InputTensorEnum:
+      type: string
+      enum:
+        - nchw
+        - nhwc
+        - hwnc
+        - hwcn
+      title: InputTensorEnum
     Last24HoursReview:
       properties:
         reviewed_alert:
@@ -9638,6 +9966,16 @@ components:
           default: false
       type: object
       title: MediaSyncBody
+    ModelTypeEnum:
+      type: string
+      enum:
+        - dfine
+        - rfdetr
+        - ssd
+        - yolox
+        - yolonas
+        - yolo-generic
+      title: ModelTypeEnum
     MotionSearchMetricsResponse:
       properties:
         segments_scanned:
@@ -9835,6 +10173,13 @@ components:
         - camera
         - code
       title: PhoneCameraPairBody
+    PixelFormatEnum:
+      type: string
+      enum:
+        - rgb
+        - bgr
+        - yuv
+      title: PixelFormatEnum
     PlaybackSourceEnum:
       type: string
       enum:
@@ -10084,6 +10429,52 @@ components:
         - condition
       title: VLMMonitorRequest
       description: Request model for starting a VLM watch job.
+    ValidateDetectionModelBody:
+      properties:
+        model_id:
+          type: string
+          title: Model Id
+          description: Identifier of an imported model asset.
+        model_type:
+          anyOf:
+            - $ref: '#/components/schemas/ModelTypeEnum'
+            - type: 'null'
+          description: Override the recorded model type for this validation.
+        preset:
+          anyOf:
+            - type: string
+              const: yolo26n
+            - type: 'null'
+          title: Preset
+          description: Validate against a named import preset.
+        expected_classes:
+          anyOf:
+            - type: integer
+              maximum: 10000.0
+              minimum: 1.0
+            - type: 'null'
+          title: Expected Classes
+          description: Class count used when the output does not reveal it.
+        labelmap_class_count:
+          anyOf:
+            - type: integer
+              maximum: 10000.0
+              minimum: 1.0
+            - type: 'null'
+          title: Labelmap Class Count
+          description: Labelmap class count to validate.
+        labelmap_text:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Labelmap Text
+          description: Labelmap content to validate instead of the stored one.
+      additionalProperties: false
+      type: object
+      required:
+        - model_id
+      title: ValidateDetectionModelBody
+      description: Validate an imported model or a pending labelmap against it.
     ValidationError:
       properties:
         loc:

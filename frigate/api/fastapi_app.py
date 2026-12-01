@@ -20,6 +20,7 @@ from frigate.api import (
     chat,
     classification,
     debug_replay,
+    detection_models,
     event,
     export,
     flow,
@@ -153,6 +154,7 @@ def create_fastapi_app(
     app.include_router(classification.router)
     app.include_router(review.router)
     app.include_router(main_app.router)
+    app.include_router(detection_models.router)
     app.include_router(preview.router)
     app.include_router(notification.router)
     app.include_router(phone_camera.router)

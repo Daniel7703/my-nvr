@@ -87,6 +87,7 @@ def require_admin_by_default():
         "/config/schema.json",
         # Authenticated user endpoints (allow_any_authenticated)
         "/metrics",
+        "/models",
         "/stats",
         "/stats/history",
         "/config",
