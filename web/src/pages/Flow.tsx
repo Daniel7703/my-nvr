@@ -1,6 +1,7 @@
 import { ReactNode, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import useSWR from "swr";
+import { useWsMessageSubscribe } from "@/api/ws";
 import {
   Select,
   SelectContent,
@@ -20,6 +21,31 @@ import { DateRange } from "react-day-picker";
 import Chart from "react-apexcharts";
 import { ApexOptions } from "apexcharts";
 import { LuChartNoAxesColumn, LuTriangleAlert } from "react-icons/lu";
+
+const REFRESH_INTERVAL_MS = 5000;
+
+// Keep the function identity stable: SWR restarts its refresh timer whenever
+// this option changes, so an inline arrow would reset the timer on every
+// render and polling would never fire.
+const flowRefreshInterval = () => (document.hidden ? 0 : REFRESH_INTERVAL_MS);
+
+// The websocket wire format wraps payloads as objects for unrestricted
+// sessions and as JSON strings for camera-scoped sessions. Accept both.
+function flowPayloadCamera(payload: unknown): string | undefined {
+  if (typeof payload === "string") {
+    try {
+      payload = JSON.parse(payload);
+    } catch {
+      return undefined;
+    }
+  }
+
+  if (!payload || typeof payload !== "object") {
+    return undefined;
+  }
+
+  return (payload as { camera?: string }).camera;
+}
 
 export default function Flow() {
   const { t } = useTranslation(["views/flow"]);
@@ -104,8 +130,9 @@ export default function Flow() {
       return { start, end };
     }
 
-    const end = Date.now() / 1000;
-    return { start: end - 86400, end };
+    // Leave the window open so each poll asks for the latest 24 hours instead
+    // of pinning the range to whenever this page first mounted.
+    return {};
   }, [range]);
 
   const summaryKey =
@@ -116,8 +143,7 @@ export default function Flow() {
             camera,
             line,
             direction: direction === "all" ? undefined : direction,
-            start: rangeParams.start,
-            end: rangeParams.end,
+            ...rangeParams,
             bucket,
             timezone,
           },
@@ -128,7 +154,25 @@ export default function Flow() {
     data: summary,
     error: summaryError,
     isLoading: summaryLoading,
-  } = useSWR<FlowSummary>(summaryKey);
+    mutate: mutateSummary,
+  } = useSWR<FlowSummary>(summaryKey, {
+    refreshInterval: flowRefreshInterval,
+  });
+
+  // Counts are written in batches roughly once per second and pushed over
+  // the websocket, so refetch as soon as this camera reports a new count
+  // instead of waiting for the next poll.
+  useWsMessageSubscribe((message) => {
+    if (message.topic !== "flow_counting") {
+      return;
+    }
+
+    if (flowPayloadCamera(message.payload) !== camera) {
+      return;
+    }
+
+    void mutateSummary();
+  });
 
   const directions = useMemo(() => {
     if (!selectedLine) {
@@ -279,12 +323,17 @@ export default function Flow() {
             <div className="text-sm text-secondary-foreground">
               {t("total")}
             </div>
-            <div className="text-3xl font-semibold">{overallTotal}</div>
+            <div className="text-3xl font-semibold" data-testid="flow-total">
+              {overallTotal}
+            </div>
           </div>
           {directions.map((name) => (
             <div key={name} className="rounded-lg bg-background_alt p-4">
               <div className="text-sm text-secondary-foreground">{name}</div>
-              <div className="text-3xl font-semibold">
+              <div
+                className="text-3xl font-semibold"
+                data-testid={`flow-direction-${name}`}
+              >
                 {directionTotals.get(name) ?? 0}
               </div>
             </div>
