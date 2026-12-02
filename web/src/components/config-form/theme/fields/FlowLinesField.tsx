@@ -14,6 +14,12 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { EntitySwitches } from "@/components/config-form/theme/widgets/EntitySwitches";
+import {
+  buildObjectLabelOptions,
+  getObjectLabelDisplayName,
+  normalizeLabelList,
+} from "@/components/config-form/theme/widgets/objectLabelOptions";
 import { PolygonCanvas } from "@/components/settings/PolygonCanvas";
 import { useResizeObserver } from "@/hooks/resize-observer";
 import type { ConfigFormContext } from "@/types/configForm";
@@ -96,6 +102,19 @@ export function FlowLinesField(props: FieldProps) {
 
   const clampedIndex = Math.min(activeIndex, Math.max(lines.length - 1, 0));
   const activeLine = lines[clampedIndex];
+  const activeLabels = useMemo(
+    () => normalizeLabelList(activeLine?.labels),
+    [activeLine],
+  );
+  const labelOptions = useMemo(
+    () =>
+      buildObjectLabelOptions({
+        fullConfig: formContext?.fullConfig,
+        cameraConfig: formContext?.fullCameraConfig,
+        extraLabels: lines.flatMap((line) => normalizeLabelList(line.labels)),
+      }),
+    [formContext?.fullConfig, formContext?.fullCameraConfig, lines],
+  );
 
   const aspectRatio = useMemo(() => {
     if (!detect?.width || !detect?.height) {
@@ -124,7 +143,7 @@ export function FlowLinesField(props: FieldProps) {
         camera,
         name: line.name || `line_${index + 1}`,
         type: "zone",
-        objects: line.labels ?? [],
+        objects: normalizeLabelList(line.labels),
         points: interpolatePoints(
           line.coordinates ?? [],
           1,
@@ -254,22 +273,24 @@ export function FlowLinesField(props: FieldProps) {
                   />
                 </div>
 
-                <div className="grid gap-1.5">
+                <div className="grid gap-1.5" data-testid="flow-line-labels">
                   <Label htmlFor={`${idSchema?.$id}-labels`}>
                     {t("configForm.flowCounting.labels")}
                   </Label>
-                  <Input
+                  <EntitySwitches
                     id={`${idSchema?.$id}-labels`}
-                    value={(activeLine.labels ?? []).join(", ")}
+                    entities={labelOptions}
+                    selected={activeLabels}
+                    onChange={(labels) => updateLine(clampedIndex, { labels })}
+                    getDisplayLabel={getObjectLabelDisplayName}
+                    summary={t("configForm.objectLabels.summary", {
+                      count: activeLabels.length,
+                    })}
+                    emptyMessage={t("configForm.objectLabels.empty")}
+                    searchPlaceholder={t("configForm.searchPlaceholder")}
+                    listClassName="relative max-h-none overflow-visible md:max-h-64 md:overflow-y-auto md:overscroll-contain md:scrollbar-container"
+                    enableSearch
                     disabled={locked}
-                    onChange={(e) =>
-                      updateLine(clampedIndex, {
-                        labels: e.target.value
-                          .split(",")
-                          .map((label) => label.trim())
-                          .filter(Boolean),
-                      })
-                    }
                   />
                   <p className="text-xs text-muted-foreground">
                     {t("configForm.flowCounting.labelsHelp")}

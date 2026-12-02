@@ -82,6 +82,7 @@ export const cameraUpdateTopicMap: Record<string, string> = {
   mqtt: "mqtt",
   onvif: "onvif",
   ui: "ui",
+  flow_counting: "flow_counting",
   zones: "zones",
 };
 

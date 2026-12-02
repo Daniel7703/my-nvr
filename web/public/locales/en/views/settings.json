@@ -1771,6 +1771,8 @@
     },
     "objectLabels": {
       "summary": "{{count}} object types selected",
+      "summary_one": "{{count}} object type selected",
+      "summary_other": "{{count}} object types selected",
       "empty": "No object labels available"
     },
     "reviewLabels": {
@@ -1878,7 +1880,7 @@
       "name": "Line name",
       "enabled": "Enabled",
       "labels": "Labels",
-      "labelsHelp": "Comma-separated object labels, for example person, car.",
+      "labelsHelp": "Select the object labels to count. With no labels selected, every tracked object label is counted.",
       "forward": "Forward direction",
       "reverse": "Reverse direction",
       "anchor": "Tracking anchor",

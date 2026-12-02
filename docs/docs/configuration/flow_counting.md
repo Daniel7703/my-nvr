@@ -19,7 +19,7 @@ A counting line has exactly two endpoints. Frigate projects each tracked object 
 - **Direction**: the signed side changes from negative to positive for the `forward` direction and from positive to negative for the `reverse` direction. The forward side is the left-hand side of the line when looking from the first endpoint to the second.
 - **Hysteresis**: the object must move more than `hysteresis` away from the line before its side is updated. This keeps small detector jitter around the line from producing counts. The value is a fraction of the shorter frame side, so `0.02` means 2% of the frame.
 - **Cooldown**: after a count, the same object cannot be counted on the same line again until `cooldown` seconds have passed. This suppresses repeated counts when an object moves back and forth across the line.
-- **Labels**: a line only counts labels in its `labels` list. Every counted label must also be enabled in the camera's `objects.track` list, otherwise no tracked objects of that label exist to count.
+- **Labels**: a line only counts labels in its `labels` list. When the list is empty, every tracked label is counted. Every counted label must also be enabled in the camera's `objects.track` list, otherwise no tracked objects of that label exist to count.
 
 ## Configuration
 
@@ -30,8 +30,9 @@ A counting line has exactly two endpoints. Frigate projects each tracked object 
 2. Enable **Enable flow counting**.
 3. Click **Add line** and give the line a name.
 4. Click two points on the camera image to place the endpoints. The green arrow shows the forward direction; drag either endpoint to adjust the line.
-5. Set the object labels, direction names, tracking anchor, hysteresis, and cooldown.
-6. Save the section.
+5. Under **Labels**, use the switch list to choose the object labels this line counts. The list includes labels from the detection model, the global and camera **Objects to track** lists, and labels already used on any line. Existing labels that are not otherwise available stay listed so they can be removed. Leave every switch off to count all tracked labels.
+6. Set the direction names, tracking anchor, hysteresis, and cooldown.
+7. Save the section.
 
 </TabItem>
 <TabItem value="yaml">
@@ -70,7 +71,7 @@ cameras:
 | `lines[].name` | required | Unique name for the line on this camera. Used in the API, MQTT topic, and flow page filters. |
 | `lines[].enabled` | `true` | Temporarily stop counting on this line without deleting it. |
 | `lines[].coordinates` | required | Two endpoints as `[x, y]` pairs in relative coordinates from `0` to `1`. |
-| `lines[].labels` | `[person]` | Object labels to count. A comma-separated string is also accepted. |
+| `lines[].labels` | `[person]` | Object labels to count. When the list is empty, every tracked label is counted. A comma-separated string is also accepted. |
 | `lines[].forward` | `in` | Direction name reported when an object crosses toward the forward side. |
 | `lines[].reverse` | `out` | Direction name reported when an object crosses toward the reverse side. |
 | `lines[].anchor` | `bottom_center` | Point on the bounding box that must cross the line: `bottom_center` or `center`. |

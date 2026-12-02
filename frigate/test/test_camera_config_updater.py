@@ -151,3 +151,58 @@ class TestRecordUpdateRecreatesFfmpegCmds(unittest.TestCase):
         )
 
         assert camera_config.ffmpeg_cmds is cmds_before
+
+
+def _build_flow_config(x2: float) -> CameraConfig:
+    config = FrigateConfig(
+        **{
+            "mqtt": {"host": "mqtt"},
+            "cameras": {
+                "front_door": {
+                    "ffmpeg": {
+                        "inputs": [
+                            {"path": "rtsp://10.0.0.1:554/video", "roles": ["detect"]}
+                        ]
+                    },
+                    "flow_counting": {
+                        "enabled": True,
+                        "lines": [
+                            {
+                                "name": "mid",
+                                "coordinates": [[0.1, 0.5], [x2, 0.5]],
+                            }
+                        ],
+                    },
+                }
+            },
+        }
+    )
+    return config.cameras["front_door"]
+
+
+class TestFlowCountingUpdate(unittest.TestCase):
+    def setUp(self):
+        patcher = patch("frigate.config.camera.updater.ConfigSubscriber")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_flow_counting_update_replaces_camera_config(self):
+        camera_config = _build_flow_config(0.9)
+        subscriber = CameraConfigUpdateSubscriber(
+            None,
+            {"front_door": camera_config},
+            [CameraConfigUpdateEnum.flow_counting],
+        )
+        updated = _build_flow_config(0.4).flow_counting
+        subscriber.subscriber.check_for_update.side_effect = [
+            ("config/cameras/front_door/flow_counting", updated),
+            (None, None),
+        ]
+
+        updated_topics = subscriber.check_for_updates()
+
+        assert updated_topics == {"flow_counting": ["front_door"]}
+        assert camera_config.flow_counting.lines[0].coordinates == [
+            [0.1, 0.5],
+            [0.4, 0.5],
+        ]

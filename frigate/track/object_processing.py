@@ -93,6 +93,7 @@ class TrackedObjectProcessor(threading.Thread):
             [
                 CameraConfigUpdateEnum.add,
                 CameraConfigUpdateEnum.enabled,
+                CameraConfigUpdateEnum.flow_counting,
                 CameraConfigUpdateEnum.motion,
                 CameraConfigUpdateEnum.objects,
                 CameraConfigUpdateEnum.refresh,
@@ -809,6 +810,20 @@ class TrackedObjectProcessor(threading.Thread):
                 camera_state.shutdown()
                 self.frame_manager.close_camera(camera)
                 self.create_camera_state(camera)
+
+            # a flow counting change must rebuild the counter so the new line
+            # coordinates and settings take effect; the old per-line state is
+            # discarded with the counter
+            for camera in updated_topics.get("flow_counting", []):
+                camera_state = self.camera_states.get(camera)
+                if camera_state is None:
+                    continue
+
+                self.flow_counters[camera] = FlowCounter(
+                    camera,
+                    camera_state.camera_config.flow_counting,
+                    camera_state.camera_config.frame_shape,
+                )
 
             # manage camera disabled state
             for camera, config in self.config.cameras.items():

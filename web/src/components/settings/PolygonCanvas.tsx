@@ -227,9 +227,19 @@ export function PolygonCanvas({
     const activePolygon = updatedPolygons[activePolygonIndex];
     const stage = e.target.getStage();
     if (stage) {
-      // we add an unfilled line for adding points when finished
-      const index =
-        e.target.index - (activePolygon.isFinished && !lineMode ? 2 : 1);
+      // Direction markers and helper lines shift the child index, so rely on
+      // the point circle name instead of its position inside the group.
+      const name = e.target.name();
+      const parsedIndex = name?.startsWith("point-")
+        ? Number.parseInt(name.slice("point-".length), 10)
+        : Number.NaN;
+      const index = Number.isNaN(parsedIndex)
+        ? e.target.index - (activePolygon.isFinished && !lineMode ? 2 : 1)
+        : parsedIndex;
+
+      if (index < 0 || index >= activePolygon.points.length) {
+        return;
+      }
       const dragged = e.target.getAbsolutePosition();
       let pos = [dragged.x, dragged.y];
 

@@ -1605,6 +1605,7 @@
     },
     "objectLabels": {
       "summary": "已选择 {{count}} 个目标类型",
+      "summary_other": "已选择 {{count}} 个目标类型",
       "empty": "无可用目标标签"
     },
     "filters": {
@@ -1761,7 +1762,7 @@
       "name": "计数线名称",
       "enabled": "启用",
       "labels": "目标标签",
-      "labelsHelp": "用英文逗号分隔的目标标签，例如 person, car。",
+      "labelsHelp": "选择要统计的目标标签。全部关闭时，将统计所有已跟踪的目标标签。",
       "forward": "正向名称",
       "reverse": "反向名称",
       "anchor": "跟踪锚点",

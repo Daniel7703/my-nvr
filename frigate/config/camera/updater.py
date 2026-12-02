@@ -19,6 +19,7 @@ class CameraConfigUpdateEnum(str, Enum):
     detect = "detect"
     enabled = "enabled"
     ffmpeg = "ffmpeg"
+    flow_counting = "flow_counting"
     live = "live"
     motion = "motion"  # includes motion and motion masks
     mqtt = "mqtt"
@@ -116,6 +117,8 @@ class CameraConfigUpdateSubscriber:
             config.birdseye = updated_config
         elif update_type == CameraConfigUpdateEnum.detect:
             config.detect = updated_config
+        elif update_type == CameraConfigUpdateEnum.flow_counting:
+            config.flow_counting = updated_config
         elif update_type == CameraConfigUpdateEnum.enabled:
             config.enabled = updated_config
         elif update_type == CameraConfigUpdateEnum.object_genai:

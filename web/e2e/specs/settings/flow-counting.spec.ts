@@ -32,26 +32,78 @@ const PIXEL = Buffer.from(
 
 type ConfigSetRequest = { url: string; body: Record<string, unknown> };
 
-async function installRoutes(page: Page) {
+type KonvaNodeInfo = {
+  name: () => string;
+  text: () => string;
+};
+
+type KonvaStageInfo = {
+  container: () => HTMLElement;
+  find: (selector: string) => KonvaNodeInfo[];
+};
+
+async function readStageInfo(page: Page) {
+  return page.evaluate((canvasSelector) => {
+    const canvas = document.querySelector(canvasSelector);
+    const konva = (
+      window as unknown as { Konva?: { stages?: KonvaStageInfo[] } }
+    ).Konva;
+    const stage = konva?.stages?.find((candidate) =>
+      candidate.container().contains(canvas),
+    );
+    if (!stage) {
+      return null;
+    }
+    return {
+      circles: stage.find("Circle").map((node) => node.name()),
+      texts: stage.find("Text").map((node) => node.text()),
+      arrows: stage.find("Arrow").length,
+    };
+  }, CANVAS);
+}
+
+type FlowLineConfig = {
+  name: string;
+  enabled: boolean;
+  coordinates: number[][];
+  labels: string[];
+  forward: string;
+  reverse: string;
+  anchor: "bottom_center" | "center";
+  hysteresis: number;
+  cooldown: number;
+};
+
+const DEFAULT_LINE: FlowLineConfig = {
+  name: "entry",
+  enabled: true,
+  coordinates: [],
+  labels: ["person"],
+  forward: "in",
+  reverse: "out",
+  anchor: "bottom_center",
+  hysteresis: 0.02,
+  cooldown: 2,
+};
+
+async function installRoutes(
+  page: Page,
+  coordinates: number[][] = [],
+  lines?: FlowLineConfig[],
+) {
+  const configuredLines = lines ?? [
+    {
+      ...DEFAULT_LINE,
+      coordinates,
+    },
+  ];
   const config = configFactory({
     cameras: {
       front_door: {
         flow_counting: {
           enabled: true,
           retention_days: 0,
-          lines: [
-            {
-              name: "entry",
-              enabled: true,
-              coordinates: [],
-              labels: ["person"],
-              forward: "in",
-              reverse: "out",
-              anchor: "bottom_center",
-              hysteresis: 0.02,
-              cooldown: 2,
-            },
-          ],
+          lines: configuredLines,
         },
       },
     },
@@ -155,5 +207,225 @@ test.describe("flow counting line editor @medium", () => {
     expect(line.coordinates).toHaveLength(2);
     expect(line.coordinates[0][0]).toBeCloseTo(0.25, 1);
     expect(line.coordinates[1][0]).toBeCloseTo(0.75, 1);
+  });
+
+  test("dragging an endpoint keeps the direction markers and two points", async ({
+    frigateApp,
+  }) => {
+    const requests = await installRoutes(frigateApp.page, [
+      [0.2, 0.5],
+      [0.8, 0.5],
+    ]);
+    await frigateApp.goto(SETTINGS_URL);
+
+    const canvas = frigateApp.page.locator(CANVAS);
+    await expect(canvas).toBeVisible();
+    await canvas.scrollIntoViewIfNeeded();
+    await expect
+      .poll(async () => (await canvas.boundingBox())?.width ?? 0)
+      .toBeGreaterThan(300);
+
+    await expect
+      .poll(async () => (await readStageInfo(frigateApp.page))?.circles.length)
+      .toBe(2);
+
+    const box = await canvas.boundingBox();
+    expect(box).not.toBeNull();
+
+    // Drag the start endpoint; helper children used to shift its index and
+    // silently add a third point, which hid the direction markers.
+    const startX = box!.x + box!.width * 0.2;
+    const startY = box!.y + box!.height * 0.5;
+    await frigateApp.page.mouse.move(startX, startY);
+    await frigateApp.page.mouse.down();
+    await frigateApp.page.mouse.move(startX + box!.width * 0.1, startY + 20, {
+      steps: 10,
+    });
+    await frigateApp.page.mouse.up();
+
+    await expect
+      .poll(async () => (await readStageInfo(frigateApp.page))?.circles.length)
+      .toBe(2);
+
+    const stage = await readStageInfo(frigateApp.page);
+    expect(stage?.circles).toEqual(
+      expect.arrayContaining(["point-0", "point-1"]),
+    );
+    expect(stage?.arrows).toBe(1);
+    expect(stage?.texts).toEqual(expect.arrayContaining(["in", "out"]));
+
+    await expect(
+      frigateApp.page.getByText("You have unsaved changes"),
+    ).toBeVisible();
+    await frigateApp.page
+      .getByRole("button", { name: "Save", exact: true })
+      .click();
+
+    await expect.poll(() => requests.length).toBe(1);
+    const saved = requests[0].body as {
+      config_data: {
+        cameras: {
+          front_door: {
+            flow_counting: {
+              lines: { name: string; coordinates: number[][] }[];
+            };
+          };
+        };
+      };
+    };
+    const line = saved.config_data.cameras.front_door.flow_counting.lines[0];
+    expect(line.coordinates).toHaveLength(2);
+    expect(line.coordinates[0][0]).toBeCloseTo(0.3, 1);
+    expect(line.coordinates[1][0]).toBeCloseTo(0.8, 1);
+  });
+
+  test("label switches reuse the shared list and keep unknown labels", async ({
+    frigateApp,
+  }) => {
+    const requests = await installRoutes(
+      frigateApp.page,
+      [],
+      [
+        { ...DEFAULT_LINE, labels: ["person", "pedestrian"] },
+        {
+          ...DEFAULT_LINE,
+          name: "exit",
+          coordinates: [
+            [0.3, 0.4],
+            [0.7, 0.4],
+          ],
+          labels: ["car"],
+        },
+      ],
+    );
+    await frigateApp.goto(SETTINGS_URL);
+
+    const labels = frigateApp.page.getByTestId("flow-line-labels");
+    await expect(labels).toBeVisible();
+    await expect(
+      labels.getByRole("button", { name: "2 object types selected" }),
+    ).toBeVisible();
+
+    // The unknown configured label is preserved as a checked switch, and
+    // labels on other lines are offered as candidates.
+    const pedestrian = labels.getByRole("switch", {
+      name: "Pedestrian",
+      exact: true,
+    });
+    await expect(pedestrian).toBeChecked();
+    await expect(
+      labels.getByRole("switch", { name: "Car", exact: true }),
+    ).not.toBeChecked();
+
+    // Search filters by the translated display name.
+    const search = labels.getByPlaceholder("Search...");
+    await search.fill("ped");
+    await expect(pedestrian).toBeVisible();
+    await expect(
+      labels.getByRole("switch", { name: "Person", exact: true }),
+    ).toHaveCount(0);
+
+    await search.fill("");
+    await labels.getByRole("switch", { name: "Person", exact: true }).click();
+    await expect(pedestrian).toBeChecked();
+
+    await expect(
+      frigateApp.page.getByText("You have unsaved changes"),
+    ).toBeVisible();
+    await frigateApp.page
+      .getByRole("button", { name: "Save", exact: true })
+      .click();
+
+    await expect.poll(() => requests.length).toBe(1);
+    const saved = requests[0].body as {
+      config_data: {
+        cameras: {
+          front_door: {
+            flow_counting: { lines: { labels: string[] }[] };
+          };
+        };
+      };
+    };
+    expect(
+      saved.config_data.cameras.front_door.flow_counting.lines[0].labels,
+    ).toEqual(["pedestrian"]);
+  });
+
+  test("label switch state follows the selected line", async ({
+    frigateApp,
+  }) => {
+    await installRoutes(
+      frigateApp.page,
+      [],
+      [
+        { ...DEFAULT_LINE, labels: ["person"] },
+        {
+          ...DEFAULT_LINE,
+          name: "exit",
+          coordinates: [
+            [0.3, 0.4],
+            [0.7, 0.4],
+          ],
+          labels: ["pedestrian"],
+        },
+      ],
+    );
+    await frigateApp.goto(SETTINGS_URL);
+
+    const labels = frigateApp.page.getByTestId("flow-line-labels");
+    await expect(
+      labels.getByRole("switch", { name: "Person", exact: true }),
+    ).toBeChecked();
+    await expect(
+      labels.getByRole("switch", { name: "Pedestrian", exact: true }),
+    ).not.toBeChecked();
+
+    await frigateApp.page
+      .getByRole("button", { name: "exit", exact: true })
+      .click();
+
+    await expect(
+      labels.getByRole("switch", { name: "Person", exact: true }),
+    ).not.toBeChecked();
+    await expect(
+      labels.getByRole("switch", { name: "Pedestrian", exact: true }),
+    ).toBeChecked();
+  });
+
+  test("clearing every label saves an empty array", async ({ frigateApp }) => {
+    const requests = await installRoutes(
+      frigateApp.page,
+      [],
+      [{ ...DEFAULT_LINE, labels: ["person", "pedestrian"] }],
+    );
+    await frigateApp.goto(SETTINGS_URL);
+
+    const labels = frigateApp.page.getByTestId("flow-line-labels");
+    await labels.getByRole("switch", { name: "Person", exact: true }).click();
+    await labels
+      .getByRole("switch", { name: "Pedestrian", exact: true })
+      .click();
+
+    await expect(
+      labels.getByRole("button", { name: "0 object types selected" }),
+    ).toBeVisible();
+
+    await frigateApp.page
+      .getByRole("button", { name: "Save", exact: true })
+      .click();
+
+    await expect.poll(() => requests.length).toBe(1);
+    const saved = requests[0].body as {
+      config_data: {
+        cameras: {
+          front_door: {
+            flow_counting: { lines: { labels: string[] }[] };
+          };
+        };
+      };
+    };
+    expect(
+      saved.config_data.cameras.front_door.flow_counting.lines[0].labels,
+    ).toEqual([]);
   });
 });

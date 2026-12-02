@@ -1,18 +1,9 @@
 // Generic Switches Widget - Reusable component for selecting from any list of entities
 import { WidgetProps } from "@rjsf/utils";
-import { useCallback, useMemo, useState } from "react";
-import { Switch } from "@/components/ui/switch";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
-import { LuChevronDown, LuChevronRight } from "react-icons/lu";
+import { useMemo } from "react";
+import { EntitySwitches } from "./EntitySwitches";
 import { CameraConfig, FrigateConfig } from "@/types/frigateConfig";
 import { ConfigFormContext } from "@/types/configForm";
-import { cn } from "@/lib/utils";
 
 type FormContext = Pick<
   ConfigFormContext,
@@ -129,48 +120,10 @@ export function SwitchesWidget(props: WidgetProps) {
   );
 
   const selectedEntities = useMemo(() => normalizeValue(value), [value]);
-  const [isOpen, setIsOpen] = useState(selectedEntities.length > 0);
-  const [searchTerm, setSearchTerm] = useState("");
-  const [customEntries, setCustomEntries] = useState<string[]>([]);
-  const [customInput, setCustomInput] = useState("");
-
-  const allEntities = useMemo(() => {
-    if (customEntries.length === 0) {
-      return availableEntities;
-    }
-    const merged = new Set([...availableEntities, ...customEntries]);
-    return [...merged].sort();
-  }, [availableEntities, customEntries]);
-
-  const filteredEntities = useMemo(() => {
-    if (!enableSearch || !searchTerm.trim()) {
-      return allEntities;
-    }
-    const term = searchTerm.toLowerCase();
-    return allEntities.filter((entity) => {
-      const displayLabel = getDisplayLabel(entity, context);
-      return displayLabel.toLowerCase().includes(term);
-    });
-  }, [allEntities, searchTerm, enableSearch, getDisplayLabel, context]);
-
-  const addCustomEntry = useCallback(() => {
-    const trimmed = customInput.trim().toLowerCase();
-    if (!trimmed || allEntities.includes(trimmed)) {
-      setCustomInput("");
-      return;
-    }
-    setCustomEntries((prev) => [...prev, trimmed]);
-    onChange([...selectedEntities, trimmed]);
-    setCustomInput("");
-  }, [customInput, allEntities, selectedEntities, onChange]);
-
-  const toggleEntity = (entity: string, enabled: boolean) => {
-    if (enabled) {
-      onChange([...selectedEntities, entity]);
-    } else {
-      onChange(selectedEntities.filter((item) => item !== entity));
-    }
-  };
+  const displayLabel = useMemo(
+    () => (entity: string) => getDisplayLabel(entity, context),
+    [getDisplayLabel, context],
+  );
 
   const t = context?.t;
   const summary = t
@@ -188,92 +141,36 @@ export function SwitchesWidget(props: WidgetProps) {
       })
     : "No items available";
 
-  return (
-    <Collapsible open={isOpen} onOpenChange={setIsOpen}>
-      <div className="space-y-2">
-        <CollapsibleTrigger asChild>
-          <Button
-            type="button"
-            variant="ghost"
-            className="w-full justify-start gap-2 pl-0"
-            disabled={disabled || readonly}
-          >
-            {isOpen ? (
-              <LuChevronDown className="h-4 w-4" />
-            ) : (
-              <LuChevronRight className="h-4 w-4" />
-            )}
-            {summary}
-          </Button>
-        </CollapsibleTrigger>
+  const searchPlaceholder = t
+    ? t("configForm.searchPlaceholder", {
+        ns: "views/settings",
+        defaultValue: "Search...",
+      })
+    : "Search...";
 
-        <CollapsibleContent className="rounded-lg border border-input bg-secondary pb-1 pr-0 pt-2 md:max-w-md">
-          {allEntities.length === 0 && !allowCustomEntries ? (
-            <div className="text-sm text-muted-foreground">{emptyMessage}</div>
-          ) : (
-            <>
-              {enableSearch && (
-                <div className="mr-2">
-                  <Input
-                    type="text"
-                    placeholder={t?.("configForm.searchPlaceholder", {
-                      ns: "views/settings",
-                      defaultValue: "Search...",
-                    })}
-                    value={searchTerm}
-                    onChange={(e) => setSearchTerm(e.target.value)}
-                    className="mb-2"
-                  />
-                </div>
-              )}
-              <div className={cn("grid gap-2", listClassName)}>
-                {filteredEntities.map((entity) => {
-                  const checked = selectedEntities.includes(entity);
-                  const displayLabel = getDisplayLabel(entity, context);
-                  return (
-                    <div
-                      key={entity}
-                      className="flex items-center justify-between rounded-md px-3 py-0"
-                    >
-                      <label htmlFor={`${id}-${entity}`} className="text-sm">
-                        {displayLabel}
-                      </label>
-                      <Switch
-                        id={`${id}-${entity}`}
-                        checked={checked}
-                        disabled={disabled || readonly}
-                        onCheckedChange={(value) =>
-                          toggleEntity(entity, !!value)
-                        }
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-              {allowCustomEntries && !disabled && !readonly && (
-                <div className="mx-2 mt-2 pb-1">
-                  <Input
-                    type="text"
-                    placeholder={t?.("configForm.addCustomLabel", {
-                      ns: "views/settings",
-                      defaultValue: "Add custom label...",
-                    })}
-                    value={customInput}
-                    onChange={(e) => setCustomInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        addCustomEntry();
-                      }
-                    }}
-                    onBlur={addCustomEntry}
-                  />
-                </div>
-              )}
-            </>
-          )}
-        </CollapsibleContent>
-      </div>
-    </Collapsible>
+  const addCustomPlaceholder = t
+    ? t("configForm.addCustomLabel", {
+        ns: "views/settings",
+        defaultValue: "Add custom label...",
+      })
+    : "Add custom label...";
+
+  return (
+    <EntitySwitches
+      id={id}
+      entities={availableEntities}
+      selected={selectedEntities}
+      onChange={onChange}
+      getDisplayLabel={displayLabel}
+      summary={summary}
+      emptyMessage={emptyMessage}
+      searchPlaceholder={searchPlaceholder}
+      addCustomPlaceholder={addCustomPlaceholder}
+      listClassName={listClassName}
+      enableSearch={enableSearch}
+      allowCustomEntries={allowCustomEntries}
+      disabled={disabled}
+      readonly={readonly}
+    />
   );
 }
