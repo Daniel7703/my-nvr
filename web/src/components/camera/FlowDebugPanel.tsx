@@ -93,7 +93,9 @@ export default function FlowDebugPanel({ cameraConfig }: FlowDebugPanelProps) {
   const counts = useMemo(() => {
     const result = new Map<string, number>();
     for (const item of summary?.totals ?? []) {
-      result.set(`${item.line}|${item.direction}`, item.count);
+      // Totals are per label, so sum every label on the line and direction.
+      const key = `${item.line}|${item.direction}`;
+      result.set(key, (result.get(key) ?? 0) + item.count);
     }
     return result;
   }, [summary]);
