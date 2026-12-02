@@ -67,6 +67,8 @@ class PendingReviewSegment:
         self.zones = zones
         self.audio = audio
         self.classification_state_changes: list[dict[str, Any]] = []
+        # tracked targets matched during this segment
+        self.watchlist_targets: list[dict[str, Any]] = []
         # detection-level activity after the last alert activity, split by the
         # detection cutoff, these are published when the alert is cut off
         self.pending_detections: list[PendingReviewSegment] = []
@@ -196,6 +198,7 @@ class PendingReviewSegment:
                     "classification_state_changes": self.classification_state_changes,
                     "thumb_time": self.thumb_time,
                     "metadata": None,
+                    "watchlist_targets": self.watchlist_targets,
                 },
             }
         )
@@ -750,6 +753,94 @@ class ReviewSegmentMaintainer(threading.Thread):
                 except FileNotFoundError:
                     return
 
+    def _review_segment_data(self, review: ReviewSegment) -> dict[str, Any]:
+        """Convert a stored review segment row to a broadcast payload."""
+
+        def _timestamp(value: Any) -> Any:
+            if isinstance(value, datetime.datetime):
+                return value.timestamp()
+            return value
+
+        return {
+            ReviewSegment.id.name: review.id,
+            ReviewSegment.camera.name: review.camera,
+            ReviewSegment.start_time.name: _timestamp(review.start_time),
+            ReviewSegment.end_time.name: _timestamp(review.end_time),
+            ReviewSegment.severity.name: review.severity,
+            ReviewSegment.thumb_path.name: review.thumb_path,
+            ReviewSegment.data.name: review.data,
+        }
+
+    def handle_watchlist_hit(self, info: dict[str, Any]) -> None:
+        """Raise the matching review segment to alert for a tracked target hit."""
+        camera = info.get("camera")
+        timestamp = info.get("timestamp")
+
+        if camera not in self.config.cameras or timestamp is None:
+            return
+
+        hit = {
+            "target_id": info.get("target_id"),
+            "target_name": info.get("target_name"),
+            "kind": info.get("kind"),
+            "value": info.get("value"),
+            "score": info.get("score"),
+            "timestamp": timestamp,
+        }
+
+        segment = self.active_review_segments.get(camera)
+
+        if segment is not None:
+            prev_data = segment.get_data(ended=False)
+            segment.severity = SeverityEnum.alert
+            segment.last_alert_time = max(
+                segment.last_alert_time or timestamp, timestamp
+            )
+
+            if hit not in segment.watchlist_targets:
+                segment.watchlist_targets.append(hit)
+
+            self._publish_segment_update(
+                segment, self.config.cameras[camera], None, [], prev_data
+            )
+            return
+
+        hit_time = datetime.datetime.fromtimestamp(timestamp, tz=datetime.UTC).replace(
+            tzinfo=None
+        )
+        review = (
+            ReviewSegment.select()
+            .where(
+                (ReviewSegment.camera == camera)
+                & (ReviewSegment.start_time <= hit_time)
+            )
+            .order_by(ReviewSegment.start_time.desc())
+            .first()
+        )
+
+        if review is None:
+            return
+
+        prev_data = self._review_segment_data(review)
+        review.severity = SeverityEnum.alert.value
+        data = review.data or {}
+        targets = data.get("watchlist_targets") or []
+
+        if hit not in targets:
+            targets.append(hit)
+
+        data["watchlist_targets"] = targets
+        review.data = data
+        review.save()
+
+        review_update = {
+            "type": "update",
+            "before": prev_data,
+            "after": self._review_segment_data(review),
+        }
+        self.requestor.send_data("reviews", json.dumps(review_update))
+        self.review_publisher.publish(review_update, camera)
+
     def run(self) -> None:
         while not self.stop_event.is_set():
             # check if there is an updated config
@@ -775,6 +866,10 @@ class ReviewSegmentMaintainer(threading.Thread):
             topic, data = result
 
             if not topic or not data:
+                continue
+
+            if topic == DetectionTypeEnum.watchlist.value:
+                self.handle_watchlist_hit(data)
                 continue
 
             if topic == DetectionTypeEnum.video.value:

@@ -223,6 +223,17 @@ class EmbeddingsContext:
             },
         )
 
+    def recognize_plate(
+        self, image_data: bytes, camera: str | None = None
+    ) -> dict[str, Any]:
+        return self.requestor.send_data(
+            EmbeddingsRequestEnum.recognize_plate.value,
+            {
+                "image": base64.b64encode(image_data).decode("ASCII"),
+                "camera": camera,
+            },
+        )
+
     def get_face_ids(self, name: str) -> list[str]:
         sql_query = """
             SELECT

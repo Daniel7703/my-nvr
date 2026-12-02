@@ -33,6 +33,7 @@ from frigate.api import (
     preview,
     record,
     review,
+    tracked_targets,
 )
 from frigate.api import app as main_app
 from frigate.api.auth import get_jwt_secret, limiter, require_admin_by_default
@@ -155,6 +156,7 @@ def create_fastapi_app(
     app.include_router(chat.router)
     app.include_router(classification.router)
     app.include_router(review.router)
+    app.include_router(tracked_targets.router)
     app.include_router(main_app.router)
     app.include_router(detection_models.router)
     app.include_router(preview.router)

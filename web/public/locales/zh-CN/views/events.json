@@ -1,5 +1,9 @@
 {
   "alerts": "警报",
+  "selectTarget": {
+    "title": "选择摄像头",
+    "description": "选择要裁剪目标的摄像头。回放会暂停并自动进入框选状态。"
+  },
   "detections": "检测",
   "motion": {
     "label": "画面变动",

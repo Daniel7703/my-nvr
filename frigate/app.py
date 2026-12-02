@@ -72,6 +72,8 @@ from frigate.models import (
     Regions,
     ReviewSegment,
     Timeline,
+    TrackedTarget,
+    TrackedTargetHit,
     Trigger,
     User,
 )
@@ -106,6 +108,7 @@ from frigate.util.runtime_deps import RuntimeDependencyError
 from frigate.util.services import set_file_limit
 from frigate.version import VERSION
 from frigate.watchdog import FrigateWatchdog
+from frigate.watchlist.client import WatchlistClient
 
 logger = logging.getLogger(__name__)
 
@@ -326,6 +329,8 @@ class FrigateApp:
             Regions,
             ReviewSegment,
             Timeline,
+            TrackedTarget,
+            TrackedTargetHit,
             User,
             Trigger,
         ]
@@ -375,6 +380,7 @@ class FrigateApp:
         if notification_cameras:
             comms.append(WebPushClient(self.config, self.stop_event))
 
+        comms.append(WatchlistClient(self.config, self.stop_event))
         comms.append(WebSocketClient(self.config))
         comms.append(self.inter_process_communicator)
 

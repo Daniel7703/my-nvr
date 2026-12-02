@@ -362,6 +362,21 @@ class WebPushClient(Communicator):
                 logger.debug(f"Notifications for {camera} are currently suspended.")
                 return
             self.send_alert(decoded)
+        elif topic == "watchlist_hit":
+            decoded = json.loads(payload) if isinstance(payload, str) else payload
+            camera = decoded.get("camera")
+
+            if not camera:
+                return
+
+            camera_config = self.config.cameras.get(camera)
+
+            if camera_config is None or not camera_config.notifications.enabled:
+                return
+            if self.is_camera_suspended(camera):
+                logger.debug(f"Notifications for {camera} are currently suspended.")
+                return
+            self.send_watchlist_hit(decoded)
         if topic == "triggers":
             decoded = json.loads(payload)
 
@@ -543,6 +558,10 @@ class WebPushClient(Communicator):
         ):
             return
 
+        # tracked target hits have their own immediate notification
+        if payload["after"].get("data", {}).get("watchlist_targets"):
+            return
+
         camera: str = payload["after"]["camera"]
         camera_name: str = getattr(
             self.config.cameras[camera], "friendly_name", None
@@ -710,6 +729,65 @@ class WebPushClient(Communicator):
                 message=message,
                 direct_url=direct_url,
                 image=image,
+                ttl=ttl,
+            )
+
+        self.cleanup_registrations()
+
+    def send_watchlist_hit(self, payload: dict[str, Any]) -> None:
+        if not self.config.notifications.email:
+            return
+
+        camera: str = payload["camera"]
+        camera_name: str = getattr(
+            self.config.cameras[camera], "friendly_name", None
+        ) or titlecase(camera.replace("_", " "))
+        current_time = time.monotonic()
+
+        # the matcher already applies the per-target cooldown
+        self.check_registrations()
+
+        self.last_camera_notification_time[camera] = current_time
+        self.last_notification_time = current_time
+
+        target_name = payload["target_name"]
+        kind = payload["kind"]
+        value = payload["value"]
+        score = payload.get("score")
+        event_id = payload.get("event_id")
+
+        title = f"{target_name} detected on {camera_name}"
+        message = f"{titlecase(kind)} match: {value}"
+
+        if score is not None:
+            message += f" ({score:.2f})"
+
+        direct_url = f"/explore?event_id={event_id}" if event_id else ""
+        ttl = 0
+
+        logger.debug(
+            "Sending tracked target notification for %s on %s",
+            target_name,
+            camera_name,
+        )
+
+        for user in self.web_pushers:
+            if not self._user_has_camera_access(user, camera):
+                logger.debug(
+                    "Skipping notification for user %s - no access to camera %s",
+                    user,
+                    camera,
+                )
+                continue
+
+            self.send_push_notification(
+                user=user,
+                payload=payload,
+                title=title,
+                message=message,
+                direct_url=direct_url,
+                image="",
+                notification_type="watchlist",
                 ttl=ttl,
             )
 

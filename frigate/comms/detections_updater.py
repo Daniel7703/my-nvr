@@ -15,6 +15,7 @@ class DetectionTypeEnum(str, Enum):
     audio = "audio"
     lpr = "lpr"
     classification_state = "classification_state"
+    watchlist = "watchlist"
 
 
 class DetectionPublisher(Publisher):

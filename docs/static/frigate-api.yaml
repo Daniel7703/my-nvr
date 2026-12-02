@@ -1281,6 +1281,49 @@ paths:
       security:
         - frigateAdminAuth: []
       x-required-role: admin
+  /lpr/recognize_plate:
+    post:
+      tags:
+        - Classification
+      summary: Recognize a license plate from an uploaded image
+      description: |-
+        **Access:** Admin role required.
+
+        Recognizes a license plate from an uploaded crop of a camera frame.
+            Returns the recognized plate text and confidence score, or an error if license
+            plate recognition is not enabled or no plate could be read.
+      operationId: recognize_plate_lpr_recognize_plate_post
+      parameters:
+        - name: camera
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: string
+              - type: 'null'
+            title: Camera
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Body_recognize_plate_lpr_recognize_plate_post'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LicensePlateRecognitionResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
   /faces/{name}/reclassify:
     post:
       tags:
@@ -2448,6 +2491,230 @@ paths:
       security:
         - frigateUserAuth: []
       x-required-role: all_cameras
+  /tracked_targets:
+    get:
+      tags:
+        - Tracked Targets
+      summary: Get Tracked Targets
+      description: |-
+        **Access:** Admin role required.
+
+        List tracked targets, filtered to the caller's camera access.
+      operationId: get_tracked_targets_tracked_targets_get
+      parameters:
+        - name: enabled
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: boolean
+              - type: 'null'
+            title: Enabled
+        - name: kind
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: string
+              - type: 'null'
+            title: Kind
+        - name: camera
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: string
+              - type: 'null'
+            title: Camera
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+    post:
+      tags:
+        - Tracked Targets
+      summary: Create Tracked Target
+      description: |-
+        **Access:** Admin role required.
+
+        Create a tracked target.
+
+        Face targets must reference an existing face library collection. Plate
+        targets carry their own pattern and are never written to camera config.
+      operationId: create_tracked_target_tracked_targets_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TrackedTargetCreateBody'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+  /tracked_targets/{target_id}:
+    put:
+      tags:
+        - Tracked Targets
+      summary: Update Tracked Target
+      description: |-
+        **Access:** Admin role required.
+
+        Update mutable fields of a tracked target.
+      operationId: update_tracked_target_tracked_targets__target_id__put
+      parameters:
+        - name: target_id
+          in: path
+          required: true
+          schema:
+            type: string
+            title: Target Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TrackedTargetUpdateBody'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+    delete:
+      tags:
+        - Tracked Targets
+      summary: Delete Tracked Target
+      description: |-
+        **Access:** Admin role required.
+
+        Delete a tracked target and its hit history.
+      operationId: delete_tracked_target_tracked_targets__target_id__delete
+      parameters:
+        - name: target_id
+          in: path
+          required: true
+          schema:
+            type: string
+            title: Target Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+  /tracked_targets/hits:
+    get:
+      tags:
+        - Tracked Targets
+      summary: Get Tracked Target Hits
+      description: |-
+        **Access:** Admin role required.
+
+        List hits for cameras the caller may access, newest first.
+      operationId: get_tracked_target_hits_tracked_targets_hits_get
+      parameters:
+        - name: target_id
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: string
+              - type: 'null'
+            title: Target Id
+        - name: camera
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: string
+              - type: 'null'
+            title: Camera
+        - name: after
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: number
+              - type: 'null'
+            title: After
+        - name: before
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: number
+              - type: 'null'
+            title: Before
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 50
+            title: Limit
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 0
+            title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
   /:
     get:
       tags:
@@ -8756,6 +9023,16 @@ components:
       required:
         - file
       title: Body_recognize_face_faces_recognize_post
+    Body_recognize_plate_lpr_recognize_plate_post:
+      properties:
+        file:
+          type: string
+          contentMediaType: application/octet-stream
+          title: File
+      type: object
+      required:
+        - file
+      title: Body_recognize_plate_lpr_recognize_plate_post
     Body_register_face_faces__name__register_post:
       properties:
         file:
@@ -10006,6 +10283,39 @@ components:
         - total_alert
         - total_detection
       title: Last24HoursReview
+    LicensePlateRecognitionResponse:
+      properties:
+        success:
+          type: boolean
+          title: Success
+          description: Whether the license plate recognition was successful
+        plate:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Plate
+          description: The recognized license plate text
+        confidence:
+          anyOf:
+            - type: number
+            - type: 'null'
+          title: Confidence
+          description: Confidence score of the recognition (0-1)
+        message:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Message
+          description: Error message when recognition fails
+      type: object
+      required:
+        - success
+      title: LicensePlateRecognitionResponse
+      description: |-
+        Response model for license plate recognition endpoint.
+
+        Returns the result of attempting to read a license plate from an uploaded
+        crop of a camera frame.
     MediaSyncBody:
       properties:
         dry_run:
@@ -10443,6 +10753,151 @@ components:
         - arguments
       title: ToolExecuteRequest
       description: Request model for tool execution.
+    TrackedTargetCreateBody:
+      properties:
+        name:
+          type: string
+          maxLength: 100
+          minLength: 1
+          title: Name
+          description: Friendly name of the target
+        kind:
+          type: string
+          enum:
+            - face
+            - plate
+          title: Kind
+          description: Kind of identity to match
+        enabled:
+          type: boolean
+          title: Enabled
+          description: Whether the target is active
+          default: true
+        cameras:
+          items:
+            type: string
+          type: array
+          title: Cameras
+          description: Camera names the target applies to, empty means all 
+            cameras
+        face_name:
+          anyOf:
+            - type: string
+              maxLength: 100
+            - type: 'null'
+          title: Face Name
+          description: Face library name for face targets
+        plate_pattern:
+          anyOf:
+            - type: string
+              maxLength: 32
+            - type: 'null'
+          title: Plate Pattern
+          description: Plate text for plate targets
+        match_mode:
+          type: string
+          enum:
+            - exact
+            - fuzzy
+          title: Match Mode
+          description: How plate text is compared
+          default: exact
+        match_distance:
+          anyOf:
+            - type: integer
+              maximum: 10.0
+              minimum: 0.0
+            - type: 'null'
+          title: Match Distance
+          description: Edit distance for fuzzy plate matching
+        cooldown:
+          type: integer
+          minimum: 0.0
+          title: Cooldown
+          description: Seconds between notifications per camera
+          default: 60
+        notify:
+          type: boolean
+          title: Notify
+          description: Whether a hit sends a push
+          default: true
+        notes:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Notes
+          description: Free form notes
+      type: object
+      required:
+        - name
+        - kind
+      title: TrackedTargetCreateBody
+      description: Request body for creating a tracked target.
+    TrackedTargetUpdateBody:
+      properties:
+        name:
+          anyOf:
+            - type: string
+              maxLength: 100
+              minLength: 1
+            - type: 'null'
+          title: Name
+        enabled:
+          anyOf:
+            - type: boolean
+            - type: 'null'
+          title: Enabled
+        cameras:
+          anyOf:
+            - items:
+                type: string
+              type: array
+            - type: 'null'
+          title: Cameras
+        plate_pattern:
+          anyOf:
+            - type: string
+              maxLength: 32
+            - type: 'null'
+          title: Plate Pattern
+        match_mode:
+          anyOf:
+            - type: string
+              enum:
+                - exact
+                - fuzzy
+            - type: 'null'
+          title: Match Mode
+        match_distance:
+          anyOf:
+            - type: integer
+              maximum: 10.0
+              minimum: 0.0
+            - type: 'null'
+          title: Match Distance
+        cooldown:
+          anyOf:
+            - type: integer
+              minimum: 0.0
+            - type: 'null'
+          title: Cooldown
+        notify:
+          anyOf:
+            - type: boolean
+            - type: 'null'
+          title: Notify
+        notes:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Notes
+      type: object
+      title: TrackedTargetUpdateBody
+      description: |-
+        Request body for updating a tracked target.
+
+        The target kind and the identity it references cannot be changed, because
+        that would silently repoint existing hits at a different identity.
     TriggerEmbeddingBody:
       properties:
         type:

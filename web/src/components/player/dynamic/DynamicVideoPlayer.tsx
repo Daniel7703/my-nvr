@@ -78,6 +78,7 @@ type DynamicVideoPlayerProps = {
   toggleFullscreen: () => void;
   containerRef?: React.MutableRefObject<HTMLDivElement | null>;
   transformedOverlay?: ReactNode;
+  onSelectTarget?: () => void;
   quality?: PlaybackQuality;
   onAutoQualityChange?: (
     lowQuality: boolean,
@@ -103,6 +104,7 @@ export default function DynamicVideoPlayer({
   toggleFullscreen,
   containerRef,
   transformedOverlay,
+  onSelectTarget,
   quality,
   onAutoQualityChange,
 }: DynamicVideoPlayerProps) {
@@ -881,6 +883,7 @@ export default function DynamicVideoPlayer({
           onUploadFrame={onUploadFrameToPlus}
           getSnapshotUrl={getSnapshotUrlForPlus}
           onSnapshot={onDownloadSnapshot}
+          onSelectTarget={onSelectTarget}
           toggleFullscreen={toggleFullscreen}
           onError={(error) => {
             if (error == "stalled" && !isScrubbing) {

@@ -30,6 +30,7 @@ class EmbeddingsRequestEnum(Enum):
     generate_search = "generate_search"
     reindex = "reindex"
     # LPR
+    recognize_plate = "recognize_plate"
     reprocess_plate = "reprocess_plate"
     # Review Descriptions
     summarize_review = "summarize_review"

@@ -40,6 +40,8 @@ export interface ApiMockOverrides {
   exports?: unknown[];
   cases?: unknown[];
   faces?: Record<string, unknown>;
+  trackedTargets?: Record<string, unknown>[];
+  trackedTargetHits?: { hits: Record<string, unknown>[]; total: number };
   configRaw?: string;
   configSchema?: Record<string, unknown>;
   hardware?: unknown[];
@@ -294,6 +296,69 @@ export class ApiMocker {
         return route.fulfill({ json: { success: true } });
       }
       // Fall through to more specific routes for GET requests
+      return route.fallback();
+    });
+
+    // Tracked targets (in-memory so create, toggle, and delete are reflected)
+    const trackedTargets = (overrides?.trackedTargets ?? []).map((target) => ({
+      ...target,
+    }));
+    await this.page.route("**/api/tracked_targets**", (route) => {
+      const request = route.request();
+      const method = request.method();
+      const path = new URL(request.url()).pathname;
+
+      if (path.endsWith("/hits")) {
+        return route.fulfill({
+          json: overrides?.trackedTargetHits ?? { hits: [], total: 0 },
+        });
+      }
+
+      if (method === "GET") {
+        return route.fulfill({ json: trackedTargets });
+      }
+
+      const body = (request.postDataJSON() ?? {}) as Record<string, unknown>;
+      const now = 1775487131.3863528;
+
+      if (method === "POST") {
+        const created = {
+          id: `target-${trackedTargets.length + 1}`,
+          enabled: true,
+          cameras: [],
+          cooldown: 60,
+          notify: true,
+          match_mode: "exact",
+          match_distance: null,
+          thumbnail_path: null,
+          notes: null,
+          created_at: now,
+          updated_at: now,
+          ...body,
+        };
+        trackedTargets.push(created);
+        return route.fulfill({ status: 201, json: created });
+      }
+
+      const id = decodeURIComponent(path.split("/").pop() ?? "");
+      const index = trackedTargets.findIndex((target) => target.id === id);
+
+      if (method === "PUT") {
+        if (index >= 0) {
+          trackedTargets[index] = { ...trackedTargets[index], ...body };
+        }
+        return route.fulfill({
+          json: index >= 0 ? trackedTargets[index] : { success: true },
+        });
+      }
+
+      if (method === "DELETE") {
+        if (index >= 0) {
+          trackedTargets.splice(index, 1);
+        }
+        return route.fulfill({ json: { success: true } });
+      }
+
       return route.fallback();
     });
   }

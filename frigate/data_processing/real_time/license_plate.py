@@ -1,10 +1,14 @@
 """Handle processing images for face detection and recognition."""
 
+import base64
 import logging
+import secrets
 from typing import Any
 
+import cv2
 import numpy as np
 
+from frigate.comms.embeddings_updater import EmbeddingsRequestEnum
 from frigate.comms.event_metadata_updater import EventMetadataPublisher
 from frigate.comms.inter_process import InterProcessRequestor
 from frigate.config import FrigateConfig
@@ -69,7 +73,51 @@ class LicensePlateRealTimeProcessor(LicensePlateProcessingMixin, RealTimeProcess
     def handle_request(
         self, topic: str, request_data: dict[str, Any]
     ) -> dict[str, Any] | None:
+        if topic == EmbeddingsRequestEnum.recognize_plate.value:
+            return self._recognize_plate_crop(request_data)
+
         return None
+
+    def _recognize_plate_crop(self, request_data: dict[str, Any]) -> dict[str, Any]:
+        """Run OCR on a license plate crop selected in the review page."""
+        encoded = request_data.get("image")
+
+        if not encoded:
+            return {"success": False, "message": "No image provided."}
+
+        try:
+            image = cv2.imdecode(
+                np.frombuffer(base64.b64decode(encoded), dtype=np.uint8),
+                cv2.IMREAD_COLOR,
+            )
+        except (TypeError, ValueError) as err:
+            logger.warning("Unable to decode license plate crop: %s", err)
+            return {"success": False, "message": "Invalid image data."}
+
+        if image is None:
+            return {"success": False, "message": "Invalid image data."}
+
+        camera = request_data.get("camera")
+
+        if camera not in self.config.cameras:
+            camera = next(iter(self.config.cameras), None)
+
+        if camera is None:
+            return {"success": False, "message": "No cameras configured."}
+
+        crop_id = f"crop-{secrets.token_hex(4)}"
+        plates, confidences, _ = self._process_license_plate(camera, crop_id, image, 0)
+
+        if not plates:
+            return {
+                "success": False,
+                "message": "No license plate detected in the selected region.",
+            }
+
+        scores = confidences[0] if confidences else []
+        confidence = sum(scores) / len(scores) if scores else 0.0
+
+        return {"success": True, "plate": plates[0], "confidence": confidence}
 
     def expire_object(self, object_id: str, camera: str) -> None:
         """Expire lpr objects."""

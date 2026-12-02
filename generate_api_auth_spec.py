@@ -67,6 +67,7 @@ from frigate.api import (
     preview,
     record,
     review,
+    tracked_targets,
 )
 from frigate.api import app as main_app
 from frigate.api.auth import require_admin_by_default
@@ -148,6 +149,7 @@ ROUTERS = [
     chat.router,
     classification.router,
     review.router,
+    tracked_targets.router,
     main_app.router,
     detection_models.router,
     preview.router,

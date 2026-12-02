@@ -92,5 +92,9 @@
     "crop": "Crop to filter",
     "cropAria": "Toggle cropping previews to the filtered areas",
     "cropDesc": "Zoom previews into the selected filter areas instead of showing the full frame."
+  },
+  "selectTarget": {
+    "title": "Select a camera",
+    "description": "Pick the camera to crop the target from. The recording opens paused with the selection overlay ready."
   }
 }

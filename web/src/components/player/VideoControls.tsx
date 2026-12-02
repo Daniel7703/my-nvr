@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { LuFolderX } from "react-icons/lu";
 import { isMobileOnly } from "react-device-detect";
-import { LuPause, LuPlay } from "react-icons/lu";
+import { LuCrosshair, LuPause, LuPlay } from "react-icons/lu";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -43,6 +43,7 @@ type VideoControls = {
   playbackRate?: boolean;
   plusUpload?: boolean;
   snapshot?: boolean;
+  selectTarget?: boolean;
   fullscreen?: boolean;
 };
 
@@ -52,6 +53,7 @@ const CONTROLS_DEFAULT: VideoControls = {
   playbackRate: true,
   plusUpload: false,
   snapshot: false,
+  selectTarget: false,
   fullscreen: false,
 };
 const PLAYBACK_RATE_DEFAULT = [0.5, 1, 2, 4, 8, 16];
@@ -78,6 +80,7 @@ type VideoControlsProps = {
   getSnapshotUrl?: () => string | undefined;
   onSnapshot?: () => void;
   snapshotLoading?: boolean;
+  onSelectTarget?: () => void;
   toggleFullscreen?: () => void;
   containerRef?: React.MutableRefObject<HTMLDivElement | null>;
 };
@@ -102,12 +105,14 @@ export default function VideoControls({
   getSnapshotUrl,
   onSnapshot,
   snapshotLoading = false,
+  onSelectTarget,
   toggleFullscreen,
   containerRef,
 }: VideoControlsProps) {
   // layout
 
   const controlsContainerRef = useRef<HTMLDivElement | null>(null);
+  const { t } = useTranslation(["components/player"]);
 
   // controls
 
@@ -318,6 +323,20 @@ export default function VideoControls({
             onSnapshot();
           }}
         />
+      )}
+      {features.selectTarget && onSelectTarget && (
+        <button
+          type="button"
+          aria-label={t("selectTarget")}
+          title={t("selectTarget")}
+          className="flex cursor-pointer items-center justify-center rounded p-1 text-primary hover:bg-primary/15"
+          onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
+            e.stopPropagation();
+            onSelectTarget();
+          }}
+        >
+          <LuCrosshair className="size-5" />
+        </button>
       )}
       {features.fullscreen && toggleFullscreen && (
         <div className="cursor-pointer" onClick={toggleFullscreen}>

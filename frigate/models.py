@@ -226,3 +226,44 @@ class FlowCount(Model):
 
     class Meta:
         indexes = ((("camera", "line", "direction", "label", "bucket_start"), True),)
+
+
+class TrackedTarget(Model):
+    """A face or plate that triggers an alert when matched in realtime."""
+
+    id = CharField(null=False, primary_key=True, max_length=32)
+    name = CharField(max_length=100)
+    kind = CharField(max_length=10)
+    enabled = BooleanField(default=True, index=True)
+    cameras = JSONField(default=list)
+    face_name = CharField(null=True, max_length=100)
+    plate_pattern = CharField(null=True, max_length=32)
+    match_mode = CharField(default="exact", max_length=10)
+    match_distance = IntegerField(null=True)
+    cooldown = IntegerField(default=60)
+    notify = BooleanField(default=True)
+    thumbnail_path = CharField(null=True, max_length=500)
+    notes = TextField(null=True)
+    created_at = DateTimeField()
+    updated_at = DateTimeField()
+
+
+class TrackedTargetHit(Model):
+    """A realtime match of a tracked target against a recognized identity."""
+
+    id = CharField(null=False, primary_key=True, max_length=32)
+    target_id = CharField(max_length=32)
+    camera = CharField(max_length=20)
+    event_id = CharField(null=True, max_length=30)
+    object_id = CharField(null=True, max_length=30)
+    kind = CharField(max_length=10)
+    value = CharField(max_length=100)
+    score = FloatField(null=True)
+    snapshot_path = CharField(null=True, max_length=500)
+    timestamp = DateTimeField()
+
+    class Meta:
+        indexes = (
+            (("target_id", "timestamp"), False),
+            (("camera", "timestamp"), False),
+        )

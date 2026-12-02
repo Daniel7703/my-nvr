@@ -57,6 +57,7 @@ type HlsVideoPlayerProps = {
   onUploadFrame?: (playTime: number) => Promise<AxiosResponse> | undefined;
   getSnapshotUrl?: (playTime: number) => string | undefined;
   onSnapshot?: (playTime: number) => Promise<void> | void;
+  onSelectTarget?: () => void;
   toggleFullscreen?: () => void;
   onError?: (error: RecordingPlayerError) => void;
   onStallStart?: () => void;
@@ -93,6 +94,7 @@ export default function HlsVideoPlayer({
   onUploadFrame,
   getSnapshotUrl,
   onSnapshot,
+  onSelectTarget,
   toggleFullscreen,
   onError,
   onStallStart,
@@ -486,6 +488,7 @@ export default function HlsVideoPlayer({
             playbackRate: true,
             plusUpload: isAdmin && config?.plus?.enabled == true,
             snapshot: !!onSnapshot,
+            selectTarget: !!onSelectTarget,
             fullscreen: supportsFullscreen,
           }}
           setControlsOpen={setControlsOpen}
@@ -540,6 +543,7 @@ export default function HlsVideoPlayer({
             }
           }}
           onSnapshot={onSnapshot ? handleSnapshot : undefined}
+          onSelectTarget={onSelectTarget}
           snapshotLoading={isSnapshotLoading}
           fullscreen={fullscreen}
           toggleFullscreen={toggleFullscreen}

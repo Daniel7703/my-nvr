@@ -9,6 +9,7 @@ import {
   LuMessageSquare,
   LuMoon,
   LuSquarePen,
+  LuCrosshair,
   LuScanFace,
   LuRotateCw,
   LuSettings,
@@ -516,6 +517,15 @@ export default function GeneralSettings({
                       </MenuItem>
                     </Link>
                   )}
+                  <Link to="/tracked-targets">
+                    <MenuItem
+                      className="flex w-full items-center p-2 text-sm"
+                      aria-label={t("menu.trackedTargets")}
+                    >
+                      <LuCrosshair className="mr-2 size-4" />
+                      <span>{t("menu.trackedTargets")}</span>
+                    </MenuItem>
+                  </Link>
                   <Link to="/classification">
                     <MenuItem
                       className="flex w-full items-center p-2 text-sm"

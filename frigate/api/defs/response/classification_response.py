@@ -34,3 +34,24 @@ class FaceRecognitionResponse(BaseModel):
     face_name: str | None = Field(
         default=None, description="The recognized face name if successful"
     )
+
+
+class LicensePlateRecognitionResponse(BaseModel):
+    """Response model for license plate recognition endpoint.
+
+    Returns the result of attempting to read a license plate from an uploaded
+    crop of a camera frame.
+    """
+
+    success: bool = Field(
+        description="Whether the license plate recognition was successful"
+    )
+    plate: str | None = Field(
+        default=None, description="The recognized license plate text"
+    )
+    confidence: float | None = Field(
+        default=None, description="Confidence score of the recognition (0-1)"
+    )
+    message: str | None = Field(
+        default=None, description="Error message when recognition fails"
+    )

@@ -26,6 +26,7 @@ from frigate.api.defs.request.classification_body import (
 from frigate.api.defs.response.classification_response import (
     FaceRecognitionResponse,
     FacesResponse,
+    LicensePlateRecognitionResponse,
 )
 from frigate.api.defs.response.generic_response import GenericResponse
 from frigate.api.defs.tags import Tags
@@ -34,7 +35,7 @@ from frigate.config.camera import DetectConfig
 from frigate.config.classification import ObjectClassificationType
 from frigate.const import CLIPS_DIR, FACE_DIR, MODEL_CACHE_DIR
 from frigate.embeddings import EmbeddingsContext
-from frigate.models import Event
+from frigate.models import Event, TrackedTarget
 from frigate.util.classification import (
     collect_object_classification_examples,
     collect_state_classification_examples,
@@ -59,6 +60,16 @@ def invalid_name_response(value: str) -> JSONResponse:
         content={"success": False, "message": f"Invalid name: {value}"},
         status_code=400,
     )
+
+
+def tracked_target_for_face(name: str) -> TrackedTarget | None:
+    """Return a tracked target that references a face library name."""
+    try:
+        return TrackedTarget.get(
+            (TrackedTarget.kind == "face") & (TrackedTarget.face_name == name)
+        )
+    except DoesNotExist:
+        return None
 
 
 @router.get(
@@ -363,6 +374,42 @@ def recognize_face(request: Request, file: UploadFile):
 
 
 @router.post(
+    "/lpr/recognize_plate",
+    response_model=LicensePlateRecognitionResponse,
+    summary="Recognize a license plate from an uploaded image",
+    description="""Recognizes a license plate from an uploaded crop of a camera frame.
+    Returns the recognized plate text and confidence score, or an error if license
+    plate recognition is not enabled or no plate could be read.""",
+)
+def recognize_plate(request: Request, file: UploadFile, camera: str | None = None):
+    if not request.app.frigate_config.lpr.enabled:
+        return JSONResponse(
+            status_code=400,
+            content={
+                "message": "License plate recognition is not enabled.",
+                "success": False,
+            },
+        )
+
+    context: EmbeddingsContext = request.app.embeddings
+    result = context.recognize_plate(file.file.read(), camera)
+
+    if not isinstance(result, dict):
+        return JSONResponse(
+            status_code=500,
+            content={
+                "success": False,
+                "message": "Could not process request. Try restarting Frigate.",
+            },
+        )
+
+    return JSONResponse(
+        status_code=200 if result.get("success", True) else 400,
+        content=result,
+    )
+
+
+@router.post(
     "/faces/{name}/reclassify",
     response_model=GenericResponse,
     dependencies=[Depends(require_role(["admin"]))],
@@ -469,6 +516,26 @@ def deregister_faces(request: Request, name: str, body: DeleteFaceImagesBody):
         if component is not None
     ]
 
+    tracked_target = tracked_target_for_face(sanitized_name)
+
+    if tracked_target is not None:
+        face_folder = os.path.join(FACE_DIR, sanitized_name)
+        existing_ids = (
+            set(os.listdir(face_folder)) if os.path.isdir(face_folder) else set()
+        )
+
+        if existing_ids and existing_ids.issubset(set(sanitized_ids)):
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "success": False,
+                    "message": (
+                        f"Face '{sanitized_name}' is used by tracked target "
+                        f"'{tracked_target.name}'. Disable or delete the target first."
+                    ),
+                },
+            )
+
     context: EmbeddingsContext = request.app.embeddings
     context.delete_face_ids(sanitized_name, sanitized_ids)
     return JSONResponse(
@@ -490,6 +557,20 @@ def rename_face(request: Request, old_name: str, body: RenameFaceBody):
         return JSONResponse(
             status_code=400,
             content={"message": "Face recognition is not enabled.", "success": False},
+        )
+
+    tracked_target = tracked_target_for_face(old_name)
+
+    if tracked_target is not None:
+        return JSONResponse(
+            status_code=409,
+            content={
+                "success": False,
+                "message": (
+                    f"Face '{old_name}' is used by tracked target "
+                    f"'{tracked_target.name}'. Disable or delete the target first."
+                ),
+            },
         )
 
     context: EmbeddingsContext = request.app.embeddings

@@ -261,6 +261,7 @@
     "export": "导出",
     "uiPlayground": "UI 演示",
     "faceLibrary": "人脸管理",
+    "trackedTargets": "追踪目标",
     "user": {
       "account": "账号",
       "current": "当前用户：{{user}}",

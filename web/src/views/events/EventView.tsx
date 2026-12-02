@@ -1010,6 +1010,7 @@ function MotionReview({
   onOpenRecording,
 }: MotionReviewProps) {
   const { t } = useTranslation(["views/events", "common"]);
+  const [cameraPickerOpen, setCameraPickerOpen] = useState(false);
   const segmentDuration = 30;
   const { data: config } = useSWR<FrigateConfig>("config");
   const allowedCameras = useAllowedCameras();
@@ -1765,7 +1766,9 @@ function MotionReview({
             seek: true,
             playbackRate: true,
             fullscreen: false,
+            selectTarget: true,
           }}
+          onSelectTarget={() => setCameraPickerOpen(true)}
           isPlaying={playing}
           show={!scrubbing || controlsOpen}
           playbackRates={[4, 8, 12, 16]}
@@ -1788,6 +1791,37 @@ function MotionReview({
           onSetPlaybackRate={setPlaybackRate}
         />
       )}
+
+      <Dialog open={cameraPickerOpen} onOpenChange={setCameraPickerOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t("selectTarget.title")}</DialogTitle>
+            <DialogDescription>
+              {t("selectTarget.description")}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-2">
+            {reviewCameras.map((camera) => (
+              <button
+                key={camera.name}
+                type="button"
+                className="rounded-md border border-input px-3 py-2 text-left text-sm hover:bg-secondary"
+                onClick={() => {
+                  setCameraPickerOpen(false);
+                  onOpenRecording({
+                    camera: camera.name,
+                    startTime: Math.min(currentTime, Date.now() / 1000 - 30),
+                    severity: "significant_motion",
+                    selectTarget: true,
+                  });
+                }}
+              >
+                {camera.name}
+              </button>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

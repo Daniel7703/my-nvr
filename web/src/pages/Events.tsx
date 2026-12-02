@@ -685,6 +685,7 @@ export default function Events() {
           key={selectedTimeRange.before}
           startCamera={selectedReviewData.camera}
           startTime={selectedReviewData.start_time}
+          initialSelectTarget={recording.selectTarget === true}
           allCameras={selectedReviewData.allCameras}
           reviewItems={reviews}
           reviewSummary={reviewSummary}

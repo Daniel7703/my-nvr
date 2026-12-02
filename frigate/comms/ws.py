@@ -189,6 +189,7 @@ _WS_PAYLOAD_CAMERA_TOPICS: dict[str, tuple[str, ...]] = {
     "triggers": ("camera",),
     "camera_monitoring": ("camera",),
     "flow_counting": ("camera",),
+    "watchlist_hit": ("camera",),
 }
 
 # Topics whose payload is a dict keyed by camera name; filter keys per

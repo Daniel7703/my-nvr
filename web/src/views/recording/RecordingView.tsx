@@ -7,6 +7,10 @@ import PreviewPlayer from "@/components/player/PreviewPlayer";
 import { PreviewController } from "@/components/player/PreviewController";
 import { DynamicVideoController } from "@/components/player/dynamic/DynamicVideoController";
 import DynamicVideoPlayer from "@/components/player/dynamic/DynamicVideoPlayer";
+import TargetSelectionLayer, {
+  type SelectionRect,
+} from "@/components/overlay/TargetSelectionLayer";
+import TargetCaptureDialog from "@/components/trackedTargets/TargetCaptureDialog";
 import QualitySelector from "@/components/player/QualitySelector";
 import MotionReviewTimeline from "@/components/timeline/MotionReviewTimeline";
 import DetailStream from "@/components/timeline/DetailStream";
@@ -103,6 +107,7 @@ type RecordingViewProps = {
   updateFilter: (newFilter: ReviewFilter) => void;
   refreshData?: () => void;
   onMotionSearch?: (camera: string) => void;
+  initialSelectTarget?: boolean;
 };
 export function RecordingView({
   startCamera,
@@ -116,6 +121,7 @@ export function RecordingView({
   updateFilter,
   refreshData,
   onMotionSearch,
+  initialSelectTarget,
 }: RecordingViewProps) {
   const { t } = useTranslation(["views/events", "components/dialog"]);
   const { data: config } = useSWR<FrigateConfig>("config");
@@ -161,6 +167,125 @@ export function RecordingView({
 
   const mainControllerRef = useRef<DynamicVideoController | null>(null);
   const mainLayoutRef = useRef<HTMLDivElement | null>(null);
+
+  const [selectingTarget, setSelectingTarget] = useState(false);
+  const [captureOpen, setCaptureOpen] = useState(false);
+  const [captureFile, setCaptureFile] = useState<File | null>(null);
+  const [capturePreview, setCapturePreview] = useState<string | null>(null);
+
+  const handleSelectTarget = useCallback(() => {
+    mainControllerRef.current?.pause();
+    setSelectingTarget(true);
+  }, []);
+
+  const handleTargetSelected = useCallback(
+    (rect: SelectionRect) => {
+      const video = mainLayoutRef.current?.querySelector(
+        "video",
+      ) as HTMLVideoElement | null;
+
+      setSelectingTarget(false);
+
+      if (!video || !video.videoWidth || !video.videoHeight) {
+        return;
+      }
+
+      const sourceX = Math.round(rect.x * video.videoWidth);
+      const sourceY = Math.round(rect.y * video.videoHeight);
+      const sourceWidth = Math.max(
+        1,
+        Math.round(rect.width * video.videoWidth),
+      );
+      const sourceHeight = Math.max(
+        1,
+        Math.round(rect.height * video.videoHeight),
+      );
+
+      const canvas = document.createElement("canvas");
+      canvas.width = sourceWidth;
+      canvas.height = sourceHeight;
+      const context = canvas.getContext("2d");
+
+      if (!context) {
+        return;
+      }
+
+      context.drawImage(
+        video,
+        sourceX,
+        sourceY,
+        sourceWidth,
+        sourceHeight,
+        0,
+        0,
+        sourceWidth,
+        sourceHeight,
+      );
+
+      canvas.toBlob(
+        (blob) => {
+          if (!blob) {
+            return;
+          }
+
+          const file = new File([blob], `target-${Date.now()}.jpg`, {
+            type: "image/jpeg",
+          });
+          setCaptureFile(file);
+          setCapturePreview(URL.createObjectURL(file));
+          setCaptureOpen(true);
+        },
+        "image/jpeg",
+        0.95,
+      );
+    },
+    [mainLayoutRef],
+  );
+
+  // Grid entry point: the recording opens paused with the crop overlay armed as
+  // soon as a decoded frame is available.
+  useEffect(() => {
+    if (!initialSelectTarget) {
+      return;
+    }
+
+    const interval = window.setInterval(() => {
+      const video = mainLayoutRef.current?.querySelector(
+        "video",
+      ) as HTMLVideoElement | null;
+
+      if (!video || video.videoWidth === 0 || video.readyState < 2) {
+        return;
+      }
+
+      window.clearInterval(interval);
+      mainControllerRef.current?.pause();
+      setSelectingTarget(true);
+    }, 300);
+
+    const timeout = window.setTimeout(() => {
+      window.clearInterval(interval);
+    }, 15000);
+
+    return () => {
+      window.clearInterval(interval);
+      window.clearTimeout(timeout);
+    };
+  }, [initialSelectTarget]);
+
+  const handleCaptureOpenChange = useCallback((open: boolean) => {
+    setCaptureOpen(open);
+
+    if (!open) {
+      setCaptureFile(null);
+      setCapturePreview((current) => {
+        if (current) {
+          URL.revokeObjectURL(current);
+        }
+        return null;
+      });
+    }
+  }, []);
   const cameraLayoutRef = useRef<HTMLDivElement | null>(null);
   const previewRowRef = useRef<HTMLDivElement | null>(null);
   const previewRefs = useRef<{ [camera: string]: PreviewController }>({});
@@ -1017,7 +1142,7 @@ export function RecordingView({
 
                 <DynamicVideoPlayer
                   className={grow}
-                  camera={mainCamera}
+                  camera={mainCamera ?? ""}
                   timeRange={currentTimeRange}
                   cameraPreviews={allPreviews ?? []}
                   startTimestamp={playbackStart}
@@ -1050,6 +1175,22 @@ export function RecordingView({
                   containerRef={mainLayoutRef}
                   quality={playerQuality}
                   onAutoQualityChange={onAutoQualityChange}
+                  onSelectTarget={handleSelectTarget}
+                />
+                {selectingTarget && (
+                  <TargetSelectionLayer
+                    containerRef={mainLayoutRef}
+                    onSelect={handleTargetSelected}
+                    onCancel={() => setSelectingTarget(false)}
+                  />
+                )}
+                <TargetCaptureDialog
+                  open={captureOpen}
+                  onOpenChange={handleCaptureOpenChange}
+                  camera={mainCamera ?? ""}
+                  imageFile={captureFile}
+                  previewUrl={capturePreview ?? undefined}
+                  onCreated={() => setCaptureOpen(false)}
                 />
               </div>
               {isDesktop && effectiveCameras.length > 1 && (

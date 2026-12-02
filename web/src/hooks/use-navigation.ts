@@ -5,7 +5,7 @@ import { useMemo } from "react";
 import { isDesktop } from "react-device-detect";
 import { FaCompactDisc, FaVideo } from "react-icons/fa";
 import { IoSearch } from "react-icons/io5";
-import { LuConstruction } from "react-icons/lu";
+import { LuConstruction, LuCrosshair } from "react-icons/lu";
 import { MdCategory, MdChat, MdVideoLibrary } from "react-icons/md";
 import { TbArrowsExchange, TbFaceId } from "react-icons/tb";
 import useSWR from "swr";
@@ -17,6 +17,7 @@ export const ID_EXPLORE = 3;
 export const ID_EXPORT = 4;
 export const ID_PLAYGROUND = 5;
 export const ID_FACE_LIBRARY = 6;
+export const ID_TRACKED_TARGETS = 10;
 export const ID_CLASSIFICATION = 7;
 export const ID_CHAT = 8;
 export const ID_FLOW = 9;
@@ -101,6 +102,14 @@ export default function useNavigation(
           title: "menu.faceLibrary",
           url: "/faces",
           enabled: isDesktop && config?.face_recognition.enabled && isAdmin,
+        },
+        {
+          id: ID_TRACKED_TARGETS,
+          variant,
+          icon: LuCrosshair,
+          title: "menu.trackedTargets",
+          url: "/tracked-targets",
+          enabled: isDesktop,
         },
         {
           id: ID_CLASSIFICATION,
