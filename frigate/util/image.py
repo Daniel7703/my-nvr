@@ -201,6 +201,9 @@ def draw_box_with_label(
     thickness=2,
     color=None,
     position="ul",
+    line_type=cv2.LINE_8,
+    text_line_type=cv2.LINE_8,
+    text_thickness=2,
 ):
     if color is None:
         color = (0, 0, 255)
@@ -208,11 +211,15 @@ def draw_box_with_label(
         display_text = transliterate_to_latin("{}: {}".format(label, info))
     except Exception:
         display_text = "{}: {}".format(label, info)
-    cv2.rectangle(frame, (x_min, y_min), (x_max, y_max), color, thickness)
+    cv2.rectangle(
+        frame, (x_min, y_min), (x_max, y_max), color, thickness, lineType=line_type
+    )
     font_scale = 0.5
     font = cv2.FONT_HERSHEY_SIMPLEX
     # get the width and height of the text box
-    size = cv2.getTextSize(display_text, font, fontScale=font_scale, thickness=2)
+    size = cv2.getTextSize(
+        display_text, font, fontScale=font_scale, thickness=text_thickness
+    )
     text_width = size[0][0]
     text_height = size[0][1]
     line_height = text_height + size[1]
@@ -258,7 +265,8 @@ def draw_box_with_label(
         font,
         fontScale=font_scale,
         color=(0, 0, 0),
-        thickness=2,
+        thickness=text_thickness,
+        lineType=text_line_type,
     )
 
 

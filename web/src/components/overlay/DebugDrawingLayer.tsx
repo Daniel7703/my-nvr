@@ -134,7 +134,7 @@ function DebugDrawingLayer({
               width={rectangle.width}
               height={rectangle.height}
               stroke="white"
-              strokeWidth={4}
+              strokeWidth={2}
             />
           )}
         </Layer>

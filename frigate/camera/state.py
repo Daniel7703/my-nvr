@@ -109,7 +109,7 @@ class CameraState:
                         color = (220, 220, 220)
                         thickness = 1
                     else:
-                        thickness = 2
+                        thickness = 1
                         color = self.model.colormap.get(obj["label"], (255, 255, 255))
                 else:
                     thickness = 1
@@ -127,7 +127,7 @@ class CameraState:
                     ].obj_data["id"]
                     and obj["frame_time"] == frame_time
                 ):
-                    thickness = 5
+                    thickness = 2
                     color = self.model.colormap.get(obj["label"], (255, 255, 255))
 
                     # debug autotracking zooming - show the zoom factor box
@@ -162,7 +162,8 @@ class CameraState:
                             top_left,
                             bottom_right,
                             (255, 255, 0),
-                            2,
+                            1,
+                            lineType=cv2.LINE_AA,
                         )
 
                 # draw the bounding boxes on the frame
@@ -194,6 +195,9 @@ class CameraState:
                     ),
                     thickness=thickness,
                     color=color,
+                    line_type=cv2.LINE_8,
+                    text_line_type=cv2.LINE_AA,
+                    text_thickness=1,
                 )
 
                 # draw any attributes
@@ -210,6 +214,9 @@ class CameraState:
                         f"{attribute['score']:.0%} {str(box_area)}",
                         thickness=thickness,
                         color=color,
+                        line_type=cv2.LINE_8,
+                        text_line_type=cv2.LINE_AA,
+                        text_thickness=1,
                     )
 
         if draw_options.get("regions"):
@@ -219,7 +226,8 @@ class CameraState:
                     (region[0], region[1]),
                     (region[2], region[3]),
                     (0, 255, 0),
-                    2,
+                    1,
+                    lineType=cv2.LINE_8,
                 )
 
         if draw_options.get("zones"):
@@ -228,14 +236,14 @@ class CameraState:
                 if not zone.enabled:
                     continue
 
-                thickness = (
-                    8
-                    if any(
-                        name in obj["current_zones"] for obj in tracked_objects.values()
-                    )
-                    else 2
+                cv2.drawContours(
+                    frame_copy,
+                    [zone.contour],
+                    -1,
+                    zone.color,
+                    1,
+                    lineType=cv2.LINE_AA,
                 )
-                cv2.drawContours(frame_copy, [zone.contour], -1, zone.color, thickness)
 
         if draw_options.get("motion_boxes"):
             for m_box in motion_boxes:
@@ -244,7 +252,8 @@ class CameraState:
                     (m_box[0], m_box[1]),
                     (m_box[2], m_box[3]),
                     (0, 0, 255),
-                    2,
+                    1,
+                    lineType=cv2.LINE_8,
                 )
 
         if draw_options.get("flow"):
@@ -276,7 +285,7 @@ class CameraState:
                     ]
 
                     for point in path_points:
-                        cv2.circle(frame_copy, point, 5, color, -1)
+                        cv2.circle(frame_copy, point, 3, color, -1)
 
                     for i in range(1, len(path_points)):
                         cv2.line(
@@ -284,7 +293,8 @@ class CameraState:
                             path_points[i - 1],
                             path_points[i],
                             color,
-                            2,
+                            1,
+                            lineType=cv2.LINE_AA,
                         )
 
                     bottom_center = (
@@ -296,7 +306,8 @@ class CameraState:
                         path_points[-1],
                         bottom_center,
                         color,
-                        2,
+                        1,
+                        lineType=cv2.LINE_AA,
                     )
 
         return frame_copy
@@ -317,9 +328,9 @@ class CameraState:
             p1 = (int(rx1 * width), int(ry1 * height))
             p2 = (int(rx2 * width), int(ry2 * height))
 
-            cv2.line(frame, p1, p2, FLOW_LINE_COLOR, 2)
-            cv2.circle(frame, p1, 4, FLOW_LINE_COLOR, -1)
-            cv2.circle(frame, p2, 4, FLOW_LINE_COLOR, -1)
+            cv2.line(frame, p1, p2, FLOW_LINE_COLOR, 1, lineType=cv2.LINE_AA)
+            cv2.circle(frame, p1, 3, FLOW_LINE_COLOR, -1)
+            cv2.circle(frame, p2, 3, FLOW_LINE_COLOR, -1)
 
             dx = p2[0] - p1[0]
             dy = p2[1] - p1[1]
@@ -338,8 +349,9 @@ class CameraState:
                 (int(mid_x - nx * 6), int(mid_y - ny * 6)),
                 (int(mid_x + nx * 34), int(mid_y + ny * 34)),
                 FLOW_LINE_COLOR,
-                2,
-                tipLength=0.35,
+                1,
+                cv2.LINE_AA,
+                tipLength=0.3,
             )
 
             label_origin = (int(mid_x + nx * 18) - 30, int(mid_y + ny * 18))
@@ -350,7 +362,7 @@ class CameraState:
                 cv2.FONT_HERSHEY_SIMPLEX,
                 0.55,
                 (0, 0, 0),
-                4,
+                3,
                 cv2.LINE_AA,
             )
             cv2.putText(
@@ -360,7 +372,7 @@ class CameraState:
                 cv2.FONT_HERSHEY_SIMPLEX,
                 0.55,
                 FLOW_LINE_COLOR,
-                2,
+                1,
                 cv2.LINE_AA,
             )
 
