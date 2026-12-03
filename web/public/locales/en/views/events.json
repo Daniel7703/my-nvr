@@ -35,6 +35,15 @@
     "trackedObject_other": "{{count}} objects",
     "noObjectDetailData": "No object detail data available.",
     "settings": "Detail View Settings",
+    "plate": {
+      "score": "License plate confidence {{score}}%",
+      "zoom": "Zoom license plate image",
+      "zoomTitle": "License plate",
+      "zoomDescription": "License plate crop for this event",
+      "recognizedAt": "License plate read at {{time}}",
+      "conflictBadge": "Plate conflict",
+      "conflictHint": "Multiple license plates appeared in this event. Showing the confirmed plate."
+    },
     "alwaysExpandActive": {
       "title": "Always expand active",
       "desc": "Always expand the active review item's object details when available."

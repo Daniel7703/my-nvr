@@ -22,10 +22,25 @@ export interface Event {
     area: number;
     ratio: number;
     type: "object" | "audio" | "manual";
-    recognized_license_plate?: string;
+    recognized_license_plate?: string | null;
+    recognized_license_plate_score?: number | null;
+    plate_frame_time?: number | null;
+    snapshot_frame_time?: number | null;
+    plate_box?: number[] | null;
+    plate_source?: "snapshot" | "best_observation" | null;
+    plate_conflict?: boolean;
+    plate_variants?: Record<string, unknown>[];
+    plate_crop?: string | null;
     path_data: [number[], number][];
     // Allow arbitrary keys for attributes (e.g., model_name, model_name_score)
     [key: string]:
-      number | number[] | string | [number[], number][] | undefined;
+      | number
+      | number[]
+      | string
+      | boolean
+      | null
+      | [number[], number][]
+      | Record<string, unknown>[]
+      | undefined;
   };
 }

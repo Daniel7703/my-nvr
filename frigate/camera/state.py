@@ -18,7 +18,7 @@ from frigate.config import (
 )
 from frigate.const import CLIPS_DIR, THUMB_DIR
 from frigate.ptz.autotrack import PtzAutoTracker, calculate_max_target_box
-from frigate.track.tracked_object import TrackedObject
+from frigate.track.tracked_object import TrackedObject, get_nearest_frame_time
 from frigate.util.image import (
     SharedMemoryFrameManager,
     draw_box_with_label,
@@ -476,6 +476,8 @@ class CameraState:
                 "velocity_angle": 0,
                 "recognized_license_plate": None,
                 "recognized_license_plate_score": None,
+                "plate_observation": None,
+                "plate_evidence": None,
             }
             new_obj.thumbnail_data = thumbnail_data
             tracked_objects[id].thumbnail_data = thumbnail_data
@@ -649,6 +651,18 @@ class CameraState:
             for obj in tracked_objects.values()
             if obj.thumbnail_data is not None
         }
+        for obj in tracked_objects.values():
+            plate_frame_time = obj.plate_evidence.get("plate_frame_time")
+
+            if plate_frame_time is None:
+                continue
+
+            matched_frame_time = get_nearest_frame_time(
+                self.frame_cache, plate_frame_time
+            )
+
+            if matched_frame_time is not None:
+                current_thumb_frames.add(matched_frame_time)
         current_best_frames = {
             obj.thumbnail_data["frame_time"]
             for obj in self.best_objects.values()

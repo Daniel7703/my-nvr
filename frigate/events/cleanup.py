@@ -12,7 +12,11 @@ from frigate.config import FrigateConfig
 from frigate.const import CLIPS_DIR
 from frigate.db.sqlitevecq import SqliteVecQueueDatabase
 from frigate.models import Event, FlowCount, Timeline
-from frigate.util.file import delete_event_snapshot, delete_event_thumbnail
+from frigate.util.file import (
+    delete_event_plate,
+    delete_event_snapshot,
+    delete_event_thumbnail,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -401,6 +405,7 @@ class EventCleanup(threading.Thread):
 
             for e in events_to_delete:
                 delete_event_thumbnail(e)
+                delete_event_plate(e)
 
             logger.debug(f"Found {len(events_to_delete)} events that can be expired")
             if len(events_to_delete) > 0:

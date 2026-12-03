@@ -17,13 +17,16 @@ from frigate.config import (
 )
 from frigate.const import CLIPS_DIR, REPLAY_CAMERA_PREFIX, THUMB_DIR
 from frigate.detectors.detector_config import ModelConfig
+from frigate.events.plate_evidence import empty_plate_evidence
 from frigate.review.severity import get_review_severity
 from frigate.review.types import SeverityEnum
 from frigate.util.builtin import sanitize_float
 from frigate.util.image import (
     area,
+    get_image_quality_params,
     get_snapshot_bytes,
     is_better_thumbnail,
+    normalize_box,
 )
 from frigate.util.object import box_inside
 from frigate.util.velocity import calculate_real_world_speed
@@ -37,6 +40,20 @@ logger = logging.getLogger(__name__)
 # person is the main object that should keep alerts going as long as they loiter
 # even if they are stationary.
 EXTENDED_LOITERING_OBJECTS = ["person"]
+
+
+def get_nearest_frame_time(
+    frame_cache: dict[float, Any],
+    frame_time: float,
+    tolerance: float = 0.5,
+) -> float | None:
+    """Return the nearest cached frame time within tolerance, if any."""
+    nearest = min(frame_cache, key=lambda t: abs(t - frame_time), default=None)
+
+    if nearest is not None and abs(nearest - frame_time) <= tolerance:
+        return nearest
+
+    return None
 
 
 class TrackedObject:
@@ -86,6 +103,7 @@ class TrackedObject:
         self.average_estimated_speed: float = 0
         self.velocity_angle = 0
         self.path_data: list[tuple[Any, float]] = []
+        self.plate_evidence = empty_plate_evidence()
         self.previous = self.to_dict()
 
     def _is_false_positive(self) -> bool:
@@ -125,17 +143,43 @@ class TrackedObject:
         self.active = self.is_active()
 
         if not self.false_positive and has_valid_frame:
+            frame_height, frame_width = self.camera_config.frame_shape[:2]
+            thumbnail_obj_data = obj_data
+            normalized_thumbnail_box = normalize_box(
+                obj_data.get("box"), frame_width, frame_height
+            )
+
+            if normalized_thumbnail_box is not None:
+                thumbnail_obj_data = {
+                    **obj_data,
+                    "box": normalized_thumbnail_box,
+                }
+
+            new_plate_observation = obj_data.get("plate_observation")
+
+            if (
+                new_plate_observation is None
+                and self.plate_evidence.get("recognized_license_plate")
+                and self.plate_evidence.get("plate_frame_time")
+                == obj_data["frame_time"]
+            ):
+                new_plate_observation = self._plate_evidence_dict()
+
             # determine if this frame is a better thumbnail
-            if self.thumbnail_data is None or is_better_thumbnail(
-                self.thumbnail_attributes,
-                self.thumbnail_data,
-                obj_data,
-                self.camera_config.frame_shape,
+            if normalized_thumbnail_box is not None and (
+                self.thumbnail_data is None
+                or is_better_thumbnail(
+                    self.thumbnail_attributes,
+                    self.thumbnail_data,
+                    thumbnail_obj_data,
+                    self.camera_config.frame_shape,
+                    new_plate=new_plate_observation,
+                )
             ):
                 if obj_data["frame_time"] == current_frame_time:
                     self.thumbnail_data = {
                         "frame_time": obj_data["frame_time"],
-                        "box": obj_data["box"],
+                        "box": normalized_thumbnail_box,
                         "area": obj_data["area"],
                         "region": obj_data["region"],
                         "score": obj_data["score"],
@@ -148,6 +192,12 @@ class TrackedObject:
                         "recognized_license_plate_score": obj_data.get(
                             "recognized_license_plate_score"
                         ),
+                        "plate_observation": (
+                            dict(new_plate_observation)
+                            if new_plate_observation is not None
+                            else None
+                        ),
+                        "plate_evidence": self._plate_evidence_dict(),
                     }
                     thumb_update = True
                 else:
@@ -386,6 +436,26 @@ class TrackedObject:
         )
         return (thumb_update, significant_change, path_update, autotracker_update)
 
+    def _recognized_plate_tuple(self) -> tuple[str, float] | None:
+        """Return the event plate tuple from stable plate evidence."""
+        plate = self.plate_evidence.get("recognized_license_plate")
+
+        if not plate:
+            return None
+
+        score = self.plate_evidence.get("recognized_license_plate_score")
+        return (plate, score if score is not None else 0.0)
+
+    def _plate_evidence_dict(self) -> dict[str, Any]:
+        """Return a copy of plate evidence safe to publish to other processes."""
+        return {
+            **self.plate_evidence,
+            "plate_variants": [
+                dict(variant)
+                for variant in self.plate_evidence.get("plate_variants", [])
+            ],
+        }
+
     def to_dict(self) -> dict[str, Any]:
         # Tracking internals excluded from output (centroid, estimate, estimate_velocity)
         _EXCLUDED_OBJ_DATA_KEYS = {
@@ -428,7 +498,8 @@ class TrackedObject:
             "average_estimated_speed": self.average_estimated_speed,
             "velocity_angle": self.velocity_angle,
             "path_data": self.path_data.copy(),
-            "recognized_license_plate": self.obj_data.get("recognized_license_plate"),
+            "recognized_license_plate": self._recognized_plate_tuple(),
+            "plate_evidence": self._plate_evidence_dict(),
         }
 
         # Add any other obj_data keys (e.g. custom attribute fields) not yet included
@@ -523,6 +594,63 @@ class TrackedObject:
                 "wb",
             ) as p:
                 p.write(webp_bytes)
+
+    def write_plate_crop_to_disk(self) -> str | None:
+        """Save the raw crop for the event's best plate observation."""
+        plate = self.plate_evidence.get("recognized_license_plate")
+        frame_time = self.plate_evidence.get("plate_frame_time")
+        camera = str(self.camera_config.name or "")
+
+        existing_crop = self.plate_evidence.get("plate_crop")
+
+        if isinstance(existing_crop, str) and existing_crop:
+            existing_path = os.path.join(CLIPS_DIR, os.path.basename(existing_crop))
+            if os.path.isfile(existing_path):
+                return existing_crop
+
+        if not plate or frame_time is None or camera.startswith(REPLAY_CAMERA_PREFIX):
+            self.plate_evidence["plate_crop"] = None
+            return None
+
+        frame_height = self.camera_config.frame_shape[0]
+        frame_width = self.camera_config.frame_shape[1]
+        plate_box = normalize_box(
+            self.plate_evidence.get("plate_box"), frame_width, frame_height
+        )
+        cached_frame_time = get_nearest_frame_time(self.frame_cache, frame_time)
+        cached_frame = (
+            self.frame_cache.get(cached_frame_time)
+            if cached_frame_time is not None
+            else None
+        )
+
+        if plate_box is None or cached_frame is None:
+            self.plate_evidence["plate_crop"] = None
+            return None
+
+        frame = cv2.cvtColor(cached_frame["frame"], cv2.COLOR_YUV2BGR_I420)
+        crop = frame[plate_box[1] : plate_box[3], plate_box[0] : plate_box[2]]
+
+        if crop.size == 0:
+            self.plate_evidence["plate_crop"] = None
+            return None
+
+        filename = f"{camera}-{self.obj_data['id']}-plate.webp"
+        success, encoded = cv2.imencode(
+            ".webp",
+            crop,
+            get_image_quality_params("webp", self.camera_config.snapshots.quality),
+        )
+
+        if not success:
+            self.plate_evidence["plate_crop"] = None
+            return None
+
+        with open(os.path.join(CLIPS_DIR, filename), "wb") as p:
+            p.write(encoded.tobytes())
+
+        self.plate_evidence["plate_crop"] = filename
+        return filename
 
     def write_thumbnail_to_disk(self) -> None:
         if not self.camera_config.name:

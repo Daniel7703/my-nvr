@@ -59,7 +59,11 @@ from frigate.const import CLIPS_DIR
 from frigate.embeddings import EmbeddingsContext
 from frigate.models import Event, ReviewSegment, Timeline, Trigger
 from frigate.track.object_processing import TrackedObject
-from frigate.util.file import get_event_thumbnail_bytes, load_event_snapshot_image
+from frigate.util.file import (
+    delete_event_plate,
+    get_event_thumbnail_bytes,
+    load_event_snapshot_image,
+)
 from frigate.util.path import get_trigger_thumbnail_path, safe_join
 from frigate.util.time import get_dst_transitions, get_tz_modifiers
 
@@ -1690,6 +1694,10 @@ async def delete_single_event(event_id: str, request: Request) -> dict:
         ]
         for media in snapshot_paths:
             media.unlink(missing_ok=True)
+
+    # deletions are best effort; a missing or locked plate crop must not block
+    # removal of the event itself
+    delete_event_plate(event)
 
     event.delete_instance()
     Timeline.delete().where(Timeline.source_id == event_id).execute()

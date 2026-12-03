@@ -39,6 +39,7 @@ from frigate.const import (
     UPDATE_CAMERA_ACTIVITY,
     UPSERT_REVIEW_SEGMENT,
 )
+from frigate.events.plate_evidence import prepare_plate_evidence
 from frigate.events.types import EventStateEnum, EventTypeEnum
 from frigate.models import Event, ReviewSegment, Timeline
 from frigate.output.birdseye import get_canvas_shape
@@ -190,6 +191,7 @@ class TrackedObjectProcessor(threading.Thread):
             # write thumbnail to disk if it will be saved as an event
             if obj.has_snapshot or obj.has_clip:
                 obj.write_thumbnail_to_disk()
+                obj.write_plate_crop_to_disk()
 
             # write the snapshot to disk
             if obj.has_snapshot:
@@ -520,6 +522,90 @@ class TrackedObjectProcessor(threading.Thread):
                     f"No review segment found with event ID {event_id} when updating sub_label"
                 )
 
+    def set_plate_evidence(self, payload: dict[str, Any]) -> None:
+        """Replace the stable plate evidence for an event."""
+        event_id = payload.get("event_id")
+        camera = payload.get("camera")
+
+        if not event_id or camera not in self.camera_states:
+            return
+
+        plate = payload.get("recognized_license_plate")
+
+        if not plate:
+            return
+
+        score = payload.get("recognized_license_plate_score")
+        evidence = {
+            "recognized_license_plate": plate,
+            "recognized_license_plate_score": score,
+            "plate_frame_time": payload.get("plate_frame_time"),
+            "plate_box": payload.get("plate_box"),
+            "plate_source": None,
+            "plate_conflict": bool(payload.get("plate_conflict", False)),
+            "plate_variants": list(payload.get("plate_variants") or []),
+            "plate_crop": payload.get("plate_crop"),
+        }
+
+        tracked_obj: TrackedObject | None = None
+
+        for state in self.camera_states.values():
+            tracked_obj = state.tracked_objects.get(event_id)
+
+            if tracked_obj is not None:
+                break
+
+        if tracked_obj is not None:
+            tracked_obj.plate_evidence = evidence
+            tracked_obj.obj_data["recognized_license_plate"] = (plate, score)
+            tracked_obj.obj_data["recognized_license_plate_score"] = score
+            thumbnail = tracked_obj.thumbnail_data
+
+            if (
+                thumbnail is not None
+                and thumbnail.get("frame_time") == evidence["plate_frame_time"]
+            ):
+                thumbnail["plate_observation"] = dict(evidence)
+                thumbnail["plate_evidence"] = dict(evidence)
+                thumbnail["recognized_license_plate"] = (plate, score)
+                thumbnail["recognized_license_plate_score"] = score
+
+        camera_state = self.camera_states[camera]
+        width = camera_state.camera_config.detect.width
+        height = camera_state.camera_config.detect.height
+
+        if width is None or height is None:
+            return
+
+        try:
+            event: Event | None = Event.get(Event.id == event_id)
+        except DoesNotExist:
+            event = None
+
+        if event is None:
+            return
+
+        fields, rejection_reason = prepare_plate_evidence(
+            evidence,
+            width,
+            height,
+            event.data.get("snapshot_frame_time"),
+        )
+
+        if fields is None:
+            if rejection_reason:
+                logger.warning(
+                    "Rejecting incomplete plate evidence for event %s: %s",
+                    event_id,
+                    rejection_reason,
+                )
+            return
+
+        data = event.data
+        data.update(fields)
+        event.data = data
+        event.save()
+
     def set_object_attribute(
         self,
         event_id: str,
@@ -528,6 +614,13 @@ class TrackedObjectProcessor(threading.Thread):
         score: float | None,
     ) -> None:
         """Update attribute for given event id."""
+        if field_name == "recognized_license_plate":
+            logger.warning(
+                "Ignoring text-only license plate update for event %s",
+                event_id,
+            )
+            return
+
         tracked_obj: TrackedObject | None = None
 
         for state in self.camera_states.values():
@@ -864,6 +957,8 @@ class TrackedObjectProcessor(threading.Thread):
                 if topic.endswith(EventMetadataTypeEnum.attribute.value):
                     (event_id, field_name, field_value, score) = payload
                     self.set_object_attribute(event_id, field_name, field_value, score)
+                elif topic.endswith(EventMetadataTypeEnum.plate_evidence.value):
+                    self.set_plate_evidence(payload)
                 elif topic.endswith(EventMetadataTypeEnum.lpr_event_create.value):
                     self.create_lpr_event(payload)
                 elif topic.endswith(EventMetadataTypeEnum.save_lpr_snapshot.value):

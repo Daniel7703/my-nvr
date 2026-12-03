@@ -1,0 +1,111 @@
+{
+  "generated_at": "2026-12-03T23:10:00+08:00",
+  "benchmark": {
+    "name": "car-night-single-play",
+    "source_video": "debug/car-night.mp4",
+    "single_play_clip": "/tmp/opencode/car-night-benchmark-30s.mp4",
+    "content_duration_s": 10.08,
+    "first_pass_cutoff_epoch_s": 1796310255,
+    "detect_resolution": [852, 480],
+    "detect_fps": 5,
+    "enhancement": 8,
+    "note": "The camera restarted after the 30 s clip and produced replay duplicates; only the first pass is counted."
+  },
+  "metrics": {
+    "truth_plates": 3,
+    "canonical_events": 2,
+    "canonical_coverage": 2,
+    "truth_plate_hit_rate": 0.666667,
+    "event_plate_exact": 2,
+    "event_plate_exact_rate": 1.0,
+    "event_character_variants": 0,
+    "crop_present": 2,
+    "crop_present_rate": 1.0,
+    "snapshot_any_plate_detected": 2,
+    "snapshot_or_crop": 2,
+    "snapshot_or_crop_rate": 1.0,
+    "false_attachments": 0,
+    "reversed_boxes": 0,
+    "plate_pixel_width_min": 54,
+    "plate_pixel_width_max": 60,
+    "plate_pixel_height_min": 19,
+    "plate_pixel_height_max": 24
+  },
+  "events": [
+    {
+      "event_id": "1796310242.708739-9h194v",
+      "start_time": "2026-12-03T23:04:02.708739+08:00",
+      "end_time": "2026-12-03T23:04:07.660723+08:00",
+      "duration_s": 4.952,
+      "truth_plate": "浙J67LY9",
+      "recognized_license_plate": "浙J67LY9",
+      "recognized_license_plate_score": 0.9991160407662392,
+      "plate_source": "best_observation",
+      "plate_conflict": false,
+      "plate_frame_time": "2026-12-03T23:04:03.660467+08:00",
+      "snapshot_frame_time": "2026-12-03T23:04:02.708739+08:00",
+      "plate_box_normalized": [0.5352112676056338, 0.35208333333333336, 0.06338028169014084, 0.03958333333333333],
+      "plate_box_px": [456, 169, 54, 19],
+      "vehicle_box_px": [374, 109, 618, 356],
+      "plate_crop": "car-night-bench-1796310242.708739-9h194v-plate.webp",
+      "crop_visually_verified": true,
+      "snapshot_plate_visible": true,
+      "reversed_box": false
+    },
+    {
+      "event_id": "1796310242.900094-wv84cb",
+      "start_time": "2026-12-03T23:04:02.900094+08:00",
+      "end_time": "2026-12-03T23:04:13.710591+08:00",
+      "duration_s": 10.81,
+      "truth_plate": "浙J56FQ6",
+      "recognized_license_plate": "浙J56FQ6",
+      "recognized_license_plate_score": 0.9951670244336128,
+      "plate_source": "best_observation",
+      "plate_conflict": false,
+      "plate_frame_time": "2026-12-03T23:04:05.185805+08:00",
+      "snapshot_frame_time": "2026-12-03T23:04:03.660467+08:00",
+      "plate_box_normalized": [0.215962441314554, 0.4625, 0.07042253521126761, 0.05],
+      "plate_box_px": [184, 222, 60, 24],
+      "vehicle_box_px": [76, 57, 329, 278],
+      "plate_crop": "car-night-bench-1796310242.900094-wv84cb-plate.webp",
+      "crop_visually_verified": true,
+      "snapshot_plate_visible": true,
+      "reversed_box": false
+    }
+  ],
+  "misses": [
+    {
+      "plate": "浙JDT1337",
+      "visible_start_s": 7.3,
+      "visible_end_s": 8.8,
+      "kind": "no_canonical_event",
+      "detail": "The yellow taxi plate is visible around 7.3-8.8 s and is clear in the 7.5 s frame, but no separate canonical event was produced. It occurs immediately after the montage scene cut and next to the stationary J56FQ6 track; event merging and the short visibility window are the likely causes. Automatic event splitting is out of scope for this change."
+    }
+  ],
+  "scenario_coverage": {
+    "stopped_vehicles": "J56FQ6 remains stationary in both montage scenes and is recognized from the stationary track.",
+    "dense_traffic": "The first scene contains the white J56FQ6, the black J67LY9, a parked truck, motorcycles and roadside vehicles.",
+    "plate_occlusion": "Rain, reflections and the short taxi visibility window partially obscure plates; the taxi plate is not associated with an event.",
+    "backlight": "The taxi scene has strong headlights and wet-road reflections; the J56FQ6 and J67LY9 plates remain readable in their events.",
+    "night_motion_blur": "Moving vehicles, rain streaks and reflections are present; both recognized event crops are visually sharp enough to verify the plate text."
+  },
+  "daytime_reference": {
+    "benchmark": "car1-single-play",
+    "result_file": "../car1/post-change.json",
+    "detect_resolution": [852, 480],
+    "detect_fps": 5,
+    "enhancement": 8,
+    "canonical_events": 7,
+    "truth_plate_coverage": "7/8",
+    "event_plate_exact": "7/7",
+    "false_attachments": 0,
+    "reversed_boxes": 0,
+    "note": "Daytime result is the existing car1 single-play benchmark. car1 and car-night are local recorded clips, not live RTSP traffic cameras."
+  },
+  "limitations": [
+    "The nighttime sample is a 10.08 s local recording from debug/car-night.mp4, not a live camera stream; the user explicitly directed using car-night as the nighttime video.",
+    "Truth-plate coverage is 2/3 because the yellow taxi 浙JDT1337 has no canonical event; event-level recognition is 2/2 exact for the events that were produced.",
+    "Both clean snapshots contain two visible plates (J56FQ6 and J67LY9); the per-event plate crop is the unambiguous evidence for the event plate.",
+    "The 5 fps detect rate and short taxi visibility window limit fast-moving plate capture; automatic event splitting is out of scope."
+  ]
+}

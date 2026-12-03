@@ -3285,8 +3285,18 @@ paths:
       description: |-
         **Access:** Admin role required.
 
-        Start an asynchronous media sync job to find and (optionally) remove orphaned media files.
-            Returns 202 with job details when queued, or 409 if a job is already running.
+        Start an asynchronous media sync job for the selected media types.
+
+            By default the job only finds and optionally removes orphaned media files. Set
+            `reset=true` to permanently delete all selected media files and their database
+            references, skipping orphan detection and the 50% safety threshold. Reset mode
+            requires `dry_run`, `force`, and `verbose` to be explicitly false; any true
+            value returns 422. Recordings and review records are deleted even while active,
+            and recording reset clears `Event.has_clip`; only exports still in progress are
+            skipped.
+
+            Returns 202 with job details when queued, 409 if a job is already running, or
+            422 when reset mode is combined with an incompatible option.
       operationId: sync_media_media_sync_post
       requestBody:
         required: true
@@ -3300,6 +3310,22 @@ paths:
           content:
             application/json:
               schema: {}
+        '202':
+          description: Media sync job queued
+          content:
+            application/json:
+              example:
+                job:
+                  job_type: media_sync
+                  status: queued
+                  id: a1b2c3d4e5f6
+        '409':
+          description: A media sync job is already running
+          content:
+            application/json:
+              example:
+                error: A media sync job is already running
+                current_job_id: a1b2c3d4e5f6
         '422':
           description: Validation Error
           content:
@@ -7687,6 +7713,87 @@ paths:
       security:
         - frigateUserAuth: []
       x-required-role: camera
+  /events/{event_id}/plate.jpg:
+    get:
+      tags:
+        - Media
+      summary: Event Plate
+      description: |-
+        **Access:** Authenticated user with access to the referenced camera.
+
+        Returns the saved license plate crop for the specified event.
+      operationId: event_plate_events__event_id__plate_jpg_get
+      parameters:
+        - name: event_id
+          in: path
+          required: true
+          schema:
+            type: string
+            title: Event Id
+        - name: download
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: boolean
+              - type: 'null'
+            default: false
+            title: Download
+        - name: timestamp
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: integer
+              - type: 'null'
+            title: Timestamp
+        - name: bbox
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: integer
+              - type: 'null'
+            title: Bbox
+        - name: crop
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: integer
+              - type: 'null'
+            title: Crop
+        - name: height
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: integer
+              - type: 'null'
+            title: Height
+        - name: quality
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: integer
+              - type: 'null'
+            title: Quality
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateUserAuth: []
+      x-required-role: camera
   /events/{event_id}/thumbnail.{extension}:
     get:
       tags:
@@ -10616,6 +10723,11 @@ components:
           type: boolean
           title: Verbose
           description: If True, write full orphan file list to disk
+          default: false
+        reset:
+          type: boolean
+          title: Reset
+          description: Delete selected media files and database references
           default: false
       type: object
       title: MediaSyncBody

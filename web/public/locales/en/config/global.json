@@ -1375,11 +1375,11 @@
     },
     "min_plate_length": {
       "label": "Min plate length",
-      "description": "Minimum number of characters a recognized plate must contain to be considered valid."
+      "description": "Minimum number of characters a recognized plate must contain to be considered valid. This is a length check only and does not replace format validation."
     },
     "format": {
       "label": "Plate format regex",
-      "description": "Optional regex to validate recognized plate strings against an expected format."
+      "description": "Optional regex to validate normalized recognized plate strings against an expected format. A camera-level format overrides this value."
     },
     "match_distance": {
       "label": "Match distance",

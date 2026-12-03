@@ -27,10 +27,11 @@ from frigate.config import FrigateConfig
 from frigate.config.classification import LicensePlateRecognitionConfig
 from frigate.const import CLIPS_DIR, MODEL_CACHE_DIR
 from frigate.data_processing.common.license_plate.model import LicensePlateModelRunner
+from frigate.data_processing.common.license_plate.normalize import normalize_plate_text
 from frigate.embeddings.onnx.lpr_embedding import LPR_EMBEDDING_SIZE
 from frigate.types import TrackedObjectUpdateTypesEnum
 from frigate.util.builtin import EventsPerSecond, InferenceSpeed
-from frigate.util.image import area
+from frigate.util.image import area, get_image_quality_params
 
 from ...types import DataProcessorMetrics
 
@@ -217,6 +218,86 @@ class LicensePlateProcessingMixin:
 
         return self.ctc_decoder(outputs)
 
+    def _apply_plate_replace_rules(self, camera: str, plate: str) -> str:
+        """Apply configured replacement rules to a raw OCR plate string."""
+        if not self.lpr_config.replace_rules:
+            return plate
+
+        for rule in self.lpr_config.replace_rules:
+            pattern = getattr(rule, "pattern", "")
+            replacement = getattr(rule, "replacement", "")
+
+            if not pattern:
+                continue
+
+            try:
+                plate = re.sub(pattern, replacement, plate)
+            except re.error as err:
+                logger.warning(
+                    f"{camera}: Invalid regex in replace_rules '{pattern}': {err}"
+                )
+                continue
+
+            logger.debug(
+                f"{camera}: Processing replace rule: '{pattern}' -> '{replacement}', result: '{plate}'"
+            )
+
+        return plate
+
+    def _save_debug_plate_crops(
+        self,
+        camera: str,
+        id: str,
+        debug_frame_id: int,
+        group_indices: list[int],
+        images: list[np.ndarray],
+    ) -> None:
+        """Save raw and enhanced OCR inputs for LPR troubleshooting."""
+        if not self.config.lpr.debug_save_plates:
+            return
+
+        output_dir = os.path.join(CLIPS_DIR, f"lpr/{camera}/{id}")
+        Path(output_dir).mkdir(parents=True, exist_ok=True)
+        logger.debug(f"{camera}: Saving raw and OCR debug plates for event {id}")
+
+        for index, image in zip(group_indices, images):
+            prefix = os.path.join(output_dir, f"{debug_frame_id}_{index + 1}")
+            cv2.imwrite(f"{prefix}_raw.jpg", image)
+            ocr_image = self._enhance_recognition_image(camera, image)
+            cv2.imwrite(f"{prefix}_ocr.jpg", ocr_image)
+
+    def _save_plate_crop_image(
+        self, camera: str, event_id: str, image: np.ndarray
+    ) -> str | None:
+        """Save the raw plate crop for the event's best observation."""
+        camera_config = self.config.cameras.get(camera)
+        snapshots = getattr(camera_config, "snapshots", None)
+        quality = getattr(snapshots, "quality", None)
+        success, encoded = cv2.imencode(
+            ".webp", image, get_image_quality_params("webp", quality)
+        )
+
+        if not success:
+            return None
+
+        filename = f"{camera}-{event_id}-plate.webp"
+        path = os.path.join(CLIPS_DIR, filename)
+        temp_path = f"{path}.tmp"
+
+        try:
+            with open(temp_path, "wb") as output:
+                output.write(encoded.tobytes())
+            os.replace(temp_path, path)
+        except OSError as err:
+            logger.warning("Failed to save plate crop %s: %s", path, err)
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
+            return None
+
+        return filename
+
     def _process_license_plate(
         self, camera: str, id: str, image: np.ndarray, debug_frame_id: int
     ) -> tuple[list[str], list[list[float]], list[int]]:
@@ -343,18 +424,13 @@ class LicensePlateProcessingMixin:
                     )
 
             if self.config.lpr.debug_save_plates:
-                logger.debug(f"{camera}: Saving plates for event {id}")
-                Path(os.path.join(CLIPS_DIR, f"lpr/{camera}/{id}")).mkdir(
-                    parents=True, exist_ok=True
+                self._save_debug_plate_crops(
+                    camera,
+                    id,
+                    debug_frame_id,
+                    group_indices,
+                    group_plate_images,
                 )
-                for i, img in enumerate(group_plate_images):
-                    cv2.imwrite(
-                        os.path.join(
-                            CLIPS_DIR,
-                            f"lpr/{camera}/{id}/{debug_frame_id}_{group_indices[i] + 1}.jpg",
-                        ),
-                        img,
-                    )
 
             # Recognize text in each cropped image
             results, confidences = self._recognize(camera, group_plate_images)
@@ -395,24 +471,23 @@ class LicensePlateProcessingMixin:
                 conf for conf_list in qualifying_confidences for conf in conf_list
             ]
 
-            # Apply replace rules to combined_plate if configured
+            # Apply replace rules before normalization so configured cleanup
+            # patterns see the raw OCR output.
             original_combined = combined_plate
-            if self.lpr_config.replace_rules:
-                for rule in self.lpr_config.replace_rules:
-                    try:
-                        pattern = getattr(rule, "pattern", "")
-                        replacement = getattr(rule, "replacement", "")
-                        if pattern:
-                            combined_plate = re.sub(
-                                pattern, replacement, combined_plate
-                            )
-                            logger.debug(
-                                f"{camera}: Processing replace rule: '{pattern}' -> '{replacement}', result: '{combined_plate}'"
-                            )
-                    except re.error as e:
-                        logger.warning(
-                            f"{camera}: Invalid regex in replace_rules '{pattern}': {e}"
-                        )
+            combined_plate = self._apply_plate_replace_rules(camera, combined_plate)
+            normalized_combined = normalize_plate_text(combined_plate)
+
+            logger.debug(
+                f"{camera}: raw_plate='{original_combined}' "
+                f"normalized_plate='{normalized_combined}'"
+            )
+
+            if normalized_combined != combined_plate:
+                logger.debug(
+                    f"{camera}: Normalized plate '{combined_plate}' -> '{normalized_combined}'"
+                )
+
+            combined_plate = normalized_combined
 
             if combined_plate != original_combined:
                 logger.debug(
@@ -911,28 +986,9 @@ class LicensePlateProcessingMixin:
 
         return images, results  # type: ignore[return-value]
 
-    def _preprocess_recognition_image(
-        self, camera: str, image: np.ndarray, max_wh_ratio: float
-    ) -> np.ndarray:
-        """
-        Preprocess an image for recognition by dynamically adjusting its width.
-
-        This method adjusts the width of the image based on the maximum width-to-height ratio
-        while keeping the height fixed at 48 pixels. The image is then normalized and padded
-        to fit the required input dimensions for recognition.
-
-        Args:
-            image (np.ndarray): Input image to preprocess.
-            max_wh_ratio (float): Maximum width-to-height ratio for resizing.
-
-        Returns:
-            np.ndarray: Preprocessed and padded image.
-        """
-        # fixed height of 48, dynamic width based on ratio
-        input_shape = [3, 48, 320]
-        input_h, input_w = input_shape[1], input_shape[2]
-
-        assert image.shape[2] == input_shape[0], "Unexpected number of image channels."
+    def _enhance_recognition_image(self, camera: str, image: np.ndarray) -> np.ndarray:
+        """Apply configured enhancement and return a 3-channel OCR image."""
+        assert image.shape[2] == 3, "Unexpected number of image channels."
 
         # convert to grayscale
         if image.shape[2] == 3:
@@ -962,8 +1018,8 @@ class LicensePlateProcessingMixin:
                 f"{camera}: Enhancing contrast for recognition image (level: {self.config.cameras[camera].lpr.enhancement})"
             )
             grid_size = (
-                max(4, input_w // 40),
-                max(4, input_h // 40),
+                max(4, 320 // 40),
+                max(4, 48 // 40),
             )
             clahe = cv2.createCLAHE(
                 clipLimit=2 if self.config.cameras[camera].lpr.enhancement > 5 else 1.5,
@@ -974,7 +1030,32 @@ class LicensePlateProcessingMixin:
             enhanced = processed
 
         # Convert back to 3-channel for model compatibility
-        image = cv2.cvtColor(enhanced, cv2.COLOR_GRAY2RGB)
+        return cv2.cvtColor(enhanced, cv2.COLOR_GRAY2RGB)
+
+    def _preprocess_recognition_image(
+        self, camera: str, image: np.ndarray, max_wh_ratio: float
+    ) -> np.ndarray:
+        """
+        Preprocess an image for recognition by dynamically adjusting its width.
+
+        This method adjusts the width of the image based on the maximum width-to-height ratio
+        while keeping the height fixed at 48 pixels. The image is then normalized and padded
+        to fit the required input dimensions for recognition.
+
+        Args:
+            image (np.ndarray): Input image to preprocess.
+            max_wh_ratio (float): Maximum width-to-height ratio for resizing.
+
+        Returns:
+            np.ndarray: Preprocessed and padded image.
+        """
+        # fixed height of 48, dynamic width based on ratio
+        input_shape = [3, 48, 320]
+        input_h, input_w = input_shape[1], input_shape[2]
+
+        assert image.shape[2] == input_shape[0], "Unexpected number of image channels."
+
+        image = self._enhance_recognition_image(camera, image)
 
         # dynamically adjust input width based on max_wh_ratio
         input_w = int(input_h * max_wh_ratio)
@@ -1063,71 +1144,118 @@ class LicensePlateProcessingMixin:
 
         Return the dimensions of the detected plate as [x1, y1, x2, y2].
         """
-        try:
-            predictions = self.model_runner.yolov9_detection_model(input)  # type: ignore[arg-type]
-        except Exception as e:
-            logger.warning(f"Error running YOLOv9 license plate detection model: {e}")
+        candidates = self._detect_license_plate_candidates(camera, input)
+
+        if not candidates:
             return None
 
-        confidence_threshold = self.lpr_config.detection_threshold
+        top_box, _ = max(candidates, key=lambda candidate: candidate[1])
 
-        top_score = -1
-        top_box = None
+        # expand box by 5% to help with OCR
+        expansion = (top_box[2] - top_box[0]) * 0.05, (top_box[3] - top_box[1]) * 0.05
 
-        img_h, img_w = input.shape[0], input.shape[1]
+        expanded_box = np.array(
+            [
+                top_box[0] - expansion[0],
+                top_box[1] - expansion[1],
+                top_box[2] + expansion[0],
+                top_box[3] + expansion[1],
+            ]
+        ).clip(0, [input.shape[1], input.shape[0]] * 2)
 
-        # Calculate resized dimensions and padding based on _preprocess_inputs
-        if img_w > img_h:
-            resized_h = int(((img_h / img_w) * LPR_EMBEDDING_SIZE) // 4 * 4)
-            resized_w = LPR_EMBEDDING_SIZE
-            x_offset = (LPR_EMBEDDING_SIZE - resized_w) // 2
-            y_offset = (LPR_EMBEDDING_SIZE - resized_h) // 2
-            scale_x = img_w / resized_w
-            scale_y = img_h / resized_h
-        else:
-            resized_w = int(((img_w / img_h) * LPR_EMBEDDING_SIZE) // 4 * 4)
-            resized_h = LPR_EMBEDDING_SIZE
-            x_offset = (LPR_EMBEDDING_SIZE - resized_w) // 2
-            y_offset = (LPR_EMBEDDING_SIZE - resized_h) // 2
-            scale_x = img_w / resized_w
-            scale_y = img_h / resized_h
+        return tuple(int(x) for x in expanded_box)  # type: ignore[return-value]
 
-        # Loop over predictions
-        for prediction in predictions:
-            score = prediction[6]
-            if score >= confidence_threshold:
-                bbox = prediction[1:5]
-                # Adjust for padding and scale to original image
-                bbox[0] = (bbox[0] - x_offset) * scale_x
-                bbox[1] = (bbox[1] - y_offset) * scale_y
-                bbox[2] = (bbox[2] - x_offset) * scale_x
-                bbox[3] = (bbox[3] - y_offset) * scale_y
+    @staticmethod
+    def _is_regex_known_plate(plate: str) -> bool:
+        """Return True when a known plate entry contains regex syntax."""
+        return any(char in r".^$*+?{}[]\|()" for char in plate)
 
-                if score > top_score:
-                    top_score = score
-                    top_box = bbox
+    def _get_known_plate_match(self, plate: str) -> tuple[str, str | None] | None:
+        """Return the matching known plate label and optional literal text.
 
-        # Return the top scoring bounding box if found
-        if top_box is not None:
-            # expand box by 5% to help with OCR
-            expansion = (top_box[2:] - top_box[:2]) * 0.05
+        Literal entries are matched with match_distance and return the configured
+        literal so the event plate can be canonicalized. Regex entries only
+        return the label because they have no single canonical plate text.
+        """
+        known_plates = self.lpr_config.known_plates
 
-            # Expand box
-            expanded_box = np.array(
-                [
-                    top_box[0] - expansion[0],  # x1
-                    top_box[1] - expansion[1],  # y1
-                    top_box[2] + expansion[0],  # x2
-                    top_box[3] + expansion[1],  # y2
-                ]
-            ).clip(0, [input.shape[1], input.shape[0]] * 2)
+        if not known_plates:
+            return None
 
-            return tuple(int(x) for x in expanded_box)  # type: ignore[return-value]
-        else:
-            return None  # No detection above the threshold
+        normalized_plate = normalize_plate_text(plate)
+
+        if not normalized_plate:
+            return None
+
+        for label, plates_list in known_plates.items():
+            for known_plate in plates_list:
+                if self._is_regex_known_plate(known_plate):
+                    try:
+                        if re.fullmatch(known_plate, normalized_plate):
+                            return label, None
+                    except re.error:
+                        logger.error(
+                            "Invalid regex in known plates configuration: %s",
+                            known_plate,
+                        )
+                        continue
+
+                    continue
+
+                normalized_known_plate = normalize_plate_text(known_plate)
+
+                if not normalized_known_plate:
+                    continue
+
+                if (
+                    normalized_plate == normalized_known_plate
+                    or Levenshtein.distance(normalized_known_plate, normalized_plate)
+                    <= self.lpr_config.match_distance
+                ):
+                    return label, known_plate
+
+        return None
+
+    def _matches_known_plate(self, plate: str) -> bool:
+        """Return True when a plate matches a configured known plate."""
+        return self._get_known_plate_match(plate) is not None
+
+    def _normalize_known_plate(self, plate: str) -> str:
+        """Return the configured literal for a known plate match."""
+        match = self._get_known_plate_match(plate)
+
+        if match is not None and match[1] is not None:
+            return match[1]
+
+        return plate
+
+    def _is_truncated_variant(self, plate: str, variants: list[dict]) -> bool:
+        """Return True when another variant contains this plate as a truncation."""
+        normalized_plate = normalize_plate_text(plate)
+
+        for variant in variants:
+            other = normalize_plate_text(variant["plate"])
+
+            if len(other) <= len(normalized_plate):
+                continue
+
+            # A shorter reading that is a strict prefix or suffix of a longer
+            # reading is almost always the same plate with characters cut off.
+            if other.startswith(normalized_plate) or other.endswith(normalized_plate):
+                return True
+
+            # A single inserted character is also a truncation variant, for
+            # example 京87802 vs 京L87802.
+            if (
+                len(other) - len(normalized_plate) == 1
+                and Levenshtein.distance(normalized_plate, other) == 1
+            ):
+                return True
+
+        return False
 
     def _get_cluster_rep(
-        self, plates: list[dict]
+        self, camera: str, plates: list[dict]
     ) -> tuple[str, float, list[float], int]:
         """
         Cluster plate variants and select the representative from the best cluster.
@@ -1137,17 +1265,31 @@ class LicensePlateProcessingMixin:
 
         if len(plates) == 1:
             p = plates[0]
-            return p["plate"], p["conf"], p["char_confidences"], p["area"]
+            return (
+                normalize_plate_text(p["plate"]),
+                p["conf"],
+                p["char_confidences"],
+                p["area"],
+            )
 
-        # Log initial variants
-        logger.debug(f"Clustering {len(plates)} plate variants:")
-        for i, p in enumerate(plates):
+        # Normalize every variant up front so separators and full-width
+        # characters cannot split the same plate into separate clusters.
+        normalized_plates = [
+            {
+                **p,
+                "plate": normalize_plate_text(p["plate"]),
+            }
+            for p in plates
+        ]
+
+        logger.debug(f"Clustering {len(normalized_plates)} plate variants:")
+        for i, p in enumerate(normalized_plates):
             logger.debug(
                 f"  Variant {i + 1}: '{p['plate']}' (conf: {p['conf']:.3f}, area: {p['area']})"
             )
 
         clusters: list[list[dict[str, Any]]] = []
-        for i, plate in enumerate(plates):
+        for i, plate in enumerate(normalized_plates):
             merged = False
             for j, cluster in enumerate(clusters):
                 sims = [
@@ -1171,32 +1313,94 @@ class LicensePlateProcessingMixin:
         if not clusters:
             return "", 0.0, [], 0
 
-        # Log cluster summaries
+        # Aggregate support for each normalized plate across all variants.
+        stats: dict[str, dict[str, Any]] = {}
+        for variant in normalized_plates:
+            plate_text = variant["plate"]
+            stat = stats.setdefault(
+                plate_text,
+                {
+                    "support_count": 0,
+                    "conf_sum": 0.0,
+                    "area_sum": 0,
+                    "first_seen": variant["timestamp"],
+                    "best": variant,
+                },
+            )
+            stat["support_count"] += 1
+            stat["conf_sum"] += variant["conf"]
+            stat["area_sum"] += variant["area"]
+            stat["first_seen"] = min(stat["first_seen"], variant["timestamp"])
+
+            if variant["conf"] > stat["best"]["conf"]:
+                stat["best"] = variant
+
+        def rank_key(variant: dict[str, Any]) -> tuple:
+            plate_text = variant["plate"]
+            stat = stats[plate_text]
+            support_count = stat["support_count"]
+            mean_conf = stat["conf_sum"] / support_count
+            mean_area = stat["area_sum"] / support_count
+
+            return (
+                self._get_plate_filter_reason(camera, plate_text) is None,
+                self._matches_known_plate(plate_text),
+                not self._is_truncated_variant(plate_text, normalized_plates),
+                len(plate_text),
+                support_count,
+                mean_conf,
+                mean_area,
+                -stat["first_seen"],
+            )
+
+        def selection_reason(variant: dict[str, Any]) -> str:
+            plate_text = variant["plate"]
+            stat = stats[plate_text]
+            support_count = stat["support_count"]
+            mean_conf = stat["conf_sum"] / support_count
+            mean_area = stat["area_sum"] / support_count
+
+            return ",".join(
+                (
+                    "format_valid"
+                    if self._get_plate_filter_reason(camera, plate_text) is None
+                    else "format_invalid",
+                    "known_plate"
+                    if self._matches_known_plate(plate_text)
+                    else "unknown_plate",
+                    "not_truncated"
+                    if not self._is_truncated_variant(plate_text, normalized_plates)
+                    else "truncated",
+                    f"length={len(plate_text)}",
+                    f"support={support_count}",
+                    f"mean_confidence={mean_conf:.3f}",
+                    f"mean_area={mean_area:.0f}",
+                )
+            )
+
+        # Log cluster summaries.
         for j, cluster in enumerate(clusters):
             cluster_size = len(cluster)
             max_conf = max(v["conf"] for v in cluster)
-            sample_variants = [v["plate"] for v in cluster[:3]]  # First 3 for brevity
+            sample_variants = [v["plate"] for v in cluster[:3]]
             logger.debug(
                 f"  Cluster {j + 1}: size {cluster_size}, max conf {max_conf:.3f}, variants: {sample_variants}{'...' if cluster_size > 3 else ''}"
             )
 
-        # Best cluster: largest size, tiebroken by max conf
-        def cluster_score(c: list[dict[str, Any]]) -> tuple[int, float]:
-            return (len(c), max(v["conf"] for v in c))
+        # Pick the best member in each cluster, then the best cluster member
+        # overall. Cluster size is represented by support_count in rank_key,
+        # so a larger cluster of truncated readings cannot beat a complete one.
+        cluster_reps = [max(cluster, key=rank_key) for cluster in clusters]
+        rep = max(cluster_reps, key=rank_key)
+        rep_stat = stats[rep["plate"]]
 
-        best_cluster_idx = max(
-            range(len(clusters)), key=lambda j: cluster_score(clusters[j])
-        )
-        best_cluster = clusters[best_cluster_idx]
-        best_size, best_max_conf = cluster_score(best_cluster)
         logger.debug(
-            f"  Selected best cluster {best_cluster_idx + 1}: size {best_size}, max conf {best_max_conf:.3f}"
+            f"  Selected rep: '{rep['plate']}' (conf: {rep['conf']:.3f}, "
+            f"support: {rep_stat['support_count']})"
         )
-
-        # Rep: highest conf in best cluster
-        rep = max(best_cluster, key=lambda v: v["conf"])
         logger.debug(
-            f"  Selected rep from best cluster: '{rep['plate']}' (conf: {rep['conf']:.3f})"
+            f"  selected_plate='{rep['plate']}' "
+            f"selection_reason={selection_reason(rep)}"
         )
         logger.debug(
             f"  Final clustered plate: '{rep['plate']}' (conf: {rep['conf']:.3f})"
@@ -1204,27 +1408,561 @@ class LicensePlateProcessingMixin:
 
         return rep["plate"], rep["conf"], rep["char_confidences"], rep["area"]
 
+    def _build_plate_variants(self, plates: list[dict]) -> list[dict[str, Any]]:
+        """Build a bounded debug list of normalized plate variants."""
+        if not self.config.lpr.debug_save_plates:
+            return []
+
+        variants: dict[str, dict[str, Any]] = {}
+
+        for variant in plates:
+            normalized = normalize_plate_text(variant["plate"])
+
+            if not normalized:
+                continue
+
+            entry = variants.setdefault(
+                normalized,
+                {
+                    "raw_plate": variant["plate"],
+                    "normalized_plate": normalized,
+                    "confidence": variant["conf"],
+                    "support_count": 0,
+                },
+            )
+            entry["support_count"] += 1
+
+            if variant["conf"] > entry["confidence"]:
+                entry["confidence"] = variant["conf"]
+                entry["raw_plate"] = variant["plate"]
+
+        return sorted(
+            variants.values(),
+            key=lambda entry: (entry["support_count"], entry["confidence"]),
+            reverse=True,
+        )[:8]
+
+    @staticmethod
+    def _select_best_plate_observation(
+        observations: list[dict[str, Any]], plate: str
+    ) -> dict[str, Any] | None:
+        """Choose a complete observation that supports the canonical plate."""
+        candidates = [
+            observation
+            for observation in observations
+            if observation.get("plate") == plate
+            and observation.get("plate_frame_time") is not None
+            and observation.get("plate_box") is not None
+        ]
+
+        if not candidates:
+            return None
+
+        return max(
+            candidates,
+            key=lambda observation: (
+                1 if not observation.get("edge_clipped", False) else 0,
+                observation.get("score", 0.0),
+                observation.get("area", 0),
+                observation.get("plate_frame_time", 0.0),
+            ),
+        )
+
+    def _get_plate_support(self, plate: str, plates: list[dict]) -> int:
+        """Count variants that normalize to the same plate text."""
+        normalized_plate = normalize_plate_text(plate)
+        return sum(
+            1
+            for variant in plates
+            if normalize_plate_text(variant["plate"]) == normalized_plate
+        )
+
+    def _apply_plate_canonical(
+        self, camera: str, state: dict[str, Any], plates: list[dict]
+    ) -> tuple[str, float, list[float], int]:
+        """Lock a complete event plate and ignore later conflicting vehicles."""
+        state["plate_variants"] = self._build_plate_variants(plates)
+        canonical = state.get("plate_canonical")
+
+        if canonical is None:
+            rep_plate, rep_conf, rep_char_confs, rep_area = self._get_cluster_rep(
+                camera, plates
+            )
+            normalized_rep = normalize_plate_text(rep_plate)
+            support = self._get_plate_support(normalized_rep, plates)
+            display_rep = self._normalize_known_plate(rep_plate)
+            normalized_display_rep = normalize_plate_text(display_rep)
+            is_complete = self._get_plate_filter_reason(
+                camera, normalized_display_rep
+            ) is None and not self._is_truncated_variant(normalized_rep, plates)
+
+            if display_rep != rep_plate:
+                logger.debug(
+                    f"{camera}: Normalized known plate '{rep_plate}' to literal '{display_rep}'"
+                )
+
+            if support >= 2 and is_complete:
+                state["plate_canonical"] = display_rep
+                state["plate_canonical_support"] = support
+                state["plate_canonical_conf"] = rep_conf
+                state["plate_canonical_char_confidences"] = rep_char_confs
+                state["plate_canonical_area"] = rep_area
+                state["plate_canonical_first_seen"] = min(
+                    variant["timestamp"]
+                    for variant in plates
+                    if normalize_plate_text(variant["plate"]) == normalized_rep
+                )
+                state["plate_canonical_processed"] = len(plates)
+                logger.debug(
+                    f"{camera}: Locked event plate '{display_rep}' after {support} supports"
+                )
+
+            return display_rep, rep_conf, rep_char_confs, rep_area
+
+        processed = min(state.get("plate_canonical_processed", 0), len(plates))
+        conflict_plates = state.setdefault("plate_conflict_plates", [])
+        conflict_streak = state.get("plate_conflict_streak", 0)
+        normalized_canonical = normalize_plate_text(canonical)
+
+        for variant in plates[processed:]:
+            variant_plate = normalize_plate_text(variant["plate"])
+
+            if not variant_plate:
+                continue
+
+            if Levenshtein.distance(variant_plate, normalized_canonical) > 2:
+                conflict_streak += 1
+
+                if variant_plate not in conflict_plates:
+                    conflict_plates.append(variant_plate)
+                    del conflict_plates[:-5]
+
+                logger.debug(
+                    f"{camera}: Plate '{variant_plate}' conflicts with locked plate "
+                    f"'{canonical}' (streak: {conflict_streak})"
+                )
+            else:
+                conflict_streak = 0
+
+        state["plate_conflict_streak"] = conflict_streak
+        state["plate_canonical_processed"] = len(plates)
+
+        if conflict_streak >= 2:
+            state["plate_conflict"] = True
+
+        state["plate_canonical_support"] = max(
+            state.get("plate_canonical_support", 0),
+            self._get_plate_support(canonical, plates),
+        )
+
+        return (
+            canonical,
+            state["plate_canonical_conf"],
+            state["plate_canonical_char_confidences"],
+            state["plate_canonical_area"],
+        )
+
+    def _get_plate_format(self, camera: str) -> str | None:
+        """Return the camera-specific plate format, falling back to global."""
+        camera_config = self.config.cameras.get(camera)
+        camera_format = camera_config.lpr.format if camera_config else None
+        return camera_format or self.lpr_config.format
+
+    def _get_plate_filter_reason(self, camera: str, plate: str) -> str | None:
+        """Return why a plate fails validation, or None when it is valid."""
+        normalized_plate = normalize_plate_text(plate)
+
+        if normalized_plate != plate:
+            logger.debug(
+                f"{camera}: Normalized plate '{plate}' -> '{normalized_plate}'"
+            )
+
+        plate = normalized_plate
+
+        if len(plate) < self.lpr_config.min_plate_length:
+            return "length"
+
+        plate_format = self._get_plate_format(camera)
+
+        if plate_format:
+            try:
+                if not re.fullmatch(plate_format, plate):
+                    return "format"
+            except re.error as err:
+                logger.error(
+                    f"{camera}: Invalid regex in LPR format configuration: {err}"
+                )
+                return "format"
+
+        return None
+
     def _passes_plate_filters(self, camera: str, plate: str) -> bool:
         """Check a plate against the configured length and format filters."""
-        if len(plate) < self.lpr_config.min_plate_length:
+        reason = self._get_plate_filter_reason(camera, plate)
+
+        if reason is not None:
             logger.debug(
-                f"{camera}: Filtered out plate '{plate}' due to length ({len(plate)} < {self.lpr_config.min_plate_length})"
+                f"{camera}: Filtered out plate '{plate}' due to {reason} filter"
             )
             return False
 
-        if self.lpr_config.format:
-            try:
-                if not re.fullmatch(self.lpr_config.format, plate):
-                    logger.debug(
-                        f"{camera}: Filtered out plate '{plate}' due to format mismatch"
-                    )
-                    return False
-            except re.error:
-                logger.error(
-                    f"{camera}: Invalid regex in LPR format configuration: {self.lpr_config.format}"
+        return True
+
+    @staticmethod
+    def _map_plate_box_to_frame(
+        plate_box: tuple[int, int, int, int],
+        crop_box: tuple[int, int, int, int],
+        scale: float,
+    ) -> tuple[int, int, int, int]:
+        """Map a plate box from a scaled crop back to frame coordinates."""
+        left, top = crop_box[0], crop_box[1]
+        return (
+            int(round(left + plate_box[0] / scale)),
+            int(round(top + plate_box[1] / scale)),
+            int(round(left + plate_box[2] / scale)),
+            int(round(top + plate_box[3] / scale)),
+        )
+
+    @staticmethod
+    def _box_intersection_ratio(
+        box: tuple[float, float, float, float],
+        container: tuple[float, float, float, float],
+    ) -> float:
+        """Return the fraction of box area that lies inside container."""
+        box_width = max(0.0, box[2] - box[0])
+        box_height = max(0.0, box[3] - box[1])
+        box_area = box_width * box_height
+
+        if box_area <= 0:
+            return 0.0
+
+        overlap_width = max(0.0, min(box[2], container[2]) - max(box[0], container[0]))
+        overlap_height = max(0.0, min(box[3], container[3]) - max(box[1], container[1]))
+        return (overlap_width * overlap_height) / box_area
+
+    @staticmethod
+    def _is_edge_clipped(
+        box: tuple[int, int, int, int],
+        shape: tuple[int, ...],
+        margin: int = 2,
+    ) -> bool:
+        """Return True when a box touches or nearly touches a crop edge."""
+        height, width = shape[0], shape[1]
+        return (
+            box[0] <= margin
+            or box[1] <= margin
+            or box[2] >= width - margin
+            or box[3] >= height - margin
+        )
+
+    @staticmethod
+    def _expand_car_box(
+        car_box: tuple[int, int, int, int],
+        frame_shape: tuple[int, ...],
+    ) -> tuple[int, int, int, int]:
+        """Expand a car box to include surrounding context."""
+        left, top, right, bottom = [float(value) for value in car_box]
+        width = right - left
+        height = bottom - top
+        frame_height, frame_width = frame_shape[0], frame_shape[1]
+
+        return (
+            int(max(0, left - width * 0.20)),
+            int(max(0, top - height * 0.15)),
+            int(min(frame_width, right + width * 0.20)),
+            int(min(frame_height, bottom + height * 0.15)),
+        )
+
+    def _motion_ratio_in_box(
+        self, camera: str, box: tuple[int, int, int, int]
+    ) -> float:
+        """Return the fraction of motion pixels inside a box."""
+        mask = getattr(self.config.cameras[camera].motion, "rasterized_mask", None)
+
+        if mask is None:
+            return 0.0
+
+        left, top, right, bottom = [int(value) for value in box]
+        region = mask[top:bottom, left:right]
+
+        if region.size == 0:
+            return 0.0
+
+        return float((region > 0).sum()) / float(region.size)
+
+    @staticmethod
+    def _apply_context_motion_mask(
+        image: np.ndarray,
+        motion_mask: np.ndarray,
+        box: tuple[int, int, int, int],
+    ) -> np.ndarray:
+        """Mask context outside a box while preserving pixels inside it."""
+        masked = image.copy()
+        masked[motion_mask == 0] = [0, 0, 0]
+        left, top, right, bottom = [int(value) for value in box]
+        masked[top:bottom, left:right] = image[top:bottom, left:right]
+        return masked
+
+    @staticmethod
+    def _should_skip_lpr_for_low_motion(motion_ratio: float, stationary: bool) -> bool:
+        """Return True when in-box motion is too low to attempt LPR."""
+        return motion_ratio < 0.002 and not stationary
+
+    def _plate_anchor_distance(
+        self,
+        plate_box: tuple[float, float, float, float],
+        car_box: tuple[float, float, float, float],
+        frame_shape: tuple[int, ...] | None = None,
+    ) -> float | None:
+        """Return the distance to the vehicle anchor, or None when invalid."""
+        px1, py1, px2, py2 = [float(value) for value in plate_box]
+        cx1, cy1, cx2, cy2 = [float(value) for value in car_box]
+        plate_width = px2 - px1
+        plate_height = py2 - py1
+        car_width = cx2 - cx1
+        car_height = cy2 - cy1
+
+        if plate_width <= 0 or plate_height <= 0 or car_width <= 0 or car_height <= 0:
+            return None
+
+        center_x = (px1 + px2) / 2
+        center_y = (py1 + py2) / 2
+
+        if not (cx1 + car_width * 0.15 <= center_x <= cx2 - car_width * 0.15):
+            return None
+
+        bottom_clipped = frame_shape is not None and cy2 >= frame_shape[0] - 1
+        max_center_y = cy2 + (car_height * 0.15 if bottom_clipped else 0)
+
+        if not (cy1 + car_height * 0.5 <= center_y <= max_center_y):
+            return None
+
+        if not (car_width * 0.05 <= plate_width <= car_width * 0.50):
+            return None
+
+        if not (car_height * 0.02 <= plate_height <= car_height * 0.30):
+            return None
+
+        container_bottom = cy2 + (car_height * 0.15 if bottom_clipped else 0)
+        container = (cx1, cy1, cx2, container_bottom)
+
+        if self._box_intersection_ratio(plate_box, container) < 0.8:
+            return None
+
+        anchor_x = (cx1 + cx2) / 2
+        anchor_y = cy1 + car_height * 0.8
+
+        return math.hypot(
+            (center_x - anchor_x) / car_width,
+            (center_y - anchor_y) / car_height,
+        )
+
+    def _select_plate_candidate(
+        self,
+        candidates: list[
+            tuple[
+                tuple[int, int, int, int],
+                float,
+                tuple[int, int, int, int],
+                tuple[int, ...],
+            ]
+        ],
+        car_box: tuple[int, int, int, int],
+        other_car_boxes: list[tuple[int, int, int, int]],
+        frame_shape: tuple[int, ...],
+    ) -> (
+        tuple[
+            tuple[int, int, int, int],
+            float,
+            float,
+            tuple[int, int, int, int],
+            tuple[int, ...],
+        ]
+        | None
+    ):
+        """Select the candidate closest to the vehicle plate anchor."""
+        best = None
+
+        for frame_box, score, local_box, crop_shape in candidates:
+            anchor_distance = self._plate_anchor_distance(
+                frame_box, car_box, frame_shape
+            )
+
+            if anchor_distance is None:
+                continue
+
+            if any(
+                other_box != car_box
+                and self._box_intersection_ratio(frame_box, other_box) >= 0.5
+                for other_box in other_car_boxes
+            ):
+                continue
+
+            key = (anchor_distance, -score)
+
+            if best is None or key < best[0]:
+                best = (
+                    key,
+                    frame_box,
+                    score,
+                    anchor_distance,
+                    local_box,
+                    crop_shape,
                 )
 
-        return True
+        if best is None:
+            return None
+
+        return best[1:]
+
+    def _detect_license_plate_candidates(
+        self, camera: str, image: np.ndarray
+    ) -> list[tuple[tuple[int, int, int, int], float]]:
+        """Detect all license plate candidates above the detection threshold."""
+        try:
+            predictions = self.model_runner.yolov9_detection_model(image)  # type: ignore[arg-type]
+        except Exception as e:
+            logger.warning(f"Error running YOLOv9 license plate detection model: {e}")
+            return []
+
+        confidence_threshold = self.lpr_config.detection_threshold
+        img_h, img_w = image.shape[0], image.shape[1]
+
+        if img_w > img_h:
+            resized_h = int(((img_h / img_w) * LPR_EMBEDDING_SIZE) // 4 * 4)
+            resized_w = LPR_EMBEDDING_SIZE
+            x_offset = (LPR_EMBEDDING_SIZE - resized_w) // 2
+            y_offset = (LPR_EMBEDDING_SIZE - resized_h) // 2
+            scale_x = img_w / resized_w
+            scale_y = img_h / resized_h
+        else:
+            resized_w = int(((img_w / img_h) * LPR_EMBEDDING_SIZE) // 4 * 4)
+            resized_h = LPR_EMBEDDING_SIZE
+            x_offset = (LPR_EMBEDDING_SIZE - resized_w) // 2
+            y_offset = (LPR_EMBEDDING_SIZE - resized_h) // 2
+            scale_x = img_w / resized_w
+            scale_y = img_h / resized_h
+
+        candidates: list[tuple[tuple[int, int, int, int], float]] = []
+
+        for prediction in predictions:
+            score = float(prediction[6])
+
+            if score < confidence_threshold:
+                continue
+
+            bbox = np.array(prediction[1:5], dtype=np.float64)
+            bbox[0] = (bbox[0] - x_offset) * scale_x
+            bbox[1] = (bbox[1] - y_offset) * scale_y
+            bbox[2] = (bbox[2] - x_offset) * scale_x
+            bbox[3] = (bbox[3] - y_offset) * scale_y
+
+            candidates.append(
+                (
+                    (
+                        int(bbox[0]),
+                        int(bbox[1]),
+                        int(bbox[2]),
+                        int(bbox[3]),
+                    ),
+                    score,
+                )
+            )
+
+        return candidates
+
+    def _detect_plate_candidates_for_car(
+        self,
+        camera: str,
+        detection_image: np.ndarray,
+        context_image: np.ndarray,
+        car_box: tuple[int, int, int, int],
+        other_car_boxes: list[tuple[int, int, int, int]],
+        frame_shape: tuple[int, ...],
+    ) -> dict[str, Any] | None:
+        """Detect and validate plates that belong to the tracked vehicle."""
+        left, top, right, bottom = [int(value) for value in car_box]
+        frame_height, frame_width = frame_shape[0], frame_shape[1]
+        left = max(0, left)
+        top = max(0, top)
+        right = min(frame_width, right)
+        bottom = min(frame_height, bottom)
+
+        if right <= left or bottom <= top:
+            return None
+
+        crop_box = (left, top, right, bottom)
+        scale = 2
+        car = detection_image[top:bottom, left:right]
+        car = cv2.resize(
+            car,
+            (int(scale * car.shape[1]), int(scale * car.shape[0])),
+        )
+        local_candidates = self._detect_license_plate_candidates(camera, car)
+        candidates = [
+            (
+                self._map_plate_box_to_frame(local_box, crop_box, scale),
+                score,
+                local_box,
+                car.shape,
+            )
+            for local_box, score in local_candidates
+        ]
+
+        selected = self._select_plate_candidate(
+            candidates, car_box, other_car_boxes, frame_shape
+        )
+
+        if selected is None:
+            return {"rejected_reason": "outside_vehicle"}
+
+        frame_box, score, anchor_distance, local_box, crop_shape = selected
+
+        if self._is_edge_clipped(local_box, crop_shape):
+            expanded_box = self._expand_car_box(car_box, frame_shape)
+            e_left, e_top, e_right, e_bottom = expanded_box
+            context = context_image[e_top:e_bottom, e_left:e_right]
+
+            if context.size == 0:
+                return {"rejected_reason": "edge_clipped"}
+
+            context = cv2.resize(
+                context,
+                (int(scale * context.shape[1]), int(scale * context.shape[0])),
+            )
+            context_candidates = self._detect_license_plate_candidates(camera, context)
+            mapped_context = [
+                (
+                    self._map_plate_box_to_frame(local_box, expanded_box, scale),
+                    score,
+                    local_box,
+                    context.shape,
+                )
+                for local_box, score in context_candidates
+            ]
+            selected = self._select_plate_candidate(
+                mapped_context, car_box, other_car_boxes, frame_shape
+            )
+
+            if selected is None:
+                if any(
+                    self._is_edge_clipped(local_box, crop_shape)
+                    for _, _, local_box, crop_shape in mapped_context
+                ):
+                    return {"rejected_reason": "edge_clipped"}
+
+                return {"rejected_reason": "outside_vehicle"}
+
+            frame_box, score, anchor_distance, local_box, crop_shape = selected
+
+            if self._is_edge_clipped(local_box, crop_shape):
+                return {"rejected_reason": "edge_clipped"}
+
+        return {
+            "plate_box": frame_box,
+            "detection_score": score,
+            "anchor_distance": anchor_distance,
+        }
 
     def _generate_plate_event(self, camera: str, plate: str, plate_score: float) -> str:
         """Generate a unique ID for a plate event based on camera and text."""
@@ -1256,6 +1994,8 @@ class LicensePlateProcessingMixin:
         camera: str = obj_data if dedicated_lpr else obj_data["camera"]  # type: ignore[assignment]
         current_time = int(datetime.datetime.now().timestamp())
         debug_frame_id = int(datetime.datetime.now().timestamp() * 1000)
+        frame_height = frame.shape[0] * 2 // 3
+        frame_width = frame.shape[1]
 
         if not self.config.cameras[camera].lpr.enabled:
             return
@@ -1370,25 +2110,69 @@ class LicensePlateProcessingMixin:
                 if not car_box:
                     return
 
+                car_box = tuple(int(value) for value in car_box)
                 rgb = cv2.cvtColor(frame, cv2.COLOR_YUV2BGR_I420)
+                motion_mask = getattr(
+                    self.config.cameras[camera].motion, "rasterized_mask", None
+                )
 
-                # apply motion mask
-                rgb[self.config.cameras[camera].motion.rasterized_mask == 0] = [0, 0, 0]  # type: ignore[attr-defined]
+                if motion_mask is None:
+                    logger.debug(f"{camera}: no rasterized motion mask available")
+                    return
 
+                motion_ratio_in_box = self._motion_ratio_in_box(camera, car_box)
+                logger.debug(
+                    f"{camera}: motion_ratio_in_box={motion_ratio_in_box:.4f} for object {id}"
+                )
+
+                if self._should_skip_lpr_for_low_motion(
+                    motion_ratio_in_box,
+                    bool(obj_data.get("stationary", False)),
+                ):
+                    logger.debug(
+                        f"{camera}: plate_rejected_reason=motion motion_ratio_in_box={motion_ratio_in_box:.4f} for object {id}"
+                    )
+                    return
+
+                # Preserve original pixels inside the vehicle box and only
+                # mask the surrounding context so background plates are removed.
+                masked_rgb = self._apply_context_motion_mask(rgb, motion_mask, car_box)
                 left, top, right, bottom = car_box
-                car = rgb[top:bottom, left:right]
 
-                # double the size of the car for better box detection
-                car = cv2.resize(car, (int(2 * car.shape[1]), int(2 * car.shape[0])))
+                other_car_boxes: list[tuple[int, int, int, int]] = []
+
+                for other_id, data in self.detected_license_plates.items():
+                    if other_id == id or data.get("camera") != camera:
+                        continue
+
+                    other_box = (data.get("obj_data") or {}).get("box")
+
+                    if other_box:
+                        other_car_boxes.append(
+                            (
+                                int(other_box[0]),
+                                int(other_box[1]),
+                                int(other_box[2]),
+                                int(other_box[3]),
+                            )
+                        )
 
                 if WRITE_DEBUG_IMAGES:
                     cv2.imwrite(
                         f"debug/frames/car_frame_{debug_frame_id}.jpg",
-                        car,
+                        masked_rgb[top:bottom, left:right],
                     )
 
+                frame_shape = (frame_height, frame_width)
                 yolov9_start = datetime.datetime.now().timestamp()
-                license_plate = self._detect_license_plate(camera, car)
+                plate_result = self._detect_plate_candidates_for_car(
+                    camera,
+                    masked_rgb,
+                    rgb,
+                    car_box,
+                    other_car_boxes,
+                    frame_shape,
+                )
                 logger.debug(
                     f"{camera}: YOLOv9 LPD inference time: {(datetime.datetime.now().timestamp() - yolov9_start) * 1000:.2f} ms"
                 )
@@ -1397,41 +2181,49 @@ class LicensePlateProcessingMixin:
                     datetime.datetime.now().timestamp() - yolov9_start
                 )
 
-                if not license_plate:
+                if plate_result is None:
                     logger.debug(
                         f"{camera}: Detected no license plates for {obj_data.get('label', 'unknown')} object."
                     )
                     return
 
-                license_plate_area = max(
-                    0,
-                    (license_plate[2] - license_plate[0])
-                    * (license_plate[3] - license_plate[1]),
-                )
-
-                # check that license plate is valid
-                # quadruple the value because we've doubled both dimensions of the car
-                if license_plate_area < self.config.cameras[camera].lpr.min_area * 4:
-                    logger.debug(f"{camera}: License plate is less than min_area")
+                if plate_result.get("rejected_reason"):
+                    logger.debug(
+                        f"{camera}: plate_rejected_reason={plate_result['rejected_reason']} car_box={car_box}"
+                    )
                     return
 
-                # Scale back to original car coordinates and then to frame
-                plate_box_in_car = (
-                    license_plate[0] // 2,
-                    license_plate[1] // 2,
-                    license_plate[2] // 2,
-                    license_plate[3] // 2,
-                )
-                plate_box = (
-                    left + plate_box_in_car[0],
-                    top + plate_box_in_car[1],
-                    left + plate_box_in_car[2],
-                    top + plate_box_in_car[3],
+                plate_box = plate_result["plate_box"]
+                anchor_distance = plate_result["anchor_distance"]
+                license_plate_area = max(
+                    0,
+                    (plate_box[2] - plate_box[0]) * (plate_box[3] - plate_box[1]),
                 )
 
-                license_plate_frame = car[
-                    license_plate[1] : license_plate[3],
-                    license_plate[0] : license_plate[2],
+                if license_plate_area < self.config.cameras[camera].lpr.min_area:
+                    logger.debug(
+                        f"{camera}: plate_rejected_reason=too_small area={license_plate_area} car_box={car_box}"
+                    )
+                    return
+
+                logger.debug(
+                    f"{camera}: car_box={car_box} plate_box={plate_box} "
+                    f"anchor_distance={anchor_distance:.4f}"
+                )
+
+                # Expand the accepted plate box to include context for OCR.
+                expansion_x = (plate_box[2] - plate_box[0]) * 0.12
+                expansion_y = (plate_box[3] - plate_box[1]) * 0.12
+                crop_box = (
+                    max(0, int(plate_box[0] - expansion_x)),
+                    max(0, int(plate_box[1] - expansion_y)),
+                    min(frame.shape[1], int(plate_box[2] + expansion_x)),
+                    min(frame_height, int(plate_box[3] + expansion_y)),
+                )
+
+                license_plate_frame = rgb[
+                    crop_box[1] : crop_box[3],
+                    crop_box[0] : crop_box[2],
                 ]
             else:
                 # don't run for object without attributes if this isn't dedicated lpr with frigate+
@@ -1623,19 +2415,36 @@ class LicensePlateProcessingMixin:
                 id
             ]["plates"][-num_variants:]
 
-        # Cluster and select rep
+        # Cluster and select rep, keeping a stable canonical plate for the event
         plates = self.detected_license_plates[id]["plates"]
-        rep_plate, rep_conf, rep_char_confs, rep_area = self._get_cluster_rep(plates)
+        state = self.detected_license_plates[id]
+        state.setdefault("plate_conflict", False)
+        state.setdefault("plate_conflict_plates", [])
+        state.setdefault("plate_conflict_streak", 0)
+        rep_plate, rep_conf, rep_char_confs, rep_area = self._apply_plate_canonical(
+            camera, state, plates
+        )
 
         if rep_plate != top_plate:
             logger.debug(
                 f"{camera}: Clustering changed top plate '{top_plate}' (conf: {avg_confidence:.3f}) to rep '{rep_plate}' (conf: {rep_conf:.3f})"
             )
 
+        if state.get("plate_conflict"):
+            logger.debug(
+                f"{camera}: Event plate conflict detected for '{rep_plate}': "
+                f"{state['plate_conflict_plates']}"
+            )
+
         # filter the clustered representative rather than individual OCR
         # readings, so noisy variants still contribute to clustering even
         # when they don't pass on their own
-        if not self._passes_plate_filters(camera, rep_plate):
+        rejection_reason = self._get_plate_filter_reason(camera, rep_plate)
+
+        if rejection_reason is not None:
+            logger.debug(
+                f"{camera}: Rejected clustered plate '{rep_plate}': plate_rejected_reason={rejection_reason}"
+            )
             return
 
         # Update stored rep
@@ -1651,32 +2460,66 @@ class LicensePlateProcessingMixin:
         if not dedicated_lpr:
             self.detected_license_plates[id]["obj_data"] = obj_data
 
+        best_observation = None
+        plate_box_tuple: tuple[int, int, int, int] | None = None
+        observation_frame_time: float | None = None
+
+        if plate_box is not None:
+            plate_box_tuple = (
+                int(plate_box[0]),
+                int(plate_box[1]),
+                int(plate_box[2]),
+                int(plate_box[3]),
+            )
+            observation_frame_time = (
+                current_time
+                if dedicated_lpr
+                else round(float(obj_data.get("frame_time", current_time)), 6)
+            )
+            state.setdefault("plate_observations", [])
+            state["plate_observations"].append(
+                {
+                    "plate": rep_plate,
+                    "observed_plate": top_plate,
+                    "score": float(avg_confidence),
+                    "plate_frame_time": observation_frame_time,
+                    "plate_box": plate_box_tuple,
+                    "area": max(
+                        0,
+                        (plate_box_tuple[2] - plate_box_tuple[0])
+                        * (plate_box_tuple[3] - plate_box_tuple[1]),
+                    ),
+                    "edge_clipped": self._is_edge_clipped(
+                        plate_box_tuple, (frame_height, frame_width)
+                    ),
+                }
+            )
+            state["plate_observations"] = state["plate_observations"][-20:]
+            best_observation = self._select_best_plate_observation(
+                state["plate_observations"], rep_plate
+            )
+
+        plate_crop = state.get("plate_crop")
+
+        if (
+            best_observation is not None
+            and plate_box_tuple is not None
+            and observation_frame_time is not None
+            and best_observation["plate_frame_time"] == observation_frame_time
+            and best_observation["plate_box"] == plate_box_tuple
+        ):
+            plate_crop = self._save_plate_crop_image(camera, id, license_plate_frame)
+            state["plate_crop"] = plate_crop
+
         if is_new:
             if camera not in self.camera_current_cars:
                 self.camera_current_cars[camera] = []
             self.camera_current_cars[camera].append(id)
 
-        # Determine subLabel based on known plates, use regex matching
-        # Default to the detected plate, use label name if there's a match
-        sub_label = None
-        try:
-            sub_label = next(
-                (
-                    label
-                    for label, plates_list in self.lpr_config.known_plates.items()  # type: ignore[union-attr]
-                    if any(
-                        re.match(f"^{plate}$", rep_plate)
-                        or Levenshtein.distance(plate, rep_plate)
-                        <= self.lpr_config.match_distance
-                        for plate in plates_list
-                    )
-                ),
-                None,
-            )
-        except re.error:
-            logger.error(
-                f"{camera}: Invalid regex in known plates configuration: {self.lpr_config.known_plates}"
-            )
+        # Determine subLabel based on known plates. Literal matches are
+        # canonicalized before this point; regex matches only set the label.
+        known_match = self._get_known_plate_match(rep_plate)
+        sub_label = known_match[0] if known_match is not None else None
 
         # If it's a known plate, publish to sub_label
         if sub_label is not None:
@@ -1700,10 +2543,25 @@ class LicensePlateProcessingMixin:
                 }
             ),
         )
-        self.sub_label_publisher.publish(
-            (id, "recognized_license_plate", rep_plate, rep_conf),
-            EventMetadataTypeEnum.attribute.value,
-        )
+        if best_observation is not None:
+            self.event_metadata_publisher.publish(
+                {
+                    "event_id": id,
+                    "camera": camera,
+                    "recognized_license_plate": rep_plate,
+                    "recognized_license_plate_score": best_observation["score"],
+                    "plate_frame_time": best_observation["plate_frame_time"],
+                    "plate_box": best_observation["plate_box"],
+                    "plate_conflict": bool(state.get("plate_conflict")),
+                    "plate_variants": self._build_plate_variants(plates),
+                    "plate_crop": plate_crop,
+                },
+                EventMetadataTypeEnum.plate_evidence.value,
+            )
+        else:
+            logger.debug(
+                f"{camera}: No complete plate observation available for event {id}"
+            )
 
         # save the best snapshot for dedicated lpr cams not using frigate+
         if (

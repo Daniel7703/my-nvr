@@ -405,6 +405,14 @@ export class MediaMocker {
       }),
     );
 
+    // Event license plate crops
+    await this.page.route("**/api/events/*/plate.jpg**", (route) =>
+      route.fulfill({
+        contentType: "image/png",
+        body: PLACEHOLDER_PNG,
+      }),
+    );
+
     // VOD / recordings
     await this.page.route("**/vod/**", (route) =>
       route.fulfill({

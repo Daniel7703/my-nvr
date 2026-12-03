@@ -338,6 +338,10 @@
       "label": "Minimum plate area",
       "description": "Minimum plate area (pixels) required to attempt recognition."
     },
+    "format": {
+      "label": "Plate format regex",
+      "description": "Optional regex to validate normalized recognized plate strings against an expected format. Overrides the global lpr.format for this camera."
+    },
     "enhancement": {
       "label": "Enhancement level",
       "description": "Enhancement level (0-10) to apply to plate crops prior to OCR; higher values may not always improve results, levels above 5 may only work with night time plates and should be used with caution."

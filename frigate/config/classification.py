@@ -1,3 +1,4 @@
+import re
 from enum import Enum
 
 from pydantic import ConfigDict, Field, field_validator
@@ -363,6 +364,19 @@ class ReplaceRule(FrigateBaseModel):
     replacement: str = Field(..., title="Replacement string")
 
 
+def _validate_plate_format(value: str | None) -> str | None:
+    """Validate a configured plate format regex."""
+    if value is None:
+        return value
+
+    try:
+        re.compile(value)
+    except re.error as err:
+        raise ValueError(f"Invalid plate format regex: {err}") from err
+
+    return value
+
+
 class LicensePlateRecognitionConfig(FrigateBaseModel):
     enabled: bool = Field(
         default=False,
@@ -396,13 +410,19 @@ class LicensePlateRecognitionConfig(FrigateBaseModel):
     min_plate_length: int = Field(
         default=4,
         title="Min plate length",
-        description="Minimum number of characters a recognized plate must contain to be considered valid.",
+        description="Minimum number of characters a recognized plate must contain to be considered valid. This is a length check only and does not replace format validation.",
     )
     format: str | None = Field(
         default=None,
         title="Plate format regex",
-        description="Optional regex to validate recognized plate strings against an expected format.",
+        description="Optional regex to validate normalized recognized plate strings against an expected format. A camera-level format overrides this value.",
     )
+
+    @field_validator("format")
+    @classmethod
+    def validate_plate_format(cls, value: str | None) -> str | None:
+        return _validate_plate_format(value)
+
     match_distance: int = Field(
         default=1,
         title="Match distance",
@@ -455,6 +475,17 @@ class CameraLicensePlateRecognitionConfig(FrigateBaseModel):
         title="Minimum plate area",
         description="Minimum plate area (pixels) required to attempt recognition.",
     )
+    format: str | None = Field(
+        default=None,
+        title="Plate format regex",
+        description="Optional regex to validate normalized recognized plate strings against an expected format. Overrides the global lpr.format for this camera.",
+    )
+
+    @field_validator("format")
+    @classmethod
+    def validate_plate_format(cls, value: str | None) -> str | None:
+        return _validate_plate_format(value)
+
     enhancement: int = Field(
         default=0,
         title="Enhancement level",

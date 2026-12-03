@@ -48,6 +48,33 @@ def on_edge(box, frame_shape):
         return True
 
 
+def normalize_box(
+    box: tuple[int, int, int, int] | list[int] | list[float] | None,
+    width: int,
+    height: int,
+) -> tuple[int, int, int, int] | None:
+    """Clamp a pixel box to the frame and fix inverted coordinates."""
+    if box is None or len(box) != 4 or width <= 0 or height <= 0:
+        return None
+
+    x1, y1, x2, y2 = (int(value) for value in box)
+
+    if x2 < x1:
+        x1, x2 = x2, x1
+    if y2 < y1:
+        y1, y2 = y2, y1
+
+    x1 = max(0, min(width, x1))
+    x2 = max(0, min(width, x2))
+    y1 = max(0, min(height, y1))
+    y2 = max(0, min(height, y2))
+
+    if x2 - x1 < 1 or y2 - y1 < 1:
+        return None
+
+    return (x1, y1, x2, y2)
+
+
 def has_better_attr(current_thumb, new_obj, attr_label) -> bool:
     max_new_attr = max(
         [0]
@@ -66,16 +93,159 @@ def has_better_attr(current_thumb, new_obj, attr_label) -> bool:
     return max_new_attr > max_current_attr
 
 
+def _extract_plate_observation(metadata: Any) -> dict[str, Any] | None:
+    """Return a plate observation attached to object or thumbnail metadata."""
+    if not metadata:
+        return None
+
+    observation = metadata.get("plate_observation")
+
+    if observation:
+        return observation
+
+    evidence = metadata.get("plate_evidence")
+
+    if evidence and (evidence.get("recognized_license_plate") or evidence.get("plate")):
+        return evidence
+
+    plate = metadata.get("recognized_license_plate")
+
+    if not plate:
+        return None
+
+    score = metadata.get("recognized_license_plate_score")
+
+    if isinstance(plate, (list, tuple)):
+        if len(plate) > 1:
+            score = plate[1]
+        plate = plate[0] if plate else None
+
+    if not plate:
+        return None
+
+    return {
+        "recognized_license_plate": plate,
+        "recognized_license_plate_score": score,
+    }
+
+
+def _get_plate_text(observation: dict[str, Any] | None) -> str | None:
+    if not observation:
+        return None
+
+    plate = observation.get("recognized_license_plate") or observation.get("plate")
+
+    if isinstance(plate, (list, tuple)):
+        plate = plate[0] if plate else None
+
+    return plate or None
+
+
+def _get_plate_edge(
+    observation: dict[str, Any] | None, frame_shape: tuple[int, int]
+) -> bool:
+    if not observation:
+        return False
+
+    if observation.get("edge_clipped"):
+        return True
+
+    plate_box = normalize_box(
+        observation.get("plate_box"), frame_shape[1], frame_shape[0]
+    )
+
+    return plate_box is not None and bool(on_edge(plate_box, frame_shape))
+
+
+def _is_vehicle_thumbnail_usable(
+    thumbnail: dict[str, Any],
+    frame_shape: tuple[int, int],
+    min_snapshot_area: int,
+) -> bool:
+    """Whether the vehicle box is complete and large enough to keep."""
+    if thumbnail.get("cropped"):
+        return False
+
+    box = normalize_box(thumbnail.get("box"), frame_shape[1], frame_shape[0])
+
+    if box is None or on_edge(box, frame_shape):
+        return False
+
+    area = thumbnail.get("area") or 0
+    return min_snapshot_area <= 0 or area >= min_snapshot_area
+
+
 def is_better_thumbnail(
     label_attributes: list[str],
     current_thumb: dict[str, Any],
     new_obj: dict[str, Any],
     frame_shape: tuple[int, int],
+    current_plate: dict[str, Any] | None = None,
+    new_plate: dict[str, Any] | None = None,
+    min_snapshot_area: int = 0,
 ) -> bool:
-    # larger is better
-    # cutoff images are less ideal, but they should also be smaller?
-    # better scores are obviously better too
+    frame_height = frame_shape[0]
+    frame_width = frame_shape[1]
+    normalized_new_box = normalize_box(new_obj.get("box"), frame_width, frame_height)
+    normalized_current_box = normalize_box(
+        current_thumb.get("box"), frame_width, frame_height
+    )
 
+    if normalized_new_box is not None:
+        new_obj = {**new_obj, "box": normalized_new_box}
+
+    if normalized_current_box is not None:
+        current_thumb = {**current_thumb, "box": normalized_current_box}
+
+    current_observation = (
+        current_plate
+        if current_plate is not None
+        else _extract_plate_observation(current_thumb)
+    )
+    new_observation = (
+        new_plate if new_plate is not None else _extract_plate_observation(new_obj)
+    )
+    current_has_plate = bool(_get_plate_text(current_observation))
+    new_has_plate = bool(_get_plate_text(new_observation))
+
+    current_area = current_thumb.get("area") or 0
+    new_area = new_obj.get("area") or 0
+
+    # A frame with a visible plate is preferred over a frame without one.
+    if not current_has_plate and new_has_plate:
+        new_on_edge = (
+            normalized_new_box is not None and on_edge(normalized_new_box, frame_shape)
+        ) or _get_plate_edge(new_observation, frame_shape)
+        current_on_edge = (
+            normalized_current_box is not None
+            and on_edge(normalized_current_box, frame_shape)
+        ) or _get_plate_edge(current_observation, frame_shape)
+
+        if new_on_edge and not current_on_edge:
+            return False
+
+        if (
+            _is_vehicle_thumbnail_usable(current_thumb, frame_shape, min_snapshot_area)
+            and new_area < current_area * 0.5
+        ):
+            return False
+
+        return True
+
+    # Do not replace a frame with a visible plate just because the object
+    # moved closer, unless the current vehicle image is unusable.
+    if current_has_plate and not new_has_plate:
+        if (
+            not _is_vehicle_thumbnail_usable(
+                current_thumb, frame_shape, min_snapshot_area
+            )
+            and new_area > current_area * 1.5
+        ):
+            return True
+
+        return False
+
+    # Both frames have a plate, or neither does; keep the existing rules.
     for attr_label in label_attributes:
         if has_better_attr(current_thumb, new_obj, attr_label):
             return True
@@ -85,8 +255,11 @@ def is_better_thumbnail(
             return False
 
     # if the new_thumb is on an edge, and the current thumb is not
-    if on_edge(new_obj["box"], frame_shape) and not on_edge(
-        current_thumb["box"], frame_shape
+    if (
+        normalized_new_box is not None
+        and normalized_current_box is not None
+        and on_edge(normalized_new_box, frame_shape)
+        and not on_edge(normalized_current_box, frame_shape)
     ):
         return False
 
@@ -293,6 +466,10 @@ def relative_box_to_absolute(
     x_max = x_min + int(box[2] * frame_width)
     y_max = y_min + int(box[3] * frame_height)
 
+    # Historical events may store inverted relative width or height.
+    x_min, x_max = sorted((x_min, x_max))
+    y_min, y_max = sorted((y_min, y_max))
+
     x_min = max(0, min(frame_width - 1, x_min))
     y_min = max(0, min(frame_height - 1, y_min))
     x_max = max(x_min + 1, min(frame_width - 1, x_max))
@@ -433,6 +610,25 @@ def get_snapshot_bytes(
     estimated_speed: float = 0,
 ) -> tuple[bytes | None, float]:
     best_frame = frame.copy()
+    frame_height, frame_width = frame.shape[:2]
+
+    if box is not None:
+        box = normalize_box(box, frame_width, frame_height)
+
+    if overlay_boxes:
+        normalized_overlay_boxes: list[dict[str, Any]] = []
+        for overlay_box in overlay_boxes:
+            overlay_image_box = normalize_box(
+                overlay_box.get("box"), frame_width, frame_height
+            )
+
+            if overlay_image_box is None:
+                continue
+
+            normalized_overlay_boxes.append({**overlay_box, "box": overlay_image_box})
+
+        overlay_boxes = normalized_overlay_boxes
+
     crop_box = box
 
     if crop_box is None and overlay_boxes and len(overlay_boxes) == 1:

@@ -63,6 +63,7 @@ from frigate.output.preview import get_most_recent_preview_frame
 from frigate.track.object_processing import TrackedObjectProcessor
 from frigate.util.ffmpeg import terminate_ffmpeg_stream
 from frigate.util.file import (
+    get_event_plate_bytes,
     get_event_snapshot_bytes,
     get_event_snapshot_path,
     get_event_thumbnail_bytes,
@@ -1426,6 +1427,68 @@ async def event_snapshot(
         jpg_bytes,
         media_type="image/jpeg",
         headers=headers,
+    )
+
+
+@router.get(
+    "/events/{event_id}/plate.jpg",
+    description="Returns the saved license plate crop for the specified event.",
+)
+async def event_plate(
+    request: Request,
+    event_id: str,
+    params: MediaEventsSnapshotQueryParams = Depends(),
+):
+    try:
+        event = Event.get(Event.id == event_id)
+    except DoesNotExist:
+        return JSONResponse(
+            content={"success": False, "message": "Event not found"},
+            status_code=404,
+        )
+
+    await require_camera_access(event.camera, request=request)
+
+    plate_bytes = get_event_plate_bytes(event)
+
+    if not plate_bytes:
+        return JSONResponse(
+            content={"success": False, "message": "Plate image not available"},
+            status_code=404,
+        )
+
+    image = cv2.imdecode(np.frombuffer(plate_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+
+    if image is None:
+        return JSONResponse(
+            content={"success": False, "message": "Plate image not available"},
+            status_code=404,
+        )
+
+    if params.height:
+        height = max(1, min(params.height, image.shape[0]))
+        width = max(1, int(height * image.shape[1] / image.shape[0]))
+        image = cv2.resize(image, dsize=(width, height), interpolation=cv2.INTER_AREA)
+
+    quality = params.quality
+
+    if quality is not None:
+        quality = max(0, min(100, quality))
+
+    success, encoded = cv2.imencode(
+        ".jpg", image, get_image_quality_params("jpg", quality)
+    )
+
+    if not success:
+        return JSONResponse(
+            content={"success": False, "message": "Plate image not available"},
+            status_code=404,
+        )
+
+    return Response(
+        encoded.tobytes(),
+        media_type="image/jpeg",
+        headers={"Cache-Control": "private, max-age=31536000"},
     )
 
 

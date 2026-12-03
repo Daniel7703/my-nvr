@@ -1113,7 +1113,7 @@ class FrigateConfig(FrigateBaseModel):
             # only populate some fields down to the camera level for specific keys
             allowed_fields_map = {
                 "face_recognition": ["enabled", "min_area"],
-                "lpr": ["enabled", "expire_time", "min_area", "enhancement"],
+                "lpr": ["enabled", "expire_time", "min_area", "enhancement", "format"],
                 "audio_transcription": ["enabled", "live_enabled"],
                 # transcode is camera-level only
                 "live": ["streams", "height", "quality"],

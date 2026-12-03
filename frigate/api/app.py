@@ -1353,29 +1353,71 @@ def restart():
     "/media/sync",
     dependencies=[Depends(require_role(["admin"]))],
     summary="Start media sync job",
-    description="""Start an asynchronous media sync job to find and (optionally) remove orphaned media files.
-    Returns 202 with job details when queued, or 409 if a job is already running.""",
+    description="""Start an asynchronous media sync job for the selected media types.
+
+    By default the job only finds and optionally removes orphaned media files. Set
+    `reset=true` to permanently delete all selected media files and their database
+    references, skipping orphan detection and the 50% safety threshold. Reset mode
+    requires `dry_run`, `force`, and `verbose` to be explicitly false; any true
+    value returns 422. Recordings and review records are deleted even while active,
+    and recording reset clears `Event.has_clip`; only exports still in progress are
+    skipped.
+
+    Returns 202 with job details when queued, 409 if a job is already running, or
+    422 when reset mode is combined with an incompatible option.""",
+    responses={
+        202: {
+            "description": "Media sync job queued",
+            "content": {
+                "application/json": {
+                    "example": {
+                        "job": {
+                            "job_type": "media_sync",
+                            "status": "queued",
+                            "id": "a1b2c3d4e5f6",
+                        }
+                    }
+                }
+            },
+        },
+        409: {
+            "description": "A media sync job is already running",
+            "content": {
+                "application/json": {
+                    "example": {
+                        "error": "A media sync job is already running",
+                        "current_job_id": "a1b2c3d4e5f6",
+                    }
+                }
+            },
+        },
+    },
 )
 def sync_media(body: MediaSyncBody = Body(...)):
-    """Start async media sync job - remove orphaned files.
+    """Start an async media sync or reset job.
 
     Syncs specified media types: event snapshots, event thumbnails, review thumbnails,
     previews, exports, and/or recordings. Job runs in background; use /media/sync/current
-    or /media/sync/status/{job_id} to check status.
+    or /media/sync/status/{job_id} to check status. Reset mode permanently deletes the
+    selected media files and their database references instead of only orphaned files.
+    Active recordings and review records are deleted too, and recording reset clears
+    event clip references. Only in-progress exports are skipped.
 
     Args:
-        body: MediaSyncBody with dry_run flag and media_types list.
+        body: MediaSyncBody with dry_run, reset, and media_types fields.
               media_types can include: 'all', 'event_snapshots', 'event_thumbnails',
-              'review_thumbnails', 'previews', 'exports', 'recordings'
+              'review_thumbnails', 'previews', 'exports', 'recordings'.
 
     Returns:
-        202 Accepted with job_id, or 409 Conflict if job already running.
+        202 Accepted with job_id, 409 Conflict if a job is already running, or 422
+        when reset is combined with dry_run, force, or verbose.
     """
     job_id = start_media_sync_job(
         dry_run=body.dry_run,
         media_types=body.media_types,
         force=body.force,
         verbose=body.verbose,
+        reset=body.reset,
     )
 
     if job_id is None:

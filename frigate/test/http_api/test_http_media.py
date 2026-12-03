@@ -1,5 +1,6 @@
 """Unit tests for recordings/media API endpoints."""
 
+import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -13,7 +14,7 @@ from fastapi import Request
 
 from frigate.api.auth import get_allowed_cameras_for_filter, get_current_user
 from frigate.api.media import RecordingFrame
-from frigate.const import MAX_SEGMENT_DURATION
+from frigate.const import CLIPS_DIR, MAX_SEGMENT_DURATION
 from frigate.models import Event, Recordings
 from frigate.test.http_api.base_http_test import AuthTestClient, BaseTestHttp
 
@@ -2336,3 +2337,33 @@ class TestHttpMedia(BaseTestHttp):
 
         self.assertEqual(response.status_code, 200)
         upload.assert_called_once_with("frame", "front_door")
+
+    def test_event_snapshot_tolerates_reversed_box(self):
+        event_id = "reversed-box"
+        snapshot_path = os.path.join(CLIPS_DIR, f"front_door-{event_id}-clean.webp")
+        os.makedirs(CLIPS_DIR, exist_ok=True)
+        self.assertTrue(
+            cv2.imwrite(snapshot_path, np.zeros((480, 640, 3), dtype=np.uint8))
+        )
+        self.addCleanup(
+            lambda: os.path.exists(snapshot_path) and os.remove(snapshot_path)
+        )
+        self.insert_mock_event(
+            event_id,
+            data={"box": [0.2, 0.5, 0.4, -0.3]},
+        )
+
+        with AuthTestClient(self.app) as client:
+            response = client.get(
+                f"/events/{event_id}/snapshot.jpg",
+                params={"crop": 1, "bounding_box": 1},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        image = cv2.imdecode(
+            np.frombuffer(response.content, dtype=np.uint8),
+            cv2.IMREAD_COLOR,
+        )
+        self.assertIsNotNone(image)
+        self.assertGreater(image.shape[0], 0)
+        self.assertGreater(image.shape[1], 0)

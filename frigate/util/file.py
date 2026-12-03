@@ -33,6 +33,34 @@ def get_event_thumbnail_bytes(event: Event) -> bytes | None:
             return None
 
 
+def get_event_plate_path(event: Event) -> str:
+    """Return the canonical path for an event's plate crop."""
+    return os.path.join(CLIPS_DIR, f"{event.camera}-{event.id}-plate.webp")
+
+
+def get_event_plate_bytes(event: Event) -> bytes | None:
+    """Read the saved plate crop for an event, if it exists."""
+    try:
+        with open(get_event_plate_path(event), "rb") as f:
+            return f.read() or None
+    except OSError:
+        return None
+
+
+def delete_event_plate(event: Event) -> bool:
+    """Delete an event's plate crop, returning whether a file was removed."""
+    path = get_event_plate_path(event)
+
+    try:
+        os.remove(path)
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError as err:
+        logger.warning("Failed to delete plate crop %s: %s", path, err)
+        return False
+
+
 def get_event_snapshot(event: Event) -> ndarray | None:
     image, _ = load_event_snapshot_image(event)
     return image
@@ -257,6 +285,9 @@ def delete_event_snapshot(event: Event) -> bool:
         return True
     except OSError:
         return False
+    finally:
+        # the plate crop is independent from the snapshot and is always cleaned
+        delete_event_plate(event)
 
 
 def delete_event_thumbnail(event: Event) -> bool:

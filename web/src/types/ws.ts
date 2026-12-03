@@ -128,6 +128,9 @@ export type MediaSyncStats = {
   files_checked: number;
   orphans_found: number;
   orphans_deleted: number;
+  files_deleted: number;
+  records_deleted: number;
+  skipped: number;
   bytes_reclaimed: number;
   aborted: boolean;
   error: string | null;
@@ -137,11 +140,20 @@ export type MediaSyncTotals = {
   files_checked: number;
   orphans_found: number;
   orphans_deleted: number;
+  files_deleted: number;
+  records_deleted: number;
+  skipped: number;
   bytes_reclaimed: number;
 };
 
 export type MediaSyncResults = {
-  [mediaType: string]: MediaSyncStats | MediaSyncTotals;
+  reset?: boolean;
+  event_snapshots?: MediaSyncStats;
+  event_thumbnails?: MediaSyncStats;
+  review_thumbnails?: MediaSyncStats;
+  previews?: MediaSyncStats;
+  exports?: MediaSyncStats;
+  recordings?: MediaSyncStats;
   totals: MediaSyncTotals;
 };
 
@@ -154,4 +166,5 @@ export type Job<TResults = unknown> = {
   end_time?: number;
   error_message?: string;
   dry_run?: boolean;
+  reset?: boolean;
 };

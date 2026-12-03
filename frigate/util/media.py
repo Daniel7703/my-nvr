@@ -6,11 +6,13 @@ import datetime
 import errno
 import logging
 import os
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
-from peewee import DatabaseError, chunked
+from peewee import DatabaseError, Model, chunked
+from playhouse.sqliteq import SqliteQueueDatabase
 
 from frigate.const import (
     CLIPS_DIR,
@@ -26,6 +28,7 @@ from frigate.models import (
     Recordings,
     RecordingsToDelete,
     ReviewSegment,
+    UserReviewStatus,
 )
 
 logger = logging.getLogger(__name__)
@@ -33,6 +36,9 @@ logger = logging.getLogger(__name__)
 
 # Safety threshold - abort if more than 50% of files would be deleted
 SAFETY_THRESHOLD = 0.5
+
+# Reset mode skips recording files touched within this window before the job.
+RESET_DB_CHUNK_SIZE = 1000
 
 FFPROBE_PATH = (
     f"/usr/lib/ffmpeg/{DEFAULT_FFMPEG_VERSION}/bin/ffprobe"
@@ -57,6 +63,9 @@ class SyncResult:
     files_checked: int = 0
     orphans_found: int = 0
     orphans_deleted: int = 0
+    files_deleted: int = 0
+    records_deleted: int = 0
+    skipped: int = 0
     bytes_reclaimed: int = 0
     orphan_paths: list[str] = field(default_factory=list)
     orphan_db_paths: list[str] = field(default_factory=list)
@@ -69,6 +78,9 @@ class SyncResult:
             "files_checked": self.files_checked,
             "orphans_found": self.orphans_found,
             "orphans_deleted": self.orphans_deleted,
+            "files_deleted": self.files_deleted,
+            "records_deleted": self.records_deleted,
+            "skipped": self.skipped,
             "bytes_reclaimed": self.bytes_reclaimed,
             "aborted": self.aborted,
             "error": self.error,
@@ -106,6 +118,69 @@ def remove_empty_directories(root: Path, paths: Iterable[Path]) -> None:
         paths = parents
 
     logger.debug(f"Removed {count} empty directories")
+
+
+def _list_files(
+    root: str, suffixes: tuple[str, ...] | None = None, recursive: bool = False
+) -> list[str]:
+    """List files under root that match the provided suffixes."""
+    if not os.path.isdir(root):
+        return []
+
+    if recursive:
+        return [
+            os.path.join(current, file)
+            for current, _, files in os.walk(root)
+            for file in files
+            if suffixes is None or file.endswith(suffixes)
+        ]
+
+    return [
+        os.path.join(root, file)
+        for file in os.listdir(root)
+        if os.path.isfile(os.path.join(root, file))
+        and (suffixes is None or file.endswith(suffixes))
+    ]
+
+
+def _model_atomic(model: type[Model]) -> Any:
+    """Return a transaction context for a bound model's database."""
+    database = model._meta.database
+    if database is None:
+        raise RuntimeError(f"Model {model.__name__} is not bound to a database")
+
+    if isinstance(database, SqliteQueueDatabase):
+        # The queue database serializes writes on a single writer thread but
+        # does not expose transaction context managers.
+        return contextlib.nullcontext()
+
+    return database.atomic()
+
+
+def _record_file_error(result: SyncResult, path: str, error: OSError) -> None:
+    """Record a file deletion error without stopping the reset."""
+    message = f"Failed to delete {path}: {error}"
+    logger.error(message)
+    if result.error is None:
+        result.error = message
+    elif result.error.count(";") < 4:
+        result.error = f"{result.error}; {message}"
+
+
+def _delete_reset_files(paths: Iterable[str], result: SyncResult) -> None:
+    """Delete reset candidates, tolerating vanished files and continuing on errors."""
+    for path in paths:
+        size = _file_size(path)
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            continue
+        except OSError as e:
+            _record_file_error(result, path, e)
+            continue
+
+        result.files_deleted += 1
+        result.bytes_reclaimed += size
 
 
 def sync_recordings(
@@ -732,6 +807,256 @@ def sync_exports(dry_run: bool = False, force: bool = False) -> SyncResult:
     return result
 
 
+def reset_event_snapshots() -> SyncResult:
+    """Delete all event snapshot files and clear snapshot references."""
+    result = SyncResult(media_type="event_snapshots")
+
+    try:
+        candidates = _list_files(CLIPS_DIR, (".jpg", "-clean.webp", "-clean.png"))
+        result.files_checked = len(candidates)
+
+        with _model_atomic(Event):
+            updated = (
+                Event.update(has_snapshot=False)
+                .where(Event.has_snapshot == True)  # noqa: E712
+                .execute()
+            )
+        result.records_deleted = int(updated)
+
+        logger.info("Resetting %s event snapshot files", len(candidates))
+        _delete_reset_files(candidates, result)
+    except Exception as e:
+        logger.error("Error resetting event snapshots: %s", e)
+        result.error = str(e)
+
+    return result
+
+
+def reset_event_thumbnails() -> SyncResult:
+    """Delete all event thumbnail files and clear inline thumbnail references."""
+    result = SyncResult(media_type="event_thumbnails")
+
+    try:
+        candidates = _list_files(THUMB_DIR, (".webp",), recursive=True)
+        result.files_checked = len(candidates)
+
+        with _model_atomic(Event):
+            updated = Event.update(thumbnail="").where(Event.thumbnail != "").execute()
+        result.records_deleted = int(updated)
+
+        logger.info("Resetting %s event thumbnail files", len(candidates))
+        _delete_reset_files(candidates, result)
+    except Exception as e:
+        logger.error("Error resetting event thumbnails: %s", e)
+        result.error = str(e)
+
+    return result
+
+
+def reset_review_thumbnails() -> SyncResult:
+    """Delete all review thumbnails, review rows, and user review statuses."""
+    result = SyncResult(media_type="review_thumbnails")
+
+    try:
+        review_dir = os.path.join(CLIPS_DIR, "review")
+        candidates = _list_files(review_dir, ("thumb-", ".webp"))
+        candidates = [
+            path for path in candidates if os.path.basename(path).startswith("thumb-")
+        ]
+        result.files_checked = len(candidates)
+
+        reviews = list(ReviewSegment.select(ReviewSegment.id))
+        review_ids = [review.id for review in reviews]
+
+        with _model_atomic(ReviewSegment):
+            for batch in chunked(review_ids, RESET_DB_CHUNK_SIZE):
+                status_deleted = (
+                    UserReviewStatus.delete()
+                    .where(UserReviewStatus.review_segment << batch)
+                    .execute()
+                )
+                review_deleted = (
+                    ReviewSegment.delete().where(ReviewSegment.id << batch).execute()
+                )
+                result.records_deleted += int(status_deleted) + int(review_deleted)
+
+        logger.info(
+            "Resetting %s review thumbnail files and %s review records",
+            len(candidates),
+            len(review_ids),
+        )
+        _delete_reset_files(candidates, result)
+    except Exception as e:
+        logger.error("Error resetting review thumbnails: %s", e)
+        result.error = str(e)
+
+    return result
+
+
+def reset_previews() -> SyncResult:
+    """Delete all preview files and preview rows."""
+    result = SyncResult(media_type="previews")
+
+    try:
+        previews_dir = os.path.join(CLIPS_DIR, "previews")
+        candidates = _list_files(previews_dir, (".mp4",), recursive=True)
+        result.files_checked = len(candidates)
+
+        preview_ids = [preview.id for preview in Previews.select(Previews.id)]
+        with _model_atomic(Previews):
+            for batch in chunked(preview_ids, RESET_DB_CHUNK_SIZE):
+                deleted = Previews.delete().where(Previews.id << batch).execute()
+                result.records_deleted += int(deleted)
+
+        logger.info(
+            "Resetting %s preview files and %s preview records",
+            len(candidates),
+            len(preview_ids),
+        )
+        _delete_reset_files(candidates, result)
+    except Exception as e:
+        logger.error("Error resetting previews: %s", e)
+        result.error = str(e)
+
+    return result
+
+
+def reset_exports() -> SyncResult:
+    """Delete completed export files and rows while preserving export cases."""
+    result = SyncResult(media_type="exports")
+
+    try:
+        exports = list(
+            Export.select(
+                Export.id,
+                Export.video_path,
+                Export.thumb_path,
+                Export.in_progress,
+            )
+        )
+        active_exports = [export for export in exports if export.in_progress]
+        result.skipped = len(active_exports)
+        active_paths = {
+            path
+            for export in active_exports
+            for path in (export.video_path, export.thumb_path)
+            if path
+        }
+
+        export_thumb_dir = os.path.join(CLIPS_DIR, "export")
+        candidates = _list_files(EXPORT_DIR, (".mp4",))
+        candidates.extend(_list_files(export_thumb_dir, (".jpg",)))
+        candidates = [path for path in candidates if path not in active_paths]
+        result.files_checked = len(candidates)
+
+        export_ids = [export.id for export in exports if not export.in_progress]
+        with _model_atomic(Export):
+            for batch in chunked(export_ids, RESET_DB_CHUNK_SIZE):
+                deleted = Export.delete().where(Export.id << batch).execute()
+                result.records_deleted += int(deleted)
+
+        logger.info(
+            "Resetting %s export files and %s export records",
+            len(candidates),
+            len(export_ids),
+        )
+        _delete_reset_files(candidates, result)
+    except Exception as e:
+        logger.error("Error resetting exports: %s", e)
+        result.error = str(e)
+
+    return result
+
+
+def reset_recordings() -> SyncResult:
+    """Delete all recording files and rows and clear event clip references."""
+    result = SyncResult(media_type="recordings")
+
+    try:
+        recordings = list(Recordings.select(Recordings.id))
+        candidates = _list_files(RECORD_DIR, recursive=True)
+        result.files_checked = len(candidates)
+
+        recording_ids = [recording.id for recording in recordings]
+        with _model_atomic(Recordings):
+            for batch in chunked(recording_ids, RESET_DB_CHUNK_SIZE):
+                deleted = Recordings.delete().where(Recordings.id << batch).execute()
+                result.records_deleted += int(deleted)
+
+            clips_cleared = (
+                Event.update(has_clip=False).where(Event.has_clip == True).execute()
+            )
+            result.records_deleted += int(clips_cleared)
+
+        logger.info(
+            "Resetting %s recording files and %s recording records; cleared %s event clips",
+            len(candidates),
+            len(recording_ids),
+            clips_cleared,
+        )
+        _delete_reset_files(candidates, result)
+        remove_empty_directories(
+            Path(RECORD_DIR), {Path(path).parent for path in candidates}
+        )
+    except Exception as e:
+        logger.error("Error resetting recordings: %s", e)
+        result.error = str(e)
+
+    return result
+
+
+def _run_reset(media_type: str, reset_func: Callable[[], SyncResult]) -> SyncResult:
+    """Run one reset operation without blocking the remaining media types."""
+    try:
+        return reset_func()
+    except Exception as e:
+        logger.exception("Unexpected error resetting %s", media_type)
+        result = SyncResult(media_type=media_type)
+        result.error = str(e)
+        return result
+
+
+def reset_all_media(media_types: list[str]) -> "MediaSyncResults":
+    """Reset selected media types by deleting files and database references."""
+    results = MediaSyncResults()
+    results.reset = True
+
+    reset_all = "all" in media_types
+
+    if reset_all or "event_snapshots" in media_types:
+        results.event_snapshots = _run_reset("event_snapshots", reset_event_snapshots)
+
+    if reset_all or "event_thumbnails" in media_types:
+        results.event_thumbnails = _run_reset(
+            "event_thumbnails", reset_event_thumbnails
+        )
+
+    if reset_all or "review_thumbnails" in media_types:
+        results.review_thumbnails = _run_reset(
+            "review_thumbnails", reset_review_thumbnails
+        )
+
+    if reset_all or "previews" in media_types:
+        results.previews = _run_reset("previews", reset_previews)
+
+    if reset_all or "exports" in media_types:
+        results.exports = _run_reset("exports", reset_exports)
+
+    if reset_all or "recordings" in media_types:
+        results.recordings = _run_reset("recordings", reset_recordings)
+
+    logger.info(
+        "Media reset complete: deleted %s files and %s records, skipped %s, "
+        "reclaimed %s bytes",
+        results.total_files_deleted,
+        results.total_records_deleted,
+        results.total_skipped,
+        results.total_bytes_reclaimed,
+    )
+
+    return results
+
+
 @dataclass
 class MediaSyncResults:
     """Combined results from all media sync operations."""
@@ -742,6 +1067,7 @@ class MediaSyncResults:
     previews: SyncResult | None = None
     exports: SyncResult | None = None
     recordings: SyncResult | None = None
+    reset: bool = False
 
     @property
     def total_files_checked(self) -> int:
@@ -803,9 +1129,54 @@ class MediaSyncResults:
                 total += result.orphans_deleted
         return total
 
+    @property
+    def total_files_deleted(self) -> int:
+        total = 0
+        for result in [
+            self.event_snapshots,
+            self.event_thumbnails,
+            self.review_thumbnails,
+            self.previews,
+            self.exports,
+            self.recordings,
+        ]:
+            if result:
+                total += result.files_deleted
+        return total
+
+    @property
+    def total_records_deleted(self) -> int:
+        total = 0
+        for result in [
+            self.event_snapshots,
+            self.event_thumbnails,
+            self.review_thumbnails,
+            self.previews,
+            self.exports,
+            self.recordings,
+        ]:
+            if result:
+                total += result.records_deleted
+        return total
+
+    @property
+    def total_skipped(self) -> int:
+        total = 0
+        for result in [
+            self.event_snapshots,
+            self.event_thumbnails,
+            self.review_thumbnails,
+            self.previews,
+            self.exports,
+            self.recordings,
+        ]:
+            if result:
+                total += result.skipped
+        return total
+
     def to_dict(self) -> dict:
         """Convert results to dictionary for API response."""
-        results = {}
+        results = {"reset": self.reset}
         for name, result in [
             ("event_snapshots", self.event_snapshots),
             ("event_thumbnails", self.event_thumbnails),
@@ -819,6 +1190,9 @@ class MediaSyncResults:
                     "files_checked": result.files_checked,
                     "orphans_found": result.orphans_found,
                     "orphans_deleted": result.orphans_deleted,
+                    "files_deleted": result.files_deleted,
+                    "records_deleted": result.records_deleted,
+                    "skipped": result.skipped,
                     "bytes_reclaimed": result.bytes_reclaimed,
                     "aborted": result.aborted,
                     "error": result.error,
@@ -827,6 +1201,9 @@ class MediaSyncResults:
             "files_checked": self.total_files_checked,
             "orphans_found": self.total_orphans_found,
             "orphans_deleted": self.total_orphans_deleted,
+            "files_deleted": self.total_files_deleted,
+            "records_deleted": self.total_records_deleted,
+            "skipped": self.total_skipped,
             "bytes_reclaimed": self.total_bytes_reclaimed,
         }
         return results
@@ -888,19 +1265,26 @@ def write_orphan_report(
 
 
 def sync_all_media(
-    dry_run: bool = False, media_types: list[str] = ["all"], force: bool = False
+    dry_run: bool = False,
+    media_types: list[str] = ["all"],
+    force: bool = False,
+    reset: bool = False,
 ) -> MediaSyncResults:
-    """Sync specified media types with the database.
+    """Sync or reset specified media types with the database.
 
     Args:
         dry_run: If True, only report orphans without deleting them.
         media_types: List of media types to sync. Can include: 'all', 'event_snapshots',
                     'event_thumbnails', 'review_thumbnails', 'previews', 'exports', 'recordings'
         force: If True, bypass safety threshold checks.
+        reset: If True, permanently delete selected media files and database references.
 
     Returns:
-        MediaSyncResults with details of each sync operation.
+        MediaSyncResults with details of each operation.
     """
+    if reset:
+        return reset_all_media(media_types)
+
     logger.debug(
         f"Starting media sync (dry_run={dry_run}, media_types={media_types}, force={force})"
     )

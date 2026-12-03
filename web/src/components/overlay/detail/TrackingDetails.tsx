@@ -22,6 +22,8 @@ import {
   LuChevronRight,
   LuCircle,
   LuFolderX,
+  LuMaximize2,
+  LuTriangleAlert,
 } from "react-icons/lu";
 import { cn } from "@/lib/utils";
 import HlsVideoPlayer from "@/components/player/HlsVideoPlayer";
@@ -56,6 +58,12 @@ import ObjectTrackOverlay from "../ObjectTrackOverlay";
 import { useIsAdmin } from "@/hooks/use-is-admin";
 import { VideoResolutionType } from "@/types/live";
 import { VodManifest } from "@/types/playback";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "@/components/ui/dialog";
 
 type TrackingDetailsProps = {
   className?: string;
@@ -76,11 +84,35 @@ export function TrackingDetails({
   const apiHost = useApiHost();
   const imgRef = useRef<HTMLImageElement | null>(null);
   const [imgLoaded, setImgLoaded] = useState(false);
+  const [plateImgLoaded, setPlateImgLoaded] = useState(false);
+  const [plateImgError, setPlateImgError] = useState(false);
+  const [plateZoomOpen, setPlateZoomOpen] = useState(false);
   const [isVideoLoading, setIsVideoLoading] = useState(true);
   const [displaySource, _setDisplaySource] = useState<"video" | "image">(
     "video",
   );
   const { setSelectedObjectIds, annotationOffset } = useDetailStream();
+
+  const plate = event.data?.recognized_license_plate ?? undefined;
+  const plateCrop = event.data?.plate_crop ?? undefined;
+  const plateFrameTime = event.data?.plate_frame_time ?? undefined;
+  const snapshotFrameTime = event.data?.snapshot_frame_time ?? undefined;
+  const plateScore =
+    typeof event.data?.recognized_license_plate_score === "number"
+      ? Math.round(event.data.recognized_license_plate_score * 100)
+      : undefined;
+  const showPlateTime =
+    plate !== undefined &&
+    plateFrameTime !== undefined &&
+    (event.data?.plate_source === "best_observation" ||
+      (snapshotFrameTime !== undefined &&
+        Math.abs(plateFrameTime - snapshotFrameTime) > 0.5));
+
+  useEffect(() => {
+    setPlateImgLoaded(false);
+    setPlateImgError(false);
+    setPlateZoomOpen(false);
+  }, [event.id, plateCrop]);
 
   // manualOverride holds a record-stream timestamp explicitly chosen by the
   // user (eg, clicking a lifecycle row). When null we display `currentTime`.
@@ -488,6 +520,26 @@ export function TrackingDetails({
         })
       : "";
 
+  const formattedPlateTime =
+    config && plateFrameTime !== undefined
+      ? formatUnixTimestampToDateTime(plateFrameTime, {
+          timezone: config.ui.timezone,
+          date_format: is24Hour
+            ? t("time.formattedTimestampHourMinuteSecond.24hour", {
+                ns: "common",
+              })
+            : t("time.formattedTimestampHourMinuteSecond.12hour", {
+                ns: "common",
+              }),
+        })
+      : "";
+
+  const showPlateDetails =
+    plate !== undefined &&
+    (plateCrop !== undefined ||
+      event.data?.plate_conflict === true ||
+      (showPlateTime && formattedPlateTime !== ""));
+
   useEffect(() => {
     if (!eventSequence || eventSequence.length === 0) return;
     setLifecycleZones(eventSequence[0]?.data.zones);
@@ -842,7 +894,7 @@ export function TrackingDetails({
                   {event.data?.recognized_license_plate && (
                     <>
                       <span className="text-secondary-foreground">·</span>
-                      <div className="text-sm text-secondary-foreground">
+                      <div className="flex items-center gap-1.5 text-sm text-secondary-foreground">
                         <Link
                           to={`/explore?recognized_license_plate=${event.data.recognized_license_plate}`}
                           state={{ canGoBack: true }}
@@ -850,12 +902,137 @@ export function TrackingDetails({
                         >
                           {event.data.recognized_license_plate}
                         </Link>
+                        {plateScore !== undefined && (
+                          <span
+                            data-testid="plate-score"
+                            className="rounded bg-background px-1.5 py-0.5 text-xs"
+                            aria-label={t("detail.plate.score", {
+                              score: plateScore,
+                              ns: "views/events",
+                            })}
+                          >
+                            {plateScore}%
+                          </span>
+                        )}
                       </div>
                     </>
                   )}
                 </div>
               </div>
             </div>
+
+            {showPlateDetails && (
+              <div
+                className="ml-2 mt-3 flex flex-wrap items-start gap-3"
+                data-testid="plate-evidence"
+              >
+                {plateCrop && !plateImgError && (
+                  <>
+                    <button
+                      type="button"
+                      data-testid="plate-crop"
+                      className="relative size-16 overflow-hidden rounded-md border bg-background"
+                      onClick={() => setPlateZoomOpen(true)}
+                      aria-label={t("detail.plate.zoom", {
+                        ns: "views/events",
+                      })}
+                    >
+                      <ImageLoadingIndicator
+                        className="absolute inset-0"
+                        imgLoaded={plateImgLoaded}
+                      />
+                      <img
+                        src={`${apiHost}api/events/${event.id}/plate.jpg`}
+                        className={cn(
+                          "size-full object-cover transition-opacity",
+                          !plateImgLoaded && "opacity-0",
+                        )}
+                        alt={t("detail.plate.zoomTitle", {
+                          ns: "views/events",
+                        })}
+                        loading="lazy"
+                        draggable={false}
+                        onLoad={() => {
+                          setPlateImgLoaded(true);
+                          setPlateImgError(false);
+                        }}
+                        onError={() => {
+                          setPlateImgLoaded(false);
+                          setPlateImgError(true);
+                        }}
+                      />
+                      <span className="absolute bottom-0.5 right-0.5 rounded bg-black/60 p-1 text-white">
+                        <LuMaximize2 className="size-3" />
+                      </span>
+                    </button>
+
+                    <Dialog
+                      open={plateZoomOpen}
+                      onOpenChange={setPlateZoomOpen}
+                    >
+                      <DialogContent
+                        data-testid="plate-zoom"
+                        className="max-w-[90vw] border-none bg-background p-2 sm:max-w-2xl"
+                      >
+                        <DialogTitle className="sr-only">
+                          {t("detail.plate.zoomTitle", {
+                            ns: "views/events",
+                          })}
+                        </DialogTitle>
+                        <DialogDescription className="sr-only">
+                          {t("detail.plate.zoomDescription", {
+                            ns: "views/events",
+                          })}
+                        </DialogDescription>
+                        <img
+                          src={`${apiHost}api/events/${event.id}/plate.jpg`}
+                          className="max-h-[80dvh] w-full rounded object-contain"
+                          alt={t("detail.plate.zoomTitle", {
+                            ns: "views/events",
+                          })}
+                          draggable={false}
+                        />
+                      </DialogContent>
+                    </Dialog>
+                  </>
+                )}
+
+                {(showPlateTime || event.data?.plate_conflict) && (
+                  <div className="flex flex-col gap-1.5 text-xs">
+                    {showPlateTime && formattedPlateTime !== "" && (
+                      <span
+                        data-testid="plate-time"
+                        className="text-secondary-foreground"
+                      >
+                        {t("detail.plate.recognizedAt", {
+                          time: formattedPlateTime,
+                          ns: "views/events",
+                        })}
+                      </span>
+                    )}
+                    {event.data?.plate_conflict && (
+                      <>
+                        <Badge
+                          data-testid="plate-conflict"
+                          variant="destructive"
+                          className="w-fit gap-1"
+                        >
+                          <LuTriangleAlert className="size-3" />
+                          {t("detail.plate.conflictBadge", {
+                            ns: "views/events",
+                          })}
+                        </Badge>
+                        <span className="max-w-sm text-secondary-foreground">
+                          {t("detail.plate.conflictHint", {
+                            ns: "views/events",
+                          })}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="mt-2">
               {!sequence ? (

@@ -55,6 +55,15 @@
     "noObjectDetailData": "没有目标详细信息。",
     "label": "详细信息",
     "settings": "详细视图设置",
+    "plate": {
+      "score": "车牌置信度 {{score}}%",
+      "zoom": "放大车牌图片",
+      "zoomTitle": "车牌",
+      "zoomDescription": "该事件的车牌裁剪图",
+      "recognizedAt": "车牌识别于 {{time}}",
+      "conflictBadge": "车牌冲突",
+      "conflictHint": "该事件内出现过多辆车牌，当前显示已确认车牌。"
+    },
     "alwaysExpandActive": {
       "title": "始终展开当前项",
       "desc": "在可用情况下，将始终展开当前核查项的目标详细信息。"

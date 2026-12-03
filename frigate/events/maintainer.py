@@ -8,9 +8,13 @@ from frigate.comms.events_updater import EventEndPublisher, EventUpdateSubscribe
 from frigate.config import FrigateConfig
 from frigate.config.classification import ObjectClassificationType
 from frigate.const import REPLAY_CAMERA_PREFIX
+from frigate.events.plate_evidence import (
+    prepare_plate_evidence,
+)
 from frigate.events.types import EventStateEnum, EventTypeEnum
 from frigate.models import Event
 from frigate.util.builtin import to_relative_box
+from frigate.util.image import normalize_box
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +46,7 @@ def should_update_db(prev_event: dict[str, Any], current_event: dict[str, Any]) 
             or prev_event["recognized_license_plate"]
             != current_event["recognized_license_plate"]
             or prev_event["path_data"] != current_event["path_data"]
+            or prev_event.get("plate_evidence") != current_event.get("plate_evidence")
             or prev_event["max_severity"] != current_event["max_severity"]
         ):
             return True
@@ -78,6 +83,7 @@ class EventProcessor(threading.Thread):
         self.config = config
         self.timeline_queue = timeline_queue
         self.events_in_process: dict[str, dict[str, Any]] = {}
+        self.plate_evidence_in_process: dict[str, dict[str, Any]] = {}
         self.stop_event = stop_event
 
         self.event_receiver = EventUpdateSubscriber()
@@ -181,13 +187,18 @@ class EventProcessor(threading.Thread):
                 )
             )
             # bounding box for the snapshot
-            box = (
+            normalized_box = (
                 None
                 if snapshot is None
+                else normalize_box(snapshot["box"], width, height)
+            )
+            box = (
+                None
+                if normalized_box is None
                 else to_relative_box(
                     width,
                     height,
-                    snapshot["box"],
+                    normalized_box,
                 )
             )
 
@@ -257,14 +268,33 @@ class EventProcessor(threading.Thread):
                 event[Event.sub_label] = event_data["sub_label"][0]
                 event[Event.data]["sub_label_score"] = event_data["sub_label"][1]
 
-            # only overwrite the recognized_license_plate in the database if it's set
-            if event_data.get("recognized_license_plate") is not None:
-                event[Event.data]["recognized_license_plate"] = event_data[
-                    "recognized_license_plate"
-                ][0]
-                event[Event.data]["recognized_license_plate_score"] = event_data[
-                    "recognized_license_plate"
-                ][1]
+            # plate evidence is written atomically so the text, frame time,
+            # box, and score always describe the same observation
+            plate_fields, rejection_reason = prepare_plate_evidence(
+                event_data.get("plate_evidence"),
+                width,
+                height,
+                snapshot_frame_time,
+            )
+
+            if plate_fields is not None:
+                event[Event.data].update(plate_fields)
+                self.plate_evidence_in_process[event_data["id"]] = plate_fields
+            else:
+                if rejection_reason:
+                    logger.warning(
+                        "Rejecting incomplete plate evidence for event %s: %s",
+                        event_data["id"],
+                        rejection_reason,
+                    )
+
+                # an update without plate evidence must not erase evidence
+                # already written for this event
+                cached_plate_fields = self.plate_evidence_in_process.get(
+                    event_data["id"]
+                )
+                if cached_plate_fields is not None:
+                    event[Event.data].update(cached_plate_fields)
 
             # only overwrite attribute-type custom model fields in the database if they're set
             for name, model_config in self.config.classification.custom.items():
@@ -296,6 +326,7 @@ class EventProcessor(threading.Thread):
 
         if event_type == EventStateEnum.end:
             del self.events_in_process[event_data["id"]]
+            self.plate_evidence_in_process.pop(event_data["id"], None)
             self.event_end_publisher.publish((event_data["id"], camera, updated_db))  # type: ignore[arg-type]
 
     def handle_external_detection(

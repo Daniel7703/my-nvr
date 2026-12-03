@@ -1,0 +1,129 @@
+{
+  "benchmark": "car1-single-play",
+  "description": "Single-play car1 benchmark for the LPR accuracy and snapshot consistency change. The source debug/car1.mp4 is a 40.63 s loop recording. The benchmark clip is cut once at 40.52 s and must not be played with -stream_loop -1.",
+  "source_video": {
+    "path": "debug/car1.mp4",
+    "sha256": "9038f9babb71cd9df943a8a4e1153ea8cb9221830b3732aabe8a519bb4fab7d4",
+    "duration_s": 40.63449,
+    "fps": 25,
+    "resolution": [852, 480],
+    "frames": 1013
+  },
+  "benchmark_clip": {
+    "path": "/tmp/car1-benchmark-40.52.mp4",
+    "generation_command": "ffmpeg -y -i debug/car1.mp4 -t 40.52 -c:v libx264 -preset veryfast -crf 18 -an /tmp/car1-benchmark-40.52.mp4",
+    "sha256": "c0f4a54e50d47f0c283bee3df314238ac5136e3af5278742d4426517f2e13214",
+    "duration_s": 40.52,
+    "fps": 25,
+    "resolution": [852, 480],
+    "frames": 1013
+  },
+  "annotation_method": "Plates were detected and OCRed every 0.2 s with the configured YOLOv9 plate detector and PaddleOCR models. OCR strings were normalized and matched to the eight known truth plates with Levenshtein distance <= 2. Vehicle boxes were produced by the CPU TFLite car detector for the representative frame, choosing the smallest car box containing the plate center. Representative frames were visually checked against the source video.",
+  "coordinate_space": "Pixel coordinates [x1, y1, x2, y2] in the 852x480 source frame, origin top-left.",
+  "truth_plates": [
+    {
+      "plate": "京GPL768",
+      "visible_start_s": 0.0,
+      "visible_end_s": 1.8,
+      "representative_time_s": 1.0,
+      "plate_box_px": [260, 341, 413, 390],
+      "vehicle_box_px": [0, 0, 646, 449],
+      "plate_detection_score": 0.86,
+      "vehicle_detection_score": 0.6836,
+      "ocr_raw": "京G·PL768",
+      "ocr_normalized": "京GPL768",
+      "ocr_confidence": 0.9525
+    },
+    {
+      "plate": "京BF1144",
+      "visible_start_s": 8.0,
+      "visible_end_s": 11.0,
+      "representative_time_s": 9.8,
+      "plate_box_px": [510, 276, 654, 321],
+      "vehicle_box_px": [227, 2, 831, 374],
+      "plate_detection_score": 0.8867,
+      "vehicle_detection_score": 0.6172,
+      "ocr_raw": "豫BF1144",
+      "ocr_normalized": "豫BF1144",
+      "ocr_confidence": 0.8633
+    },
+    {
+      "plate": "京M76967",
+      "visible_start_s": 12.2,
+      "visible_end_s": 15.6,
+      "representative_time_s": 14.4,
+      "plate_box_px": [243, 252, 388, 299],
+      "vehicle_box_px": [0, 0, 622, 390],
+      "plate_detection_score": 0.8959,
+      "vehicle_detection_score": 0.6172,
+      "ocr_raw": "京M·76967",
+      "ocr_normalized": "京M76967",
+      "ocr_confidence": 0.9763
+    },
+    {
+      "plate": "京B06498",
+      "visible_start_s": 17.6,
+      "visible_end_s": 19.8,
+      "representative_time_s": 19.2,
+      "plate_box_px": [335, 276, 486, 327],
+      "vehicle_box_px": [37, 0, 714, 429],
+      "plate_detection_score": 0.8862,
+      "vehicle_detection_score": 0.6641,
+      "ocr_raw": "#B06498",
+      "ocr_normalized": "#B06498",
+      "ocr_confidence": 0.7565
+    },
+    {
+      "plate": "京L87802",
+      "visible_start_s": 24.4,
+      "visible_end_s": 26.2,
+      "representative_time_s": 25.8,
+      "plate_box_px": [212, 352, 362, 405],
+      "vehicle_box_px": [1, 0, 594, 476],
+      "plate_detection_score": 0.8763,
+      "vehicle_detection_score": 0.6406,
+      "ocr_raw": "京L·87802",
+      "ocr_normalized": "京L87802",
+      "ocr_confidence": 0.97
+    },
+    {
+      "plate": "京J27373",
+      "visible_start_s": 28.6,
+      "visible_end_s": 30.0,
+      "representative_time_s": 29.6,
+      "plate_box_px": [337, 296, 485, 344],
+      "vehicle_box_px": [42, 1, 686, 409],
+      "plate_detection_score": 0.8679,
+      "vehicle_detection_score": 0.7344,
+      "ocr_raw": "皖J·27373",
+      "ocr_normalized": "皖J27373",
+      "ocr_confidence": 0.9192
+    },
+    {
+      "plate": "京KS0537",
+      "visible_start_s": 32.8,
+      "visible_end_s": 34.6,
+      "representative_time_s": 34.4,
+      "plate_box_px": [258, 371, 413, 424],
+      "vehicle_box_px": [8, 1, 625, 475],
+      "plate_detection_score": 0.8857,
+      "vehicle_detection_score": 0.6172,
+      "ocr_raw": "京K·S0537",
+      "ocr_normalized": "京KS0537",
+      "ocr_confidence": 0.9793
+    },
+    {
+      "plate": "京JZ9445",
+      "visible_start_s": 37.4,
+      "visible_end_s": 39.0,
+      "representative_time_s": 38.8,
+      "plate_box_px": [294, 360, 457, 412],
+      "vehicle_box_px": [5, 0, 678, 478],
+      "plate_detection_score": 0.8877,
+      "vehicle_detection_score": 0.7148,
+      "ocr_raw": "皖J·Z9445",
+      "ocr_normalized": "皖JZ9445",
+      "ocr_confidence": 0.9328
+    }
+  ]
+}

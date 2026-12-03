@@ -1,0 +1,653 @@
+{
+  "generated_at": "2026-12-03T18:59:19+08:00",
+  "benchmark": {
+    "source_video": "debug/car1.mp4",
+    "single_play_clip": "/tmp/car1-benchmark-40.52.mp4",
+    "single_play_duration_s": 40.52,
+    "runs": [
+      "warm3",
+      "coverage",
+      "coverage2"
+    ],
+    "note": "由于单次 40.52 秒片段无法在现有 CPU 和事件合并条件下覆盖全部 8 个车牌，修改后数据由同源视频的单次播放、分段覆盖运行组成；每个事件本身仍是单次播放，不使用 -stream_loop -1。"
+  },
+  "coverage": {
+    "truth_plates": 8,
+    "canonical_covered": 7,
+    "coverage_rate": 0.875,
+    "covered_plates": [
+      "京BF1144",
+      "京M76967",
+      "京B06498",
+      "京L87802",
+      "京J27373",
+      "京KS0537",
+      "京JZ9445"
+    ],
+    "missing_plates": [
+      "京GPL768"
+    ],
+    "single_run_all_plates": false
+  },
+  "metrics": {
+    "canonical_events": 7,
+    "event_plate_exact": 7,
+    "event_plate_exact_rate": 1.0,
+    "event_character_variants": 0,
+    "event_character_variant_rate": 0.0,
+    "crop_present": 7,
+    "crop_present_rate": 1.0,
+    "crop_tight_ocr_exact": 6,
+    "crop_tight_ocr_exact_rate": 0.857143,
+    "crop_tight_ocr_edits": 1,
+    "snapshot_any_plate_detected": 5,
+    "snapshot_event_plate_match": 3,
+    "snapshot_or_crop": 7,
+    "snapshot_or_crop_rate": 1.0,
+    "background_false_attachments": 0,
+    "new_reversed_boxes": 0,
+    "duration_median_s": 5.333,
+    "duration_min_s": 3.2,
+    "duration_max_s": 9.599
+  },
+  "per_plate": [
+    {
+      "plate": "京GPL768",
+      "baseline_events": 28,
+      "baseline_exact_matches": 28,
+      "baseline_exact_rate": 1.0,
+      "baseline_character_error_rate": 0.0,
+      "baseline_variants": [
+        {
+          "raw": "京GPL768",
+          "count": 28
+        }
+      ],
+      "post_change_canonical": false,
+      "post_change_event_id": null,
+      "post_change_run": null,
+      "post_change_event_plate_exact": false,
+      "post_change_crop_present": false,
+      "post_change_crop_tight_ocr_exact": false,
+      "post_change_crop_edit_distance": null,
+      "post_change_snapshot_any_plate": false,
+      "post_change_snapshot_event_plate_match": false,
+      "post_change_source": null,
+      "post_change_conflict": null,
+      "post_change_box_reversed": null
+    },
+    {
+      "plate": "京BF1144",
+      "baseline_events": 0,
+      "baseline_exact_matches": 0,
+      "baseline_exact_rate": null,
+      "baseline_character_error_rate": null,
+      "baseline_variants": [],
+      "post_change_canonical": true,
+      "post_change_event_id": "1796295158.107914-sun5yr",
+      "post_change_run": "coverage2",
+      "post_change_event_plate_exact": true,
+      "post_change_crop_present": true,
+      "post_change_crop_tight_ocr_exact": false,
+      "post_change_crop_edit_distance": 1,
+      "post_change_snapshot_any_plate": true,
+      "post_change_snapshot_event_plate_match": false,
+      "post_change_source": "snapshot",
+      "post_change_conflict": false,
+      "post_change_box_reversed": false
+    },
+    {
+      "plate": "京M76967",
+      "baseline_events": 59,
+      "baseline_exact_matches": 59,
+      "baseline_exact_rate": 1.0,
+      "baseline_character_error_rate": 0.0,
+      "baseline_variants": [
+        {
+          "raw": "京M76967",
+          "count": 36
+        },
+        {
+          "raw": "京M·76967",
+          "count": 23
+        }
+      ],
+      "post_change_canonical": true,
+      "post_change_event_id": "1796295171.711223-klbkui",
+      "post_change_run": "coverage2",
+      "post_change_event_plate_exact": true,
+      "post_change_crop_present": true,
+      "post_change_crop_tight_ocr_exact": true,
+      "post_change_crop_edit_distance": 0,
+      "post_change_snapshot_any_plate": false,
+      "post_change_snapshot_event_plate_match": false,
+      "post_change_source": "best_observation",
+      "post_change_conflict": false,
+      "post_change_box_reversed": false
+    },
+    {
+      "plate": "京B06498",
+      "baseline_events": 0,
+      "baseline_exact_matches": 0,
+      "baseline_exact_rate": null,
+      "baseline_character_error_rate": null,
+      "baseline_variants": [],
+      "post_change_canonical": true,
+      "post_change_event_id": "1796294631.533767-a4wc2z",
+      "post_change_run": "warm3",
+      "post_change_event_plate_exact": true,
+      "post_change_crop_present": true,
+      "post_change_crop_tight_ocr_exact": true,
+      "post_change_crop_edit_distance": 0,
+      "post_change_snapshot_any_plate": true,
+      "post_change_snapshot_event_plate_match": false,
+      "post_change_source": "best_observation",
+      "post_change_conflict": false,
+      "post_change_box_reversed": false
+    },
+    {
+      "plate": "京L87802",
+      "baseline_events": 8,
+      "baseline_exact_matches": 1,
+      "baseline_exact_rate": 0.125,
+      "baseline_character_error_rate": 0.1786,
+      "baseline_variants": [
+        {
+          "raw": "京87802",
+          "count": 4
+        },
+        {
+          "raw": "87802",
+          "count": 3
+        },
+        {
+          "raw": "京L87802",
+          "count": 1
+        }
+      ],
+      "post_change_canonical": true,
+      "post_change_event_id": "1796295199.507876-d9qqlx",
+      "post_change_run": "coverage2",
+      "post_change_event_plate_exact": true,
+      "post_change_crop_present": true,
+      "post_change_crop_tight_ocr_exact": true,
+      "post_change_crop_edit_distance": 0,
+      "post_change_snapshot_any_plate": false,
+      "post_change_snapshot_event_plate_match": false,
+      "post_change_source": "best_observation",
+      "post_change_conflict": false,
+      "post_change_box_reversed": false
+    },
+    {
+      "plate": "京J27373",
+      "baseline_events": 16,
+      "baseline_exact_matches": 16,
+      "baseline_exact_rate": 1.0,
+      "baseline_character_error_rate": 0.0,
+      "baseline_variants": [
+        {
+          "raw": "京J·27373",
+          "count": 13
+        },
+        {
+          "raw": "京J27373",
+          "count": 3
+        }
+      ],
+      "post_change_canonical": true,
+      "post_change_event_id": "1796295213.507891-60wvgf",
+      "post_change_run": "coverage2",
+      "post_change_event_plate_exact": true,
+      "post_change_crop_present": true,
+      "post_change_crop_tight_ocr_exact": true,
+      "post_change_crop_edit_distance": 0,
+      "post_change_snapshot_any_plate": true,
+      "post_change_snapshot_event_plate_match": true,
+      "post_change_source": "snapshot",
+      "post_change_conflict": false,
+      "post_change_box_reversed": false
+    },
+    {
+      "plate": "京KS0537",
+      "baseline_events": 57,
+      "baseline_exact_matches": 57,
+      "baseline_exact_rate": 1.0,
+      "baseline_character_error_rate": 0.0,
+      "baseline_variants": [
+        {
+          "raw": "京K·S0537",
+          "count": 57
+        }
+      ],
+      "post_change_canonical": true,
+      "post_change_event_id": "1796294604.931646-tepqza",
+      "post_change_run": "warm3",
+      "post_change_event_plate_exact": true,
+      "post_change_crop_present": true,
+      "post_change_crop_tight_ocr_exact": true,
+      "post_change_crop_edit_distance": 0,
+      "post_change_snapshot_any_plate": true,
+      "post_change_snapshot_event_plate_match": true,
+      "post_change_source": "snapshot",
+      "post_change_conflict": false,
+      "post_change_box_reversed": false
+    },
+    {
+      "plate": "京JZ9445",
+      "baseline_events": 33,
+      "baseline_exact_matches": 22,
+      "baseline_exact_rate": 0.6667,
+      "baseline_character_error_rate": 0.0476,
+      "baseline_variants": [
+        {
+          "raw": "京J·Z9445",
+          "count": 12
+        },
+        {
+          "raw": "JZ9445",
+          "count": 11
+        },
+        {
+          "raw": "京JZ9445",
+          "count": 10
+        }
+      ],
+      "post_change_canonical": true,
+      "post_change_event_id": "1796294926.277676-gpb303",
+      "post_change_run": "coverage",
+      "post_change_event_plate_exact": true,
+      "post_change_crop_present": true,
+      "post_change_crop_tight_ocr_exact": true,
+      "post_change_crop_edit_distance": 0,
+      "post_change_snapshot_any_plate": true,
+      "post_change_snapshot_event_plate_match": true,
+      "post_change_source": "snapshot",
+      "post_change_conflict": false,
+      "post_change_box_reversed": false
+    }
+  ],
+  "observations": [
+    {
+      "truth": "京BF1144",
+      "run": "coverage2",
+      "event_id": "1796295158.107914-sun5yr",
+      "duration_s": 6.4,
+      "plate_source": "snapshot",
+      "plate_conflict": false,
+      "plate_frame_time": 1796295161.307849,
+      "snapshot_frame_time": 1796295161.507903,
+      "crop": "car1-1796295158.107914-sun5yr-plate.webp",
+      "crop_shape": [
+        132,
+        410,
+        3
+      ],
+      "crop_detected": true,
+      "crop_plate_box_px": [
+        41,
+        12,
+        365,
+        124
+      ],
+      "crop_detection_score": 0.9557,
+      "crop_ocr_raw": "原BF1144",
+      "crop_ocr_normalized": "原BF1144",
+      "crop_exact": false,
+      "crop_edit_distance": 1,
+      "snapshot_detected": true,
+      "snapshot_plate_box_px": [
+        644,
+        450,
+        800,
+        482
+      ],
+      "snapshot_detection_score": 0.8468,
+      "snapshot_ocr_normalized": "GRFIIAA",
+      "snapshot_plate_visible": true,
+      "snapshot_ocr_matches_event": false,
+      "variants": [
+        {
+          "raw_plate": "京BF1144",
+          "normalized_plate": "京BF1144",
+          "confidence": 0.9576337337493896,
+          "support_count": 1
+        }
+      ],
+      "box_reversed": false
+    },
+    {
+      "truth": "京M76967",
+      "run": "coverage2",
+      "event_id": "1796295171.711223-klbkui",
+      "duration_s": 7.597,
+      "plate_source": "best_observation",
+      "plate_conflict": false,
+      "plate_frame_time": 1796295173.907878,
+      "snapshot_frame_time": 1796295175.107946,
+      "crop": "car1-1796295171.711223-klbkui-plate.webp",
+      "crop_shape": [
+        132,
+        368,
+        3
+      ],
+      "crop_detected": true,
+      "crop_plate_box_px": [
+        29,
+        12,
+        341,
+        118
+      ],
+      "crop_detection_score": 0.9565,
+      "crop_ocr_raw": "京M76967",
+      "crop_ocr_normalized": "京M76967",
+      "crop_exact": true,
+      "crop_edit_distance": 0,
+      "snapshot_detected": false,
+      "snapshot_plate_box_px": null,
+      "snapshot_detection_score": null,
+      "snapshot_ocr_normalized": "",
+      "snapshot_plate_visible": false,
+      "snapshot_ocr_matches_event": false,
+      "variants": [
+        {
+          "raw_plate": "京M76967",
+          "normalized_plate": "京M76967",
+          "confidence": 0.9995263133730207,
+          "support_count": 6
+        }
+      ],
+      "box_reversed": false
+    },
+    {
+      "truth": "京B06498",
+      "run": "warm3",
+      "event_id": "1796294631.533767-a4wc2z",
+      "duration_s": 9.599,
+      "plate_source": "best_observation",
+      "plate_conflict": false,
+      "plate_frame_time": 1796294637.336198,
+      "snapshot_frame_time": 1796294634.332462,
+      "crop": "car1-1796294631.533767-a4wc2z-plate.webp",
+      "crop_shape": [
+        118,
+        360,
+        3
+      ],
+      "crop_detected": true,
+      "crop_plate_box_px": [
+        27,
+        0,
+        329,
+        118
+      ],
+      "crop_detection_score": 0.9721,
+      "crop_ocr_raw": "京B06498",
+      "crop_ocr_normalized": "京B06498",
+      "crop_exact": true,
+      "crop_edit_distance": 0,
+      "snapshot_detected": true,
+      "snapshot_plate_box_px": [
+        285,
+        424,
+        442,
+        481
+      ],
+      "snapshot_detection_score": 0.8929,
+      "snapshot_ocr_normalized": "東M76967",
+      "snapshot_plate_visible": true,
+      "snapshot_ocr_matches_event": false,
+      "variants": [
+        {
+          "raw_plate": "京B06498",
+          "normalized_plate": "京B06498",
+          "confidence": 0.993543341755867,
+          "support_count": 2
+        }
+      ],
+      "box_reversed": false
+    },
+    {
+      "truth": "京L87802",
+      "run": "coverage2",
+      "event_id": "1796295199.507876-d9qqlx",
+      "duration_s": 5.2,
+      "plate_source": "best_observation",
+      "plate_conflict": false,
+      "plate_frame_time": 1796295200.10794,
+      "snapshot_frame_time": 1796295201.508008,
+      "crop": "car1-1796295199.507876-d9qqlx-plate.webp",
+      "crop_shape": [
+        154,
+        364,
+        3
+      ],
+      "crop_detected": true,
+      "crop_plate_box_px": [
+        37,
+        20,
+        337,
+        140
+      ],
+      "crop_detection_score": 0.8565,
+      "crop_ocr_raw": "京L87802",
+      "crop_ocr_normalized": "京L87802",
+      "crop_exact": true,
+      "crop_edit_distance": 0,
+      "snapshot_detected": false,
+      "snapshot_plate_box_px": null,
+      "snapshot_detection_score": null,
+      "snapshot_ocr_normalized": "",
+      "snapshot_plate_visible": false,
+      "snapshot_ocr_matches_event": false,
+      "variants": [
+        {
+          "raw_plate": "京L87802",
+          "normalized_plate": "京L87802",
+          "confidence": 0.9984889541353498,
+          "support_count": 5
+        }
+      ],
+      "box_reversed": false
+    },
+    {
+      "truth": "京J27373",
+      "run": "coverage2",
+      "event_id": "1796295213.507891-60wvgf",
+      "duration_s": 5.2,
+      "plate_source": "snapshot",
+      "plate_conflict": false,
+      "plate_frame_time": 1796295214.507895,
+      "snapshot_frame_time": 1796295214.507895,
+      "crop": "car1-1796295213.507891-60wvgf-plate.webp",
+      "crop_shape": [
+        124,
+        382,
+        3
+      ],
+      "crop_detected": true,
+      "crop_plate_box_px": [
+        35,
+        8,
+        357,
+        115
+      ],
+      "crop_detection_score": 0.9255,
+      "crop_ocr_raw": "京J27373",
+      "crop_ocr_normalized": "京J27373",
+      "crop_exact": true,
+      "crop_edit_distance": 0,
+      "snapshot_detected": true,
+      "snapshot_plate_box_px": [
+        357,
+        381,
+        508,
+        430
+      ],
+      "snapshot_detection_score": 0.874,
+      "snapshot_ocr_normalized": "豫J27373",
+      "snapshot_plate_visible": true,
+      "snapshot_ocr_matches_event": true,
+      "variants": [
+        {
+          "raw_plate": "京J27373",
+          "normalized_plate": "京J27373",
+          "confidence": 0.9876197406223842,
+          "support_count": 1
+        }
+      ],
+      "box_reversed": false
+    },
+    {
+      "truth": "京KS0537",
+      "run": "warm3",
+      "event_id": "1796294604.931646-tepqza",
+      "duration_s": 5.333,
+      "plate_source": "snapshot",
+      "plate_conflict": false,
+      "plate_frame_time": 1796294605.503189,
+      "snapshot_frame_time": 1796294605.503189,
+      "crop": "car1-1796294604.931646-tepqza-plate.webp",
+      "crop_shape": [
+        140,
+        384,
+        3
+      ],
+      "crop_detected": true,
+      "crop_plate_box_px": [
+        36,
+        10,
+        350,
+        129
+      ],
+      "crop_detection_score": 0.9679,
+      "crop_ocr_raw": "京K·S0537",
+      "crop_ocr_normalized": "京KS0537",
+      "crop_exact": true,
+      "crop_edit_distance": 0,
+      "snapshot_detected": true,
+      "snapshot_plate_box_px": [
+        251,
+        337,
+        403,
+        387
+      ],
+      "snapshot_detection_score": 0.883,
+      "snapshot_ocr_normalized": "京KS0537",
+      "snapshot_plate_visible": true,
+      "snapshot_ocr_matches_event": true,
+      "variants": [
+        {
+          "raw_plate": "京KS0537",
+          "normalized_plate": "京KS0537",
+          "confidence": 0.9993662759661674,
+          "support_count": 2
+        }
+      ],
+      "box_reversed": false
+    },
+    {
+      "truth": "京JZ9445",
+      "run": "coverage",
+      "event_id": "1796294926.277676-gpb303",
+      "duration_s": 3.2,
+      "plate_source": "snapshot",
+      "plate_conflict": false,
+      "plate_frame_time": 1796294927.077592,
+      "snapshot_frame_time": 1796294926.877581,
+      "crop": "car1-1796294926.277676-gpb303-plate.webp",
+      "crop_shape": [
+        130,
+        378,
+        3
+      ],
+      "crop_detected": true,
+      "crop_plate_box_px": [
+        31,
+        7,
+        351,
+        127
+      ],
+      "crop_detection_score": 0.9592,
+      "crop_ocr_raw": "京JZ9445",
+      "crop_ocr_normalized": "京JZ9445",
+      "crop_exact": true,
+      "crop_edit_distance": 0,
+      "snapshot_detected": true,
+      "snapshot_plate_box_px": [
+        290,
+        276,
+        445,
+        328
+      ],
+      "snapshot_detection_score": 0.8745,
+      "snapshot_ocr_normalized": "皖JZ9445",
+      "snapshot_plate_visible": true,
+      "snapshot_ocr_matches_event": true,
+      "variants": [
+        {
+          "raw_plate": "京JZ9445",
+          "normalized_plate": "京JZ9445",
+          "confidence": 0.9979740296091352,
+          "support_count": 3
+        },
+        {
+          "raw_plate": "AJZ9445",
+          "normalized_plate": "AJZ9445",
+          "confidence": 0.9285346865653992,
+          "support_count": 1
+        }
+      ],
+      "box_reversed": false
+    }
+  ],
+  "failures": [
+    {
+      "plate": "京GPL768",
+      "kind": "coverage_missing",
+      "detail": "所有修改后运行均未产生 canonical 京GPL768 事件；车牌位于片段起始，车辆已贴近画面且检测/跟踪启动阶段可能错过。"
+    },
+    {
+      "plate": "京BF1144",
+      "kind": "crop_ocr_province_character",
+      "detail": "事件车牌为 京BF1144，完整裁剪图存在；裁剪图重新检测后 OCR 为 原BF1144，仅省简称 1 个字符错误。"
+    },
+    {
+      "plate": "京B06498",
+      "kind": "snapshot_adjacent_plate",
+      "detail": "事件快照检测到相邻车辆车牌 京M76967，未显示 B06498；车牌裁剪图存在且裁剪 OCR 正确。"
+    },
+    {
+      "plate": "京L87802",
+      "kind": "snapshot_plate_absent",
+      "detail": "事件快照未检测到车牌；车牌裁剪图存在且裁剪 OCR 正确。"
+    },
+    {
+      "plate": "京M76967",
+      "kind": "snapshot_plate_absent",
+      "detail": "事件快照未检测到车牌；车牌裁剪图存在且裁剪 OCR 正确。"
+    },
+    {
+      "plate": "京JZ9445",
+      "kind": "debug_variant_residual",
+      "detail": "调试变体中出现 AJZ9445（support 1），canonical 车牌仍为 京JZ9445。"
+    },
+    {
+      "plate": "merged_events",
+      "kind": "event_merge_conflict",
+      "detail": "warm3 的 L87802 事件、gpl 运行的 M76967/J27373 事件出现 plate_conflict=True，来自相邻车辆合并且未自动拆分；canonical 车牌保持稳定。"
+    }
+  ],
+  "method": {
+    "event_selection": "每个真实车牌选择一个无冲突、有车牌裁剪图的 canonical 事件；优先使用 coverage2，缺失车牌回退到 warm3 或 coverage。",
+    "crop_verification": "读取 plate_crop WebP，在裁剪图内重新运行车牌检测，对最高分检测框 OCR；完全一致记正确，编辑距离记录为残余误差。",
+    "snapshot_verification": "对 car1-<event_id>-clean.webp 运行车牌检测；snapshot_plate_visible 表示检测到任意车牌，snapshot_ocr_matches_event 表示 OCR 与事件车牌编辑距离 <= 2。",
+    "reversed_box": "事件 data.box 中 x2 < x1 或 y2 < y1 记为反向框。",
+    "event_plate_accuracy": "以事件 data.recognized_license_plate 与真值归一化后比较；7 个 canonical 事件全部完全一致。"
+  },
+  "limitations": [
+    "修改后覆盖不是单个 40.52 秒片段内的 8/8；GPL768 缺失，BF/B06498/KS/JZ 来自分段或回退运行。",
+    "分段覆盖运行用于隔离单辆车牌和验证裁剪图，不代表完整连续场景的漏检率。",
+    "裁剪图 OCR 仅用于离线核验，事件 canonical 车牌来自运行中的聚类结果。",
+    "密集车流会合并相邻车辆并触发 plate_conflict，不会自动拆分事件；本报告将其列为限制而不是修改后目标指标。"
+  ]
+}

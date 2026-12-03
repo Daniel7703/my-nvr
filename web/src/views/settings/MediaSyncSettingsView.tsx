@@ -1,5 +1,5 @@
 import Heading from "@/components/ui/heading";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import ActivityIndicator from "@/components/indicators/activity-indicator";
@@ -16,6 +16,16 @@ import { MediaSyncResults, MediaSyncStats } from "@/types/ws";
 import { useDocDomain } from "@/hooks/use-doc-domain";
 import { Link } from "react-router-dom";
 import { getUnitSizeFromBytes } from "@/utils/storageUtil";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 
 export default function MediaSyncSettingsView() {
   const { t } = useTranslation("views/settings");
@@ -26,6 +36,8 @@ export default function MediaSyncSettingsView() {
   const [dryRun, setDryRun] = useState(true);
   const [force, setForce] = useState(false);
   const [verbose, setVerbose] = useState(false);
+  const [resetMode, setResetMode] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const MEDIA_TYPES = [
@@ -62,49 +74,184 @@ export default function MediaSyncSettingsView() {
     });
   }, []);
 
-  const handleStartSync = useCallback(async () => {
-    setIsSubmitting(true);
+  const handleResetModeChange = useCallback((checked: boolean) => {
+    setResetMode(checked);
 
-    try {
-      const response = await axios.post(
-        "/media/sync",
-        {
-          dry_run: dryRun,
-          media_types: selectedMediaTypes,
-          force: force,
-          verbose: verbose,
-        },
-        {
-          headers: {
-            "Content-Type": "application/json",
-          },
-        },
-      );
-
-      if (response.status === 202) {
-        toast.success(t("maintenance.sync.started"), {
-          position: "top-center",
-          closeButton: true,
-        });
-      }
-    } catch (error) {
-      const alreadyRunning =
-        axios.isAxiosError(error) && error.response?.status === 409;
-      toast.error(
-        t(
-          alreadyRunning
-            ? "maintenance.sync.alreadyRunning"
-            : "maintenance.sync.error",
-        ),
-        {
-          position: "top-center",
-          closeButton: true,
-        },
-      );
-    } finally {
-      setIsSubmitting(false);
+    if (checked) {
+      setDryRun(false);
+      setForce(false);
+      setVerbose(false);
     }
-  }, [selectedMediaTypes, dryRun, force, verbose, t]);
+  }, []);
+
+  const submitSync = useCallback(
+    async (reset: boolean) => {
+      setIsSubmitting(true);
+
+      try {
+        const response = await axios.post(
+          "/media/sync",
+          {
+            reset,
+            dry_run: reset ? false : dryRun,
+            media_types: selectedMediaTypes,
+            force: reset ? false : force,
+            verbose: reset ? false : verbose,
+          },
+          {
+            headers: {
+              "Content-Type": "application/json",
+            },
+          },
+        );
+
+        if (response.status === 202) {
+          toast.success(
+            t(
+              reset
+                ? "maintenance.sync.resetStarted"
+                : "maintenance.sync.started",
+            ),
+            {
+              position: "top-center",
+              closeButton: true,
+            },
+          );
+        }
+      } catch (error) {
+        const alreadyRunning =
+          axios.isAxiosError(error) && error.response?.status === 409;
+        toast.error(
+          t(
+            alreadyRunning
+              ? "maintenance.sync.alreadyRunning"
+              : "maintenance.sync.error",
+          ),
+          {
+            position: "top-center",
+            closeButton: true,
+          },
+        );
+      } finally {
+        setIsSubmitting(false);
+      }
+    },
+    [selectedMediaTypes, dryRun, force, verbose, t],
+  );
+
+  const handleStartSync = useCallback(() => {
+    if (resetMode) {
+      setConfirmOpen(true);
+      return;
+    }
+
+    void submitSync(false);
+  }, [resetMode, submitSync]);
+
+  const handleConfirmReset = useCallback(() => {
+    setConfirmOpen(false);
+    void submitSync(true);
+  }, [submitSync]);
+
+  const isResetResult = Boolean(currentJob?.reset ?? mediaSyncResults?.reset);
+  const selectedTypeLabels = MEDIA_TYPES.filter(
+    (type) =>
+      selectedMediaTypes.includes("all") ||
+      selectedMediaTypes.includes(type.id),
+  ).map((type) => type.label);
+
+  const renderResultRows = (
+    stats: MediaSyncStats | MediaSyncResults["totals"],
+    reset: boolean,
+  ) => {
+    const aborted = "aborted" in stats ? stats.aborted : false;
+
+    if (reset) {
+      return (
+        <>
+          <div className="flex justify-between">
+            <span className="text-muted-foreground">
+              {t("maintenance.sync.resultsFields.filesDeleted")}
+            </span>
+            <span
+              className={cn(
+                "text-muted-foreground",
+                stats.files_deleted > 0 && "text-success",
+              )}
+            >
+              {stats.files_deleted}
+            </span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-muted-foreground">
+              {t("maintenance.sync.resultsFields.recordsDeleted")}
+            </span>
+            <span
+              className={cn(
+                "text-muted-foreground",
+                stats.records_deleted > 0 && "text-success",
+              )}
+            >
+              {stats.records_deleted}
+            </span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-muted-foreground">
+              {t("maintenance.sync.resultsFields.skipped")}
+            </span>
+            <span className="text-muted-foreground">{stats.skipped}</span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-muted-foreground">
+              {t("maintenance.sync.resultsFields.spaceReclaimed")}
+            </span>
+            <span>{getUnitSizeFromBytes(stats.bytes_reclaimed)}</span>
+          </div>
+        </>
+      );
+    }
+
+    return (
+      <>
+        <div className="flex justify-between">
+          <span className="text-muted-foreground">
+            {t("maintenance.sync.resultsFields.filesChecked")}
+          </span>
+          <span>{stats.files_checked}</span>
+        </div>
+        <div className="flex justify-between">
+          <span className="text-muted-foreground">
+            {t("maintenance.sync.resultsFields.orphansFound")}
+          </span>
+          <span className={stats.orphans_found > 0 ? "text-yellow-500" : ""}>
+            {stats.orphans_found}
+          </span>
+        </div>
+        <div className="flex justify-between">
+          <span className="text-muted-foreground">
+            {t("maintenance.sync.resultsFields.orphansDeleted")}
+          </span>
+          <span
+            className={cn(
+              "text-muted-foreground",
+              stats.orphans_deleted > 0 && "text-success",
+              stats.orphans_deleted === 0 && aborted && "text-destructive",
+            )}
+          >
+            {stats.orphans_deleted}
+          </span>
+        </div>
+        <div className="flex justify-between">
+          <span className="text-muted-foreground">
+            {currentJob?.dry_run
+              ? t("maintenance.sync.resultsFields.spaceToReclaim")
+              : t("maintenance.sync.resultsFields.spaceReclaimed")}
+          </span>
+          <span>{getUnitSizeFromBytes(stats.bytes_reclaimed)}</span>
+        </div>
+      </>
+    );
+  };
 
   return (
     <>
@@ -187,6 +334,30 @@ export default function MediaSyncSettingsView() {
 
                 {/* Options */}
                 <div className="max-w-md space-y-4">
+                  <div className="flex flex-col rounded-lg border border-destructive/40 p-3">
+                    <div className="flex flex-row items-center justify-between gap-4">
+                      <div className="space-y-0.5">
+                        <Label htmlFor="reset-mode" className="cursor-pointer">
+                          {t("maintenance.sync.reset")}
+                        </Label>
+                        <p className="text-xs text-muted-foreground">
+                          {t("maintenance.sync.resetDesc")}
+                        </p>
+                      </div>
+                      <Switch
+                        id="reset-mode"
+                        checked={resetMode}
+                        onCheckedChange={handleResetModeChange}
+                        disabled={isJobRunning}
+                      />
+                    </div>
+                    {resetMode && (
+                      <p className="mt-2 text-xs font-medium text-destructive">
+                        {t("maintenance.sync.resetWarning")}
+                      </p>
+                    )}
+                  </div>
+
                   <div className="flex flex-col">
                     <div className="flex flex-row items-center justify-between gap-4">
                       <div className="space-y-0.5">
@@ -203,7 +374,7 @@ export default function MediaSyncSettingsView() {
                         id="dry-run"
                         checked={dryRun}
                         onCheckedChange={setDryRun}
-                        disabled={isJobRunning}
+                        disabled={isJobRunning || resetMode}
                       />
                     </div>
                   </div>
@@ -222,7 +393,7 @@ export default function MediaSyncSettingsView() {
                         id="force"
                         checked={force}
                         onCheckedChange={setForce}
-                        disabled={isJobRunning}
+                        disabled={isJobRunning || resetMode}
                       />
                     </div>
                   </div>
@@ -241,7 +412,7 @@ export default function MediaSyncSettingsView() {
                         id="verbose"
                         checked={verbose}
                         onCheckedChange={setVerbose}
-                        disabled={isJobRunning}
+                        disabled={isJobRunning || resetMode}
                       />
                     </div>
                   </div>
@@ -329,7 +500,12 @@ export default function MediaSyncSettingsView() {
                         {/* Individual media type results */}
                         <div className="divide-y divide-secondary">
                           {Object.entries(mediaSyncResults)
-                            .filter(([key]) => key !== "totals")
+                            .filter(
+                              ([key, stats]) =>
+                                key !== "totals" &&
+                                key !== "reset" &&
+                                typeof stats === "object",
+                            )
                             .map(([mediaType, stats]) => {
                               const mediaStats = stats as MediaSyncStats;
                               return (
@@ -338,65 +514,10 @@ export default function MediaSyncSettingsView() {
                                     {t(`maintenance.sync.${mediaType}`)}
                                   </p>
                                   <div className="ml-2 space-y-0.5">
-                                    <div className="flex justify-between">
-                                      <span className="text-muted-foreground">
-                                        {t(
-                                          "maintenance.sync.resultsFields.filesChecked",
-                                        )}
-                                      </span>
-                                      <span>{mediaStats.files_checked}</span>
-                                    </div>
-                                    <div className="flex justify-between">
-                                      <span className="text-muted-foreground">
-                                        {t(
-                                          "maintenance.sync.resultsFields.orphansFound",
-                                        )}
-                                      </span>
-                                      <span
-                                        className={
-                                          mediaStats.orphans_found > 0
-                                            ? "text-yellow-500"
-                                            : ""
-                                        }
-                                      >
-                                        {mediaStats.orphans_found}
-                                      </span>
-                                    </div>
-                                    <div className="flex justify-between">
-                                      <span className="text-muted-foreground">
-                                        {t(
-                                          "maintenance.sync.resultsFields.orphansDeleted",
-                                        )}
-                                      </span>
-                                      <span
-                                        className={cn(
-                                          "text-muted-foreground",
-                                          mediaStats.orphans_deleted > 0 &&
-                                            "text-success",
-                                          mediaStats.orphans_deleted === 0 &&
-                                            mediaStats.aborted &&
-                                            "text-destructive",
-                                        )}
-                                      >
-                                        {mediaStats.orphans_deleted}
-                                      </span>
-                                    </div>
-                                    <div className="flex justify-between">
-                                      <span className="text-muted-foreground">
-                                        {currentJob?.dry_run
-                                          ? t(
-                                              "maintenance.sync.resultsFields.spaceToReclaim",
-                                            )
-                                          : t(
-                                              "maintenance.sync.resultsFields.spaceReclaimed",
-                                            )}
-                                      </span>
-                                      <span>
-                                        {getUnitSizeFromBytes(
-                                          mediaStats.bytes_reclaimed,
-                                        )}
-                                      </span>
-                                    </div>
+                                    {renderResultRows(
+                                      mediaStats,
+                                      isResetResult,
+                                    )}
                                     {mediaStats.aborted && (
                                       <div className="flex items-center gap-2 text-destructive">
                                         <LuX className="size-4" />
@@ -427,65 +548,10 @@ export default function MediaSyncSettingsView() {
                               {t("maintenance.sync.resultsFields.totals")}
                             </p>
                             <div className="ml-2 space-y-0.5">
-                              <div className="flex justify-between">
-                                <span className="text-muted-foreground">
-                                  {t(
-                                    "maintenance.sync.resultsFields.filesChecked",
-                                  )}
-                                </span>
-                                <span className="font-medium">
-                                  {mediaSyncResults.totals.files_checked}
-                                </span>
-                              </div>
-                              <div className="flex justify-between">
-                                <span className="text-muted-foreground">
-                                  {t(
-                                    "maintenance.sync.resultsFields.orphansFound",
-                                  )}
-                                </span>
-                                <span
-                                  className={
-                                    mediaSyncResults.totals.orphans_found > 0
-                                      ? "font-medium text-yellow-500"
-                                      : "font-medium"
-                                  }
-                                >
-                                  {mediaSyncResults.totals.orphans_found}
-                                </span>
-                              </div>
-                              <div className="flex justify-between">
-                                <span className="text-muted-foreground">
-                                  {t(
-                                    "maintenance.sync.resultsFields.orphansDeleted",
-                                  )}
-                                </span>
-                                <span
-                                  className={cn(
-                                    "text-medium",
-                                    mediaSyncResults.totals.orphans_deleted > 0
-                                      ? "text-success"
-                                      : "text-muted-foreground",
-                                  )}
-                                >
-                                  {mediaSyncResults.totals.orphans_deleted}
-                                </span>
-                              </div>
-                              <div className="flex justify-between">
-                                <span className="text-muted-foreground">
-                                  {currentJob?.dry_run
-                                    ? t(
-                                        "maintenance.sync.resultsFields.spaceToReclaim",
-                                      )
-                                    : t(
-                                        "maintenance.sync.resultsFields.spaceReclaimed",
-                                      )}
-                                </span>
-                                <span className="font-medium">
-                                  {getUnitSizeFromBytes(
-                                    mediaSyncResults.totals.bytes_reclaimed,
-                                  )}
-                                </span>
-                              </div>
+                              {renderResultRows(
+                                mediaSyncResults.totals,
+                                isResetResult,
+                              )}
                             </div>
                           </div>
                         )}
@@ -506,6 +572,51 @@ export default function MediaSyncSettingsView() {
           </div>
         </div>
       </div>
+
+      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t("maintenance.sync.resetConfirmTitle")}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("maintenance.sync.resetConfirmDesc")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <ul className="list-disc space-y-1 pl-5 text-sm">
+            {selectedTypeLabels.map((label) => (
+              <li key={label}>{label}</li>
+            ))}
+          </ul>
+          <p className="text-sm text-destructive">
+            {t("maintenance.sync.resetConfirmIrreversible")}
+          </p>
+          {(selectedMediaTypes.includes("all") ||
+            selectedMediaTypes.includes("review_thumbnails")) && (
+            <p className="text-sm font-medium text-destructive">
+              {t("maintenance.sync.resetConfirmReview")}
+            </p>
+          )}
+          {(selectedMediaTypes.includes("all") ||
+            selectedMediaTypes.includes("recordings") ||
+            selectedMediaTypes.includes("review_thumbnails")) && (
+            <p className="text-sm font-medium text-destructive">
+              {t("maintenance.sync.resetConfirmActive")}
+            </p>
+          )}
+          <AlertDialogFooter>
+            <AlertDialogCancel>
+              {t("button.cancel", { ns: "common" })}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              className={cn(buttonVariants({ variant: "destructive" }))}
+              onClick={handleConfirmReset}
+            >
+              {t("maintenance.sync.resetConfirm")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   );
 }

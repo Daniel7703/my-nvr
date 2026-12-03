@@ -1,0 +1,81 @@
+{
+  "benchmark": "car-night-single-play",
+  "description": "Single-play car-night benchmark for the LPR accuracy and snapshot consistency change. The source debug/car-night.mp4 is a 10.19 s nighttime montage of rain, reflections, stopped cars and passing traffic. The benchmark clip appends a black tail so the event pipeline can finish; it is not played with -stream_loop -1.",
+  "source_video": {
+    "path": "debug/car-night.mp4",
+    "sha256": "cb932d7d639e61d550dfed2a9c5c95d09b14f9f98df93b708adf08a9d574bf4f",
+    "duration_s": 10.193333,
+    "fps": 25,
+    "resolution": [852, 480],
+    "frames": 252
+  },
+  "benchmark_clip": {
+    "path": "/tmp/opencode/car-night-benchmark-30s.mp4",
+    "generation_command": "ffmpeg -y -i debug/car-night.mp4 -vf \"tpad=stop_duration=20:stop_mode=add:color=black\" -c:v libx264 -preset veryfast -crf 18 -an /tmp/opencode/car-night-benchmark-30s.mp4",
+    "sha256": "538fb5615c3c34219ef9f46cc49b4b7b4a67f9f688272171055bca8e92d7162c",
+    "duration_s": 30.08,
+    "content_duration_s": 10.08,
+    "black_tail_s": 20.0,
+    "fps": 25,
+    "resolution": [852, 480],
+    "frames": 752
+  },
+  "run": {
+    "first_pass_cutoff_epoch_s": 1796310255,
+    "note": "The camera source ended at 30 s and ffmpeg restarted for a second pass. Only events with start_time < 1796310255 belong to the first single play; the later two events are replay duplicates and are excluded."
+  },
+  "detect": {
+    "resolution": [852, 480],
+    "fps": 5,
+    "enhancement": 8,
+    "plate_detector": "YOLOv9 plate detector",
+    "ocr": "PaddleOCR",
+    "device": "CPU"
+  },
+  "coordinate_space": "Truth plate boxes and vehicle boxes are pixel [x1, y1, x2, y2] in the 852x480 frame, origin top-left. Event plate_box values are normalized [x, y, w, h] in event data.",
+  "annotation_method": "Truth plates and representative boxes were visually checked against frames extracted from debug/car-night.mp4. The two recognized event boxes come from event data; the taxi box was measured from the yellow plate in the frame at 7.5 s.",
+  "truth_plates": [
+    {
+      "plate": "浙J56FQ6",
+      "visible_start_s": 0.0,
+      "visible_end_s": 10.0,
+      "representative_time_s": 2.29,
+      "plate_box_px": [184, 222, 244, 246],
+      "vehicle_box_px": [76, 57, 329, 278],
+      "event_id": "1796310242.900094-wv84cb",
+      "event_plate": "浙J56FQ6",
+      "event_plate_score": 0.9951670244336128,
+      "plate_pixel_width": 60,
+      "plate_pixel_height": 24,
+      "crop_file": "car-night-bench-1796310242.900094-wv84cb-plate.webp"
+    },
+    {
+      "plate": "浙J67LY9",
+      "visible_start_s": 1.0,
+      "visible_end_s": 6.0,
+      "representative_time_s": 0.95,
+      "plate_box_px": [456, 169, 510, 188],
+      "vehicle_box_px": [374, 109, 618, 356],
+      "event_id": "1796310242.708739-9h194v",
+      "event_plate": "浙J67LY9",
+      "event_plate_score": 0.9991160407662392,
+      "plate_pixel_width": 54,
+      "plate_pixel_height": 19,
+      "crop_file": "car-night-bench-1796310242.708739-9h194v-plate.webp"
+    },
+    {
+      "plate": "浙JDT1337",
+      "visible_start_s": 7.3,
+      "visible_end_s": 8.8,
+      "representative_time_s": 7.5,
+      "plate_box_px": [494, 238, 554, 254],
+      "vehicle_box_px": null,
+      "event_id": null,
+      "event_plate": null,
+      "event_plate_score": null,
+      "plate_pixel_width": 60,
+      "plate_pixel_height": 16,
+      "crop_file": null
+    }
+  ]
+}

@@ -512,6 +512,44 @@ This operation uses considerable CPU resources and includes a safety threshold t
 
 :::
 
+### Reset mode
+
+Normal media sync only removes files that are not referenced in the database. Reset mode is different: it permanently deletes every file in the selected media types and removes or clears the corresponding database records. Use it when you intentionally want to clear media and start over, not for routine cleanup.
+
+Reset mode requires an explicit request with `reset: true` and all three ordinary options set to false. A request that combines reset mode with `dry_run`, `force`, or `verbose` is rejected with `422` and no job is started. Reset mode skips orphan detection and the 50% safety threshold, so the request itself is the confirmation that the selected media should be deleted.
+
+:::warning
+
+Reset mode is irreversible. There is no dry run or undo, and it deletes media for every selected type rather than only orphaned files. Review thumbnails also delete all review history and per-user review status, and the recordings reset deletes recording segments that are still being written and clears event clip references. Back up anything you need before running a reset.
+
+:::
+
+```bash
+curl -X POST http://localhost:5000/api/media/sync \
+  -H "Content-Type: application/json" \
+  -d '{
+    "reset": true,
+    "dry_run": false,
+    "force": false,
+    "verbose": false,
+    "media_types": ["event_snapshots", "event_thumbnails"]
+  }'
+```
+
+The following table describes what each reset type deletes. Events themselves are kept for snapshot and thumbnail resets. Exports keep their export cases. Only exports that are still in progress are skipped.
+
+| Media type | Files deleted | Database changes |
+| --- | --- | --- |
+| `event_snapshots` | All event snapshot files in the clips directory (`*.jpg`, `*-clean.webp`, `*-clean.png`). | Sets `Event.has_snapshot` to false. Events are kept. |
+| `event_thumbnails` | All event thumbnail files under the thumbnails directory. | Clears non-empty `Event.thumbnail` values. Events are kept. Inline thumbnails are cleared without a file deletion. |
+| `review_thumbnails` | All review thumbnails. | Deletes all `ReviewSegment` rows and `UserReviewStatus` rows, including unfinished reviews. |
+| `previews` | All preview video files. | Deletes all `Previews` rows. |
+| `exports` | Video and thumbnail files for exports that are not in progress. | Deletes the corresponding `Export` rows. `ExportCase` rows are kept. Exports with `in_progress: true` are skipped. |
+| `recordings` | All recording segment files, including segments that are still being written. | Deletes all `Recordings` rows and sets `Event.has_clip` to false for all events. Events themselves are kept. Empty recording directories are removed. |
+| `all` | All of the above. | All of the above. Only in-progress exports are skipped. |
+
+Reset results report `files_deleted`, `records_deleted`, `skipped`, and `bytes_reclaimed` for each media type, plus the same fields in `totals`. `skipped` counts in-progress exports that were deliberately kept. A file that disappears between scanning and deletion is not counted as deleted and does not fail the job. Errors are recorded per media type, and one type failing does not stop the remaining types.
+
 ## Understanding storage usage
 
 The storage usage Frigate reports will not exactly match what the operating system reports with `df` or `du`. This is expected, not a bug. The sections below explain how Frigate derives its storage figures and why they differ from the disk's own accounting.

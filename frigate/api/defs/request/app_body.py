@@ -1,6 +1,6 @@
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from frigate.config import GenAIProviderEnum
 
@@ -79,3 +79,17 @@ class MediaSyncBody(BaseModel):
         default=False,
         description="If True, write full orphan file list to disk",
     )
+    reset: bool = Field(
+        default=False,
+        description="Delete selected media files and database references",
+    )
+
+    @model_validator(mode="after")
+    def validate_reset_options(self) -> "MediaSyncBody":
+        """Reset mode is destructive and cannot run with ordinary sync options."""
+        if self.reset and (self.dry_run or self.force or self.verbose):
+            raise ValueError(
+                "reset mode requires dry_run, force, and verbose to all be false"
+            )
+
+        return self

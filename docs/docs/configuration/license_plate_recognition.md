@@ -92,7 +92,7 @@ Like the other real-time processors in Frigate, license plate recognition runs o
 
 ## Advanced Configuration
 
-Fine-tune the LPR feature using these optional parameters. The only optional parameters that can be set at the camera level are `enabled`, `min_area`, and `enhancement`.
+Fine-tune the LPR feature using these optional parameters. The only optional parameters that can be set at the camera level are `enabled`, `min_area`, `format`, and `enhancement`.
 
 ### Detection
 
@@ -151,6 +151,42 @@ lpr:
 </TabItem>
 </ConfigTabs>
 
+### Country-specific format validation
+
+#### Chinese plates
+
+Mainland China standard plates use one province abbreviation, one Latin letter, and five alphanumeric characters for regular plates, or six for new energy plates. Frigate normalizes the OCR text before validation, so separators such as `·`, spaces, and dashes do not need to be included in the format.
+
+```yaml
+lpr:
+  min_plate_length: 7
+  format: "^[京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼][A-Z][A-Z0-9]{5,6}$"
+```
+
+The camera-level `lpr.format` overrides the global format. Set `min_plate_length` to `7` for these plates so a truncated suffix such as `87802` or `JZ9445` is rejected even when no format is configured.
+
+This example covers regular and new energy plates. Military plates, embassy and consular plates, Hong Kong and Macao plates, and other special-purpose plates need a broader regex, or no `format` at all. Test the expression against representative plates before enabling it in production.
+
+For a camera that sees special-purpose plates, start with these patterns and adjust them to the plates that actually appear:
+
+| Plate type                    | Example pattern               | Notes                                                              |
+| ----------------------------- | ----------------------------- | ------------------------------------------------------------------ |
+| Military                      | `^[A-Z]{1,2}[0-9]{5}$`        | Prefix length varies by service; confirm against local plates.     |
+| Embassy or consular           | `^(使\|领)[0-9]{6}$`          | Use the character shown on the plate.                              |
+| Hong Kong or Macao cross-border | `^粤Z[0-9]{4}[港澳]$`         | Mainland cross-border plate with a Hong Kong or Macao suffix.      |
+| Hong Kong local               | `^[A-Z]{1,2}[0-9]{1,4}$`      | Some local plates are shorter than mainland plates.                |
+| Macao local                   | `^M[A-Z][0-9]{4}$`            | Start with this pattern and adjust for the plates you observe.     |
+
+Combine the patterns that apply to your camera into one anchored expression. The value is validated after OCR normalization, and `re.fullmatch` is used, so keep the outer anchors for readability and test the complete expression:
+
+```yaml
+lpr:
+  min_plate_length: 4
+  format: "^(?:[京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼][A-Z][A-Z0-9]{5,6}|[A-Z]{1,2}[0-9]{5}|(?:使|领)[0-9]{6}|粤Z[0-9]{4}[港澳]|[A-Z]{1,2}[0-9]{1,4}|M[A-Z][0-9]{4})$"
+```
+
+Lower `min_plate_length` when the allowed special plates are shorter than seven characters. If you do not need format validation, omit `format` entirely and keep `min_plate_length` as the only length guard.
+
 ### Matching
 
 <ConfigTabs>
@@ -178,6 +214,23 @@ lpr:
 </TabItem>
 </ConfigTabs>
 
+A literal known plate is matched with the configured `match_distance`, and a successful match normalizes the event plate to the literal text. This is useful when OCR often confuses one character:
+
+```yaml
+lpr:
+  enabled: True
+  min_plate_length: 7
+  format: "^[京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼][A-Z][A-Z0-9]{5,6}$"
+  known_plates:
+    family_car:
+      - 京L87802
+      - 京JZ9445
+    delivery_van:
+      - "^京[AB][0-9]{5}$"
+```
+
+The `family_car` entries are literals, so a near match within `match_distance` is stored using the configured plate text. The `delivery_van` entry is a regular expression, so it only assigns the `sub_label`; it does not rewrite the plate text because a regex has no single canonical value. Use `match_distance: 0` when literals must match exactly.
+
 ### Image Enhancement
 
 <ConfigTabs>
@@ -201,6 +254,42 @@ lpr:
 </ConfigTabs>
 
 If Frigate is already recognizing plates correctly, leave enhancement at the default of `0`. However, if you're experiencing frequent character issues or incomplete plates and you can already easily read the plates yourself, try increasing the value gradually, starting at 3 and adjusting as needed. Use the `debug_save_plates` configuration option (see below) to see how different enhancement levels affect your plates.
+
+#### Enhancement A/B testing
+
+Enhancement is camera-specific. Test one camera at a time and keep detection thresholds, `min_area`, `format`, and the scene unchanged during the comparison. Daytime plates usually work best at `0` to `3`. Nighttime plates may need `5` to `8`. Higher values can sharpen edges, but they can also amplify noise and distort characters.
+
+For the car1 daytime benchmark, test `0` and `3` first. Only test `5` and `8` if `3` does not improve the results or if the same camera also runs at night.
+
+Create a single-play clip for the comparison. Do not use `-stream_loop -1`, because a loop restart can merge different vehicles into one tracked event:
+
+```bash
+ffmpeg -i debug/car1.mp4 -t 40.52 -c copy /tmp/car1-baseline.mp4
+```
+
+Run one pass at each level, changing only the camera-level value:
+
+```yaml
+cameras:
+  car1:
+    lpr:
+      enhancement: 3
+```
+
+Use the same clip and the same event selection for levels `0`, `3`, `5`, and `8`. For each level, record:
+
+| Metric | Definition |
+| --- | --- |
+| Complete plate rate | Events whose final plate exactly matches the ground truth divided by all plate events. |
+| Character error rate | Total Levenshtein distance from the ground truth divided by the total ground-truth character count. |
+| Vehicle association rate | Plates attached to the correct vehicle divided by all recognized plates. |
+| Snapshot plate visibility | Events where the snapshot shows the plate or has a plate crop divided by all plate events. |
+| Variant count | Distinct plate variants per event. Lower is better when accuracy is unchanged. |
+| False attachment count | Plates assigned to a vehicle that did not produce them. |
+
+Use at least 20 to 30 events per level for each lighting condition. Include stopped vehicles, dense traffic, partially occluded plates, backlight, and nighttime motion blur. A level that improves a single easy plate but increases variants or false attachments is not an improvement.
+
+To roll back, restore the previous camera-level `enhancement` value (or remove the override) and restart Frigate if your deployment does not reload camera configuration automatically. The rollback only changes future OCR input; saved events and plate crops are not rewritten.
 
 ### Normalization Rules
 
@@ -254,7 +343,7 @@ These rules must be defined at the global level of your `lpr` config.
 
 Navigate to <NavPath path="Settings > Enrichments > License plate recognition" />.
 
-- **Save debug plates**: Set to on to save captured text on plates for debugging. These images are stored in `/media/frigate/clips/lpr`, organized into subdirectories by `<camera>/<event_id>`, and named based on the capture timestamp.
+- **Save debug plates**: Set to on to save captured text on plates for debugging. These images are stored in `/media/frigate/clips/lpr`, organized into subdirectories by `<camera>/<event_id>`, and named based on the capture timestamp. Each detected text area is saved twice: `<capture>_<index>_raw.jpg` is the original crop, and `<capture>_<index>_ocr.jpg` is the enhanced image passed to OCR.
 
 </TabItem>
 <TabItem value="yaml">
@@ -268,13 +357,74 @@ lpr:
 </TabItem>
 </ConfigTabs>
 
-The saved images are not full plates but rather the specific areas of text detected on the plates. It is normal for the text detection model to sometimes find multiple areas of text on the plate. Use them to analyze what text Frigate recognized and how image enhancement affects detection.
+The saved images are not full plates but rather the specific areas of text detected on the plates. It is normal for the text detection model to sometimes find multiple areas of text on the plate. Compare the `_raw` image with the `_ocr` image to see whether enhancement made the characters easier or harder to read. Use both to analyze what text Frigate recognized and how image enhancement affects detection.
 
 **Note:** Frigate does **not** automatically delete these debug images. Once LPR is functioning correctly, you should disable this option and manually remove the saved files to free up storage.
 
+### Accuracy diagnostics
+
+Use this section when LPR detects a plate but attaches the wrong plate to a vehicle, when the snapshot does not show the plate, or when an event contains several plate variants.
+
+#### Vehicle association
+
+For normal cameras, Frigate runs plate detection on a 2x crop around each tracked vehicle and only accepts a candidate when its plate box fits the expected area:
+
+| Check                | Requirement                                                              |
+| -------------------- | ------------------------------------------------------------------------ |
+| Horizontal position  | Plate center is between 15% and 85% of the vehicle box width             |
+| Vertical position    | Plate center is in the lower half of the vehicle box                     |
+| Plate width          | Between 5% and 50% of the vehicle box width                              |
+| Plate height         | Between 2% and 30% of the vehicle box height                             |
+| Vehicle containment  | At least 80% of the plate box is inside the vehicle box                  |
+| Bottom-clipped frame | If the vehicle touches the frame bottom, the plate center and containment area may extend 15% below the vehicle box |
+
+The anchor point is the center of the vehicle width at 80% of the vehicle height. When several candidates pass the checks, Frigate chooses the one nearest that anchor and then the higher detection score. A candidate whose box has at least 50% of its area inside another tracked vehicle is ignored, which avoids attaching a neighboring car's plate.
+
+Dedicated LPR cameras do not have a tracked vehicle box, so they skip these vehicle association checks and use the plate detector directly. See [Dedicated LPR Cameras](#dedicated-lpr-cameras).
+
+#### Edge-clipped plates
+
+A plate candidate is rejected when its box touches or is within 2 pixels of the vehicle crop edge. Frigate expands the vehicle crop by 20% on the left and right and 15% on the top and bottom, then runs detection once more with the surrounding context. If the candidate is still clipped, the result is rejected with `plate_rejected_reason=edge_clipped`. A candidate that cannot pass the spatial checks is rejected with `plate_rejected_reason=outside_vehicle`. Both checks keep a plate from a neighboring vehicle or from background text out of the event.
+
+#### Event plate locking
+
+The first complete plate candidate becomes the locked event plate after at least two supports. A candidate is complete when it passes `format` and `min_plate_length` validation and is not truncated. Later observations within an edit distance of 2 continue to support the locked plate. Observations farther than 2 characters do not participate in recognition. After two consecutive conflicting observations, the event data sets `plate_conflict` to `true`, keeps the confirmed plate text, and records up to 5 conflicting strings internally. A conflict marks the event for review and does not split the event or change the confirmed plate.
+
+#### Event evidence fields
+
+The following fields are stored in `Event.data`:
+
+| Field                            | Meaning                                                                                                      |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `recognized_license_plate`       | Confirmed normalized plate text                                                                              |
+| `recognized_license_plate_score` | Plate confidence score                                                                                       |
+| `plate_frame_time`               | Unix timestamp of the frame that produced the plate observation                                              |
+| `snapshot_frame_time`            | Unix timestamp of the event snapshot frame, used to classify `plate_source`                                   |
+| `plate_box`                      | Plate box as normalized `[x, y, w, h]` values relative to the detect frame                                |
+| `plate_source`                   | `snapshot` when the plate frame is within 0.5 seconds of the snapshot frame, otherwise `best_observation`     |
+| `plate_conflict`                 | `true` when conflicting plates were observed after the event plate was locked                                |
+| `plate_variants`                 | Debug variants, at most 8, with `raw_plate`, `normalized_plate`, `confidence`, and `support_count`; empty unless `debug_save_plates` is enabled |
+| `plate_crop`                     | Basename of the saved plate crop, or `null` when no crop was written                                          |
+
+When snapshots or clips are saved, Frigate writes a raw plate crop named `<camera>-<event_id>-plate.webp` in the clips directory. The crop has no overlay or timestamp and uses the camera's `snapshots.quality` setting. Retrieve it with `GET /api/events/{event_id}/plate.jpg`, which uses the same camera authorization as the event snapshot and accepts `height` and `quality` query parameters. The endpoint returns `404` when the crop is missing or cannot be decoded. See the [event plate API](../integrations/api/event-plate-events-event-id-plate-jpg-get.api.mdx).
+
+The event snapshot remains a vehicle snapshot. Frigate never replaces it with the plate crop. Older events that do not have these fields keep the existing plate display, with no empty image area, broken image, or extra time hint.
+
+#### Diagnostic signals
+
+Enable debug logging for `frigate.data_processing.common.license_plate` and look for these fields. Each line is prefixed with the camera name.
+
+| Signal                        | Meaning                                                                    |
+| ----------------------------- | -------------------------------------------------------------------------- |
+| `raw_plate='...'`             | Plate text returned by OCR before normalization                            |
+| `normalized_plate='...'`      | Plate text after normalization and replacement rules                       |
+| `plate_rejected_reason=...`   | Why a candidate or clustered plate was rejected                            |
+| `selected_plate='...'`        | Plate chosen as the cluster representative                                 |
+| `selection_reason=...`        | Format, known plate, truncation, length, support, confidence, and area reasons for that choice |
+
 ## Configuration Examples
 
-These configuration parameters are available at the global level. The only optional parameters that should be set at the camera level are `enabled`, `min_area`, and `enhancement`.
+These configuration parameters are available at the global level. The only optional parameters that should be set at the camera level are `enabled`, `min_area`, `format`, and `enhancement`.
 
 <ConfigTabs>
 <TabItem value="ui">
@@ -698,7 +848,7 @@ lpr:
 
 4. Ensure the characters on detected plates are being _recognized_.
    - Check the **Plate recognition** inference time in Enrichment metrics (<NavPath path="Health and Metrics > Enrichments" />). High inference times (> 100ms) could lead to poor recognition results, especially for dedicated LPR cameras where the plate crosses the frame quickly.
-   - Enable `debug_save_plates` to save images of detected text on plates to the clips directory (`/media/frigate/clips/lpr`). Ensure these images are readable and the text is clear.
+   - Enable `debug_save_plates` to save images of detected text on plates to the clips directory (`/media/frigate/clips/lpr`). Each sample includes a `_raw` crop and an `_ocr` image of the enhanced OCR input. Ensure the text is clear in both and check whether enhancement improves or harms readability.
    - Watch the debug view to see plates recognized in real-time. For non-dedicated LPR cameras, the vehicle's label will change to the recognized plate when LPR is enabled and working.
    - Adjust `recognition_threshold` settings per the suggestions [above](#advanced-configuration).
 
