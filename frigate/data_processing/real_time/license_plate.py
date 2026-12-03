@@ -78,6 +78,12 @@ class LicensePlateRealTimeProcessor(LicensePlateProcessingMixin, RealTimeProcess
 
         return None
 
+    def detect_plate_boxes(
+        self, image: np.ndarray
+    ) -> tuple[list[np.ndarray], list[float]]:
+        """Detect every license plate in a pause frame for target selection."""
+        return self._detect_with_scores(image, 0)
+
     def _recognize_plate_crop(self, request_data: dict[str, Any]) -> dict[str, Any]:
         """Run OCR on a license plate crop selected in the review page."""
         encoded = request_data.get("image")
@@ -95,14 +101,17 @@ class LicensePlateRealTimeProcessor(LicensePlateProcessingMixin, RealTimeProcess
             return {"success": False, "message": "Invalid image data."}
 
         if image is None:
-            return {"success": False, "message": "Invalid image data."}
+            return {  # type: ignore[unreachable]
+                "success": False,
+                "message": "Invalid image data.",
+            }
 
         camera = request_data.get("camera")
 
         if camera not in self.config.cameras:
-            camera = next(iter(self.config.cameras), None)
+            camera = next(iter(self.config.cameras), "")
 
-        if camera is None:
+        if not camera:
             return {"success": False, "message": "No cameras configured."}
 
         crop_id = f"crop-{secrets.token_hex(4)}"

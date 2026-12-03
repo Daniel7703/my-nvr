@@ -16,6 +16,15 @@ const lpr: SectionConfigOverrides = {
         },
       },
       {
+        key: "inherited-from-global",
+        health: (ctx) =>
+          ctx.level === "camera" && ctx.fullConfig.lpr?.enabled === true,
+        messageKey: "configMessages.lpr.inheritedFromGlobal",
+        severity: "info",
+        condition: (ctx) =>
+          ctx.level === "camera" && ctx.fullConfig.lpr?.enabled === true,
+      },
+      {
         key: "vehicle-not-tracked",
         health: (ctx) =>
           ctx.fullCameraConfig?.lpr?.enabled === true &&
@@ -72,7 +81,7 @@ const lpr: SectionConfigOverrides = {
       "device",
       "replace_rules",
     ],
-    restartRequired: ["model_size", "enhancement", "device"],
+    restartRequired: ["enabled", "model_size", "enhancement", "device"],
     fieldMessages: [
       {
         key: "model-size-large",

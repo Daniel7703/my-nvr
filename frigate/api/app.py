@@ -6,7 +6,6 @@ import logging
 import os
 import platform
 import traceback
-import urllib
 from datetime import datetime, timedelta
 from functools import reduce
 from io import StringIO
@@ -18,7 +17,6 @@ from fastapi import APIRouter, Body, Path, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.params import Depends
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
-from filelock import FileLock, Timeout
 from markupsafe import escape
 from peewee import SQL, fn, operator
 from pydantic import ValidationError
@@ -29,10 +27,6 @@ from frigate.api.auth import (
     allow_public,
     get_allowed_cameras_for_filter,
     require_role,
-)
-from frigate.api.config_util import (
-    publish_camera_section_updates,
-    swap_runtime_config,
 )
 from frigate.api.defs.query.app_query_parameters import AppTimelineHourlyQueryParameters
 from frigate.api.defs.request.app_body import (
@@ -69,9 +63,7 @@ from frigate.util.builtin import (
     flatten_config_data,
     is_masked_camera_path,
     load_labels,
-    process_config_query_string,
     split_config_key_path,
-    update_yaml_file_bulk,
 )
 from frigate.util.config import (
     apply_section_update,
@@ -79,10 +71,9 @@ from frigate.util.config import (
     redact_credential,
 )
 from frigate.util.env import substitute_frigate_vars
-from frigate.util.live_streams import (
-    generated_transcode_streams,
-    sync_transcode_streams,
-)
+
+# Re-exported for the shared config write path and tests that patch it.
+from frigate.util.live_streams import sync_transcode_streams as sync_transcode_streams
 from frigate.util.object_names import get_categorized_object_names
 from frigate.util.schema import get_config_schema
 from frigate.util.services import (
@@ -1208,228 +1199,9 @@ def _config_path_exists(data: Any, key_path: str) -> bool:
 
 @router.put("/config/set", dependencies=[Depends(require_role(["admin"]))])
 def config_set(request: Request, body: AppConfigSetBody):
-    config_file = find_config_file()
+    from frigate.api.config_write import apply_config_set
 
-    if body.skip_save:
-        return _config_set_in_memory(request, body)
-
-    lock = FileLock(f"{config_file}.lock", timeout=5)
-
-    try:
-        with lock:
-            with open(config_file) as f:
-                old_raw_config = f.read()
-
-            try:
-                updates = {}
-
-                # process query string parameters (takes precedence over body.config_data)
-                parsed_url = urllib.parse.urlparse(str(request.url))
-                query_string = urllib.parse.parse_qs(
-                    parsed_url.query, keep_blank_values=True
-                )
-
-                # Filter out empty keys but keep blank values for non-empty keys
-                query_string = {k: v for k, v in query_string.items() if k}
-
-                error = None
-
-                if query_string:
-                    updates = process_config_query_string(query_string)
-                    error = _find_masked_update(updates)
-                elif body.config_data:
-                    try:
-                        saved_config = ruamel.yaml.YAML(typ="safe").load(old_raw_config)
-                    except ruamel.yaml.YAMLError:
-                        saved_config = None
-                    updates, error = _config_data_to_updates(
-                        body.config_data,
-                        saved_config if isinstance(saved_config, dict) else {},
-                    )
-
-                if error:
-                    return JSONResponse(
-                        content={"success": False, "message": error},
-                        status_code=400,
-                    )
-
-                if not updates:
-                    return JSONResponse(
-                        content=(
-                            {
-                                "success": False,
-                                "message": "No configuration data provided",
-                            }
-                        ),
-                        status_code=400,
-                    )
-
-                # delete replaced paths first so their maps are rewritten in
-                # the order sent; update_yaml would otherwise keep old order
-                if body.replace_paths:
-                    old_yaml = ruamel.yaml.YAML(typ="safe").load(old_raw_config) or {}
-                    updates = {
-                        **{
-                            path: ""
-                            for path in body.replace_paths
-                            if _config_path_exists(old_yaml, path)
-                        },
-                        **updates,
-                    }
-
-                # apply all updates in a single operation
-                update_yaml_file_bulk(config_file, updates)
-
-                # validate the updated config
-                with open(config_file) as f:
-                    new_raw_config = f.read()
-
-                try:
-                    config = FrigateConfig.parse(new_raw_config)
-                except ValidationError as e:
-                    with open(config_file, "w") as f:
-                        f.write(old_raw_config)
-                        f.close()
-                    logger.error(
-                        f"Config Validation Error:\n\n{str(traceback.format_exc())}"
-                    )
-                    error_messages = []
-                    for err in e.errors():
-                        msg = err.get("msg", "")
-                        # Strip pydantic "Value error, " prefix for cleaner display
-                        if msg.startswith("Value error, "):
-                            msg = msg[len("Value error, ") :]
-                        error_messages.append(msg)
-                    message = (
-                        "; ".join(error_messages)
-                        if error_messages
-                        else "Check logs for error message."
-                    )
-                    return JSONResponse(
-                        content=(
-                            {
-                                "success": False,
-                                "message": f"Error saving config: {message}",
-                            }
-                        ),
-                        status_code=400,
-                    )
-                except Exception:
-                    with open(config_file, "w") as f:
-                        f.write(old_raw_config)
-                        f.close()
-                    logger.error(f"\nConfig Error:\n\n{str(traceback.format_exc())}")
-                    return JSONResponse(
-                        content=(
-                            {
-                                "success": False,
-                                "message": "Error parsing config. Check logs for error message.",
-                            }
-                        ),
-                        status_code=400,
-                    )
-                restricted_response = _restricted_go2rtc_response(
-                    old_raw_config, new_raw_config
-                )
-                if restricted_response is not None:
-                    with open(config_file, "w") as f:
-                        f.write(old_raw_config)
-                    return restricted_response
-            except Exception as e:
-                logging.error(f"Error updating config: {e}")
-                return JSONResponse(
-                    content=({"success": False, "message": "Error updating config"}),
-                    status_code=500,
-                )
-
-            # drop runtime overrides for any fields the user just rewrote in
-            # yaml so a stale override doesn't silently win after restart
-            if request.app.dispatcher is not None:
-                request.app.dispatcher.clear_runtime_state_for_yaml_keys(updates.keys())
-
-            go2rtc_synced = True
-
-            if body.requires_restart == 0 or body.update_topic:
-                old_config: FrigateConfig = request.app.frigate_config
-                swap_runtime_config(request.app, config)
-                go2rtc_synced = sync_transcode_streams(
-                    generated_transcode_streams(old_config),
-                    generated_transcode_streams(config),
-                )
-
-                if body.update_topic:
-                    if body.update_topic.startswith("config/cameras/"):
-                        _, _, camera, field = body.update_topic.split("/")
-
-                        if camera == "*":
-                            # Wildcard: fan out update to all cameras
-                            enum_value = CameraConfigUpdateEnum[field]
-                            for camera_name in config.cameras:
-                                settings = config.get_nested_object(
-                                    f"config/cameras/{camera_name}/{field}"
-                                )
-                                request.app.config_publisher.publish_update(
-                                    CameraConfigUpdateTopic(enum_value, camera_name),
-                                    settings,
-                                )
-                        else:
-                            if field == "add":
-                                settings = config.cameras[camera]
-                            elif field == "remove":
-                                settings = old_config.cameras[camera]
-                            else:
-                                settings = config.get_nested_object(body.update_topic)
-
-                            request.app.config_publisher.publish_update(
-                                CameraConfigUpdateTopic(
-                                    CameraConfigUpdateEnum[field], camera
-                                ),
-                                settings,
-                            )
-                    else:
-                        # Generic handling for global config updates
-                        settings = config.get_nested_object(body.update_topic)
-
-                        # Publish None for removal, actual config for add/update
-                        request.app.config_publisher.publisher.publish(
-                            body.update_topic, settings
-                        )
-
-                        # a config/cameras/* topic publishes camera copies, a
-                        # global topic the global object. FrigateConfig.parse
-                        # folds some global sections down into every camera,
-                        # and workers read both objects, so any such section
-                        # needs its camera copies sent alongside the global
-                        # publish above.
-                        if body.update_topic == "config/birdseye":
-                            publish_camera_section_updates(
-                                request.app, config, CameraConfigUpdateEnum.birdseye
-                            )
-
-            return JSONResponse(
-                content=(
-                    {
-                        "success": True,
-                        "message": (
-                            "Config successfully updated"
-                            if body.requires_restart == 0
-                            else "Config successfully updated, restart to apply"
-                        ),
-                        "go2rtc_synced": go2rtc_synced,
-                    }
-                ),
-                status_code=200,
-            )
-    except Timeout:
-        return JSONResponse(
-            content=(
-                {
-                    "success": False,
-                    "message": "Another process is currently updating the config. Please try again in a few seconds.",
-                }
-            ),
-            status_code=503,
-        )
+    return apply_config_set(request, body)
 
 
 @router.get("/vainfo", dependencies=[Depends(allow_any_authenticated())])

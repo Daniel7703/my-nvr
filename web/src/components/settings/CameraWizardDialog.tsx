@@ -20,6 +20,7 @@ import type {
   CameraConfigData,
   ConfigSetBody,
 } from "@/types/cameraWizard";
+import { createLocalVideoCamera } from "@/api/localVideos";
 import {
   processCameraName,
   calculateDetectDimensions,
@@ -157,6 +158,13 @@ export default function CameraWizardDialog({
 
   const handleBack = () => {
     if (currentStep > 0) {
+      if (
+        state.wizardData.sourceType === "local_video" &&
+        currentStep === STEPS.length - 1
+      ) {
+        setCurrentStep(0);
+        return;
+      }
       setCurrentStep(currentStep - 1);
     }
   };
@@ -164,16 +172,86 @@ export default function CameraWizardDialog({
   // Handle navigation after atomic update
   useEffect(() => {
     if (state.shouldNavigateNext) {
-      if (currentStep < STEPS.length - 1 && canProceedToNext()) {
+      if (state.wizardData.sourceType === "local_video" && currentStep === 0) {
+        setCurrentStep(STEPS.length - 1);
+      } else if (currentStep < STEPS.length - 1 && canProceedToNext()) {
         setCurrentStep((s) => s + 1);
       }
       dispatch({ type: "RESET_NAVIGATE" });
     }
-  }, [state.shouldNavigateNext, currentStep, canProceedToNext]);
+  }, [
+    state.shouldNavigateNext,
+    state.wizardData.sourceType,
+    currentStep,
+    canProceedToNext,
+  ]);
 
   // Handle wizard save
   const handleSave = useCallback(
     (wizardData: WizardFormData) => {
+      if (wizardData.sourceType === "local_video") {
+        if (!wizardData.cameraName || !wizardData.localVideoPath) {
+          toast.error(t("cameraWizard.save.localInvalid"));
+          return;
+        }
+
+        const { finalCameraName, friendlyName } = processCameraName(
+          wizardData.cameraName,
+        );
+        setIsLoading(true);
+
+        createLocalVideoCamera({
+          name: finalCameraName,
+          path: wizardData.localVideoPath,
+          ...(friendlyName && { friendly_name: friendlyName }),
+        })
+          .then((response) => {
+            if (!response.success) {
+              throw new Error(response.message);
+            }
+
+            onCameraAdded?.({ name: finalCameraName });
+            toast.success(
+              t("cameraWizard.save.localSuccess", {
+                cameraName: friendlyName || finalCameraName,
+              }),
+              { position: "top-center" },
+            );
+
+            if (response.preview_ready === false) {
+              toast.warning(t("cameraWizard.save.previewWarning"), {
+                position: "top-center",
+              });
+            }
+
+            updateConfig();
+            onClose();
+          })
+          .catch((error) => {
+            const apiError = error as {
+              response?: { data?: { message?: string; detail?: string } };
+              message?: string;
+            };
+            const errorMessage =
+              apiError.response?.data?.message ||
+              apiError.response?.data?.detail ||
+              apiError.message ||
+              "Unknown error";
+
+            toast.error(
+              t("toast.save.error.title", {
+                errorMessage,
+                ns: "common",
+              }),
+              { position: "top-center" },
+            );
+          })
+          .finally(() => {
+            setIsLoading(false);
+          });
+        return;
+      }
+
       if (!wizardData.cameraName || !wizardData.streams) {
         toast.error("Invalid wizard data");
         return;

@@ -15,6 +15,7 @@ from playhouse.sqliteq import SqliteQueueDatabase
 from pydantic import Json
 
 from frigate.api.fastapi_app import create_fastapi_app
+from frigate.api.media import clear_recording_frame_cache
 from frigate.config import FrigateConfig
 from frigate.const import BASE_DIR, CACHE_DIR
 from frigate.debug_replay import DebugReplayManager
@@ -65,6 +66,7 @@ class BaseTestHttp(unittest.TestCase):
 
     def setUp(self, models):
         # setup clean database for each test run
+        clear_recording_frame_cache()
         migrate_db = SqliteDatabase(TEST_DB, pragmas=TEST_DB_PRAGMAS)
         del logging.getLogger("peewee_migrate").handlers[:]
         router = Router(migrate_db)

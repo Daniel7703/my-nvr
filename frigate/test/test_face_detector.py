@@ -107,6 +107,52 @@ class TestFaceBox(unittest.TestCase):
         self.assertEqual(result.face, (50, 50, 110, 110))
 
 
+class TestDetectAll(unittest.TestCase):
+    def test_returns_all_faces_largest_first(self):
+        detector = _detector(
+            [
+                _yunet_row(0, 0, 20, 20),
+                _yunet_row(50, 50, 60, 60),
+                _yunet_row(120, 120, 30, 30),
+            ]
+        )
+
+        results = detector.detect_all(np.zeros((200, 200, 3), np.uint8), 0.5)
+
+        self.assertEqual(
+            [result.face for result in results],
+            [(50, 50, 110, 110), (120, 120, 150, 150), (0, 0, 20, 20)],
+        )
+
+    def test_threshold_filters_faces(self):
+        detector = _detector(
+            [
+                _yunet_row(0, 0, 20, 20, score=0.4),
+                _yunet_row(50, 50, 30, 30, score=0.9),
+            ]
+        )
+
+        results = detector.detect_all(np.zeros((200, 200, 3), np.uint8), 0.5)
+
+        self.assertEqual([result.face for result in results], [(50, 50, 80, 80)])
+
+    def test_single_face_matches_detect(self):
+        detector = _detector([_yunet_row(10, 20, 40, 50)])
+        image = np.zeros((200, 200, 3), np.uint8)
+
+        self.assertEqual(
+            detector.detect_all(image, 0.5)[0],
+            detector.detect(image, 0.5),
+        )
+
+    def test_no_faces_returns_empty_list(self):
+        detector = _detector()
+
+        self.assertEqual(
+            detector.detect_all(np.zeros((200, 200, 3), np.uint8), 0.5), []
+        )
+
+
 class TestLandmarkFitError(unittest.TestCase):
     def test_error_ignores_scale_rotation_and_position(self):
         """The metric must only measure shape, so the threshold is meaningful."""

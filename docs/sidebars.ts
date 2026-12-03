@@ -27,6 +27,7 @@ const sidebars: SidebarsConfig = {
       "usage/history",
       "usage/explore",
       "usage/exports",
+      "usage/tracked-targets",
     ],
     Configuration: [
       "configuration/config",
@@ -89,6 +90,7 @@ const sidebars: SidebarsConfig = {
           "configuration/birdseye",
           "configuration/live",
           "configuration/restream",
+          "configuration/local_video",
           "configuration/phone_camera",
           "configuration/xiaomi_camera",
           "configuration/autotracking",

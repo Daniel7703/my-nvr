@@ -839,7 +839,7 @@ class ReviewSegmentMaintainer(threading.Thread):
             "after": self._review_segment_data(review),
         }
         self.requestor.send_data("reviews", json.dumps(review_update))
-        self.review_publisher.publish(review_update, camera)
+        self.review_publisher.publish(review_update, camera)  # type: ignore[arg-type]
 
     def run(self) -> None:
         while not self.stop_event.is_set():

@@ -15,7 +15,10 @@ import { toast } from "sonner";
 import MSEPlayer from "@/components/player/MsePlayer";
 import { WizardFormData, StreamConfig, TestResult } from "@/types/cameraWizard";
 import { PlayerStatsType, LiveStreamMetadata } from "@/types/live";
-import { detectCameraAudioFeatures } from "@/utils/cameraUtil";
+import {
+  calculateDetectDimensions,
+  detectCameraAudioFeatures,
+} from "@/utils/cameraUtil";
 import { FaCircleCheck, FaTriangleExclamation } from "react-icons/fa6";
 import { LuX } from "react-icons/lu";
 import { Card, CardContent } from "../../ui/card";
@@ -48,6 +51,10 @@ export default function Step4Validation({
   >(new Map());
 
   const streams = useMemo(() => wizardData.streams || [], [wizardData.streams]);
+  const localVideo = wizardData.localVideoMetadata?.video;
+  const localDetectDimensions = localVideo
+    ? calculateDetectDimensions(localVideo.width, localVideo.height)
+    : undefined;
 
   const handleBandwidthUpdate = useCallback(
     (streamId: string, bandwidth: number) => {
@@ -198,6 +205,27 @@ export default function Step4Validation({
   }, [streams, onUpdate, t, performStreamValidation]);
 
   const handleSave = useCallback(async () => {
+    if (wizardData.sourceType === "local_video") {
+      if (
+        !wizardData.cameraName ||
+        !wizardData.localVideoPath ||
+        !wizardData.localVideoMetadata
+      ) {
+        toast.error(t("cameraWizard.step4.saveError"));
+        return;
+      }
+
+      onSave({
+        cameraName: wizardData.cameraName,
+        sourceType: "local_video",
+        localVideoPath: wizardData.localVideoPath,
+        localVideoName: wizardData.localVideoName,
+        localVideoMetadata: wizardData.localVideoMetadata,
+        streams: [],
+      });
+      return;
+    }
+
     if (!wizardData.cameraName || !wizardData.streams?.length) {
       toast.error(t("cameraWizard.step4.saveError"));
       return;
@@ -240,6 +268,14 @@ export default function Step4Validation({
   }, [wizardData, onSave, t, onUpdate, checkBackchannel, registeredStreamIds]);
 
   const canSave = useMemo(() => {
+    if (wizardData.sourceType === "local_video") {
+      return !!(
+        wizardData.cameraName &&
+        wizardData.localVideoPath &&
+        wizardData.localVideoMetadata
+      );
+    }
+
     return (
       wizardData.cameraName &&
       wizardData.streams?.length &&
@@ -251,210 +287,253 @@ export default function Step4Validation({
   return (
     <div className="space-y-6">
       <div className="text-sm text-muted-foreground">
-        {t("cameraWizard.step4.description")}
+        {wizardData.sourceType === "local_video"
+          ? t("cameraWizard.step4.localVideoDescription")
+          : t("cameraWizard.step4.description")}
       </div>
 
-      <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h3 className="text-lg font-medium">
-            {t("cameraWizard.step4.validationTitle")}
-          </h3>
-          <Button
-            onClick={validateAllStreams}
-            disabled={isValidating || streams.length === 0}
-            variant="outline"
-          >
-            {isValidating && <ActivityIndicator className="mr-2 size-4" />}
-            {isValidating
-              ? t("cameraWizard.step4.connecting")
-              : t("cameraWizard.step4.connectAllStreams")}
-          </Button>
-        </div>
+      {wizardData.sourceType === "local_video" ? (
+        <Card
+          className="bg-secondary text-primary"
+          data-testid="local-video-summary"
+        >
+          <CardContent className="space-y-3 p-4">
+            <h3 className="text-lg font-medium">
+              {t("cameraWizard.step4.localVideoTitle")}
+            </h3>
+            <div className="font-medium">
+              {wizardData.localVideoName || wizardData.localVideoPath}
+            </div>
+            {localVideo && (
+              <>
+                <div className="text-sm text-muted-foreground">
+                  {localVideo.width}x{localVideo.height}
+                  {localVideo.fps
+                    ? ` · ${Number(localVideo.fps.toFixed(2))} ${t("cameraWizard.testResultLabels.fps")}`
+                    : ""}
+                  {localVideo.codec ? ` · ${localVideo.codec}` : ""}
+                  {localVideo.duration
+                    ? ` · ${Math.round(localVideo.duration)}s`
+                    : ""}
+                </div>
+                {localDetectDimensions && (
+                  <div className="text-sm">
+                    {t("cameraWizard.step4.localVideoDetectResolution", {
+                      width: localDetectDimensions.width,
+                      height: localDetectDimensions.height,
+                    })}
+                  </div>
+                )}
+              </>
+            )}
+            <div className="rounded-md border border-selected/40 bg-selected/10 p-3 text-sm">
+              {t("cameraWizard.step4.localVideoRestartNotice")}
+            </div>
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-lg font-medium">
+              {t("cameraWizard.step4.validationTitle")}
+            </h3>
+            <Button
+              onClick={validateAllStreams}
+              disabled={isValidating || streams.length === 0}
+              variant="outline"
+            >
+              {isValidating && <ActivityIndicator className="mr-2 size-4" />}
+              {isValidating
+                ? t("cameraWizard.step4.connecting")
+                : t("cameraWizard.step4.connectAllStreams")}
+            </Button>
+          </div>
 
-        <div className="space-y-3">
-          {streams.map((stream, index) => {
-            const result = validationResults.get(stream.id);
-            return (
-              <Card key={stream.id} className="bg-secondary text-primary">
-                <CardContent className="space-y-4 p-4">
-                  <div className="mb-2 flex items-center justify-between">
-                    <div className="flex items-end gap-2">
-                      <div className="flex flex-col space-y-1">
-                        <div className="flex flex-row items-center">
-                          <h4 className="mr-2 font-medium">
-                            {t("cameraWizard.step4.streamTitle", {
-                              number: index + 1,
-                            })}
-                          </h4>
-                          {stream.roles.map((role) => (
-                            <Badge
-                              variant="outline"
-                              key={role}
-                              className="mx-1 text-xs"
-                            >
-                              {role}
-                            </Badge>
-                          ))}
-                        </div>
-                        {result && result.success && (
-                          <div className="mb-2 text-sm text-muted-foreground">
-                            {[
-                              result.resolution,
-                              result.fps
-                                ? `${result.fps} ${t("cameraWizard.testResultLabels.fps")}`
-                                : null,
-                              result.videoCodec,
-                              result.audioCodec,
-                            ]
-                              .filter(Boolean)
-                              .join(" · ")}
+          <div className="space-y-3">
+            {streams.map((stream, index) => {
+              const result = validationResults.get(stream.id);
+              return (
+                <Card key={stream.id} className="bg-secondary text-primary">
+                  <CardContent className="space-y-4 p-4">
+                    <div className="mb-2 flex items-center justify-between">
+                      <div className="flex items-end gap-2">
+                        <div className="flex flex-col space-y-1">
+                          <div className="flex flex-row items-center">
+                            <h4 className="mr-2 font-medium">
+                              {t("cameraWizard.step4.streamTitle", {
+                                number: index + 1,
+                              })}
+                            </h4>
+                            {stream.roles.map((role) => (
+                              <Badge
+                                variant="outline"
+                                key={role}
+                                className="mx-1 text-xs"
+                              >
+                                {role}
+                              </Badge>
+                            ))}
                           </div>
-                        )}
-                      </div>
-                    </div>
-                    {result?.success && (
-                      <div className="flex items-center gap-2 text-sm">
-                        <FaCircleCheck className="size-4 text-success" />
-                        <span className="text-success">
-                          {t("cameraWizard.step2.connected")}
-                        </span>
-                      </div>
-                    )}
-                    {result && !result.success && (
-                      <div className="flex items-center gap-2 text-sm">
-                        <LuX className="size-4 text-danger" />
-                        <span className="text-danger">
-                          {t("cameraWizard.step2.notConnected")}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-
-                  {result?.success && (
-                    <div className="mb-3">
-                      <StreamPreview
-                        stream={stream}
-                        onBandwidthUpdate={handleBandwidthUpdate}
-                        onStreamRegistered={(go2rtcStreamId) => {
-                          setRegisteredStreamIds((prev) =>
-                            new Map(prev).set(stream.id, go2rtcStreamId),
-                          );
-                        }}
-                      />
-                    </div>
-                  )}
-
-                  {result?.success && (
-                    <div className="mb-3 flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm">
-                          {t("cameraWizard.step4.ffmpegModule")}
-                        </span>
-                        <Popover>
-                          <PopoverTrigger asChild>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="h-4 w-4 p-0"
-                            >
-                              <LuInfo className="size-3" />
-                            </Button>
-                          </PopoverTrigger>
-                          <PopoverContent className="pointer-events-auto w-80 text-xs">
-                            <div className="space-y-2">
-                              <div className="font-medium">
-                                {t("cameraWizard.step4.ffmpegModule")}
-                              </div>
-                              <div className="text-muted-foreground">
-                                {t(
-                                  "cameraWizard.step4.ffmpegModuleDescription",
-                                )}
-                              </div>
+                          {result && result.success && (
+                            <div className="mb-2 text-sm text-muted-foreground">
+                              {[
+                                result.resolution,
+                                result.fps
+                                  ? `${result.fps} ${t("cameraWizard.testResultLabels.fps")}`
+                                  : null,
+                                result.videoCodec,
+                                result.audioCodec,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
                             </div>
-                          </PopoverContent>
-                        </Popover>
+                          )}
+                        </div>
                       </div>
-                      <Switch
-                        checked={stream.useFfmpeg || false}
-                        onCheckedChange={(checked) => {
-                          onUpdate({
-                            streams: streams.map((s) =>
-                              s.id === stream.id
-                                ? { ...s, useFfmpeg: checked }
-                                : s,
-                            ),
-                          });
-                        }}
-                      />
-                    </div>
-                  )}
-
-                  <div className="mb-2 flex flex-col justify-between gap-1 md:flex-row md:items-center">
-                    <span className="break-all text-sm text-muted-foreground">
-                      {maskUri(stream.url)}
-                    </span>
-                    <Button
-                      onClick={() => {
-                        if (result?.success) {
-                          // Disconnect: clear the test result
-                          onUpdate({
-                            streams: streams.map((s) =>
-                              s.id === stream.id
-                                ? { ...s, testResult: undefined }
-                                : s,
-                            ),
-                          });
-                        } else {
-                          // Test/Connect: perform validation
-                          validateStream(stream);
-                        }
-                      }}
-                      disabled={
-                        testingStreams.has(stream.id) || !stream.url.trim()
-                      }
-                      variant="outline"
-                      size="sm"
-                    >
-                      {testingStreams.has(stream.id) && (
-                        <ActivityIndicator className="mr-2 size-4" />
+                      {result?.success && (
+                        <div className="flex items-center gap-2 text-sm">
+                          <FaCircleCheck className="size-4 text-success" />
+                          <span className="text-success">
+                            {t("cameraWizard.step2.connected")}
+                          </span>
+                        </div>
                       )}
-                      {result?.success
-                        ? t("cameraWizard.step4.disconnectStream")
-                        : testingStreams.has(stream.id)
-                          ? t("cameraWizard.step4.connectingStream")
-                          : t("cameraWizard.step4.connectStream")}
-                    </Button>
-                  </div>
+                      {result && !result.success && (
+                        <div className="flex items-center gap-2 text-sm">
+                          <LuX className="size-4 text-danger" />
+                          <span className="text-danger">
+                            {t("cameraWizard.step2.notConnected")}
+                          </span>
+                        </div>
+                      )}
+                    </div>
 
-                  {result && (
-                    <div className="space-y-2">
-                      <div className="text-xs">
-                        {t("cameraWizard.step4.issues.title")}
-                      </div>
-                      <div className="rounded-lg bg-background p-3">
-                        <StreamIssues
+                    {result?.success && (
+                      <div className="mb-3">
+                        <StreamPreview
                           stream={stream}
-                          measuredBandwidth={measuredBandwidth}
-                          wizardData={wizardData}
+                          onBandwidthUpdate={handleBandwidthUpdate}
+                          onStreamRegistered={(go2rtcStreamId) => {
+                            setRegisteredStreamIds((prev) =>
+                              new Map(prev).set(stream.id, go2rtcStreamId),
+                            );
+                          }}
                         />
                       </div>
-                    </div>
-                  )}
+                    )}
 
-                  {result && !result.success && (
-                    <div className="rounded-md border border-danger/20 bg-danger/10 p-3 text-sm text-danger">
-                      <div className="font-medium">
-                        {t("cameraWizard.step2.testFailedTitle")}
+                    {result?.success && (
+                      <div className="mb-3 flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm">
+                            {t("cameraWizard.step4.ffmpegModule")}
+                          </span>
+                          <Popover>
+                            <PopoverTrigger asChild>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="h-4 w-4 p-0"
+                              >
+                                <LuInfo className="size-3" />
+                              </Button>
+                            </PopoverTrigger>
+                            <PopoverContent className="pointer-events-auto w-80 text-xs">
+                              <div className="space-y-2">
+                                <div className="font-medium">
+                                  {t("cameraWizard.step4.ffmpegModule")}
+                                </div>
+                                <div className="text-muted-foreground">
+                                  {t(
+                                    "cameraWizard.step4.ffmpegModuleDescription",
+                                  )}
+                                </div>
+                              </div>
+                            </PopoverContent>
+                          </Popover>
+                        </div>
+                        <Switch
+                          checked={stream.useFfmpeg || false}
+                          onCheckedChange={(checked) => {
+                            onUpdate({
+                              streams: streams.map((s) =>
+                                s.id === stream.id
+                                  ? { ...s, useFfmpeg: checked }
+                                  : s,
+                              ),
+                            });
+                          }}
+                        />
                       </div>
-                      <div className="mt-1 text-xs">{result.error}</div>
+                    )}
+
+                    <div className="mb-2 flex flex-col justify-between gap-1 md:flex-row md:items-center">
+                      <span className="break-all text-sm text-muted-foreground">
+                        {maskUri(stream.url)}
+                      </span>
+                      <Button
+                        onClick={() => {
+                          if (result?.success) {
+                            // Disconnect: clear the test result
+                            onUpdate({
+                              streams: streams.map((s) =>
+                                s.id === stream.id
+                                  ? { ...s, testResult: undefined }
+                                  : s,
+                              ),
+                            });
+                          } else {
+                            // Test/Connect: perform validation
+                            validateStream(stream);
+                          }
+                        }}
+                        disabled={
+                          testingStreams.has(stream.id) || !stream.url.trim()
+                        }
+                        variant="outline"
+                        size="sm"
+                      >
+                        {testingStreams.has(stream.id) && (
+                          <ActivityIndicator className="mr-2 size-4" />
+                        )}
+                        {result?.success
+                          ? t("cameraWizard.step4.disconnectStream")
+                          : testingStreams.has(stream.id)
+                            ? t("cameraWizard.step4.connectingStream")
+                            : t("cameraWizard.step4.connectStream")}
+                      </Button>
                     </div>
-                  )}
-                </CardContent>
-              </Card>
-            );
-          })}
+
+                    {result && (
+                      <div className="space-y-2">
+                        <div className="text-xs">
+                          {t("cameraWizard.step4.issues.title")}
+                        </div>
+                        <div className="rounded-lg bg-background p-3">
+                          <StreamIssues
+                            stream={stream}
+                            measuredBandwidth={measuredBandwidth}
+                            wizardData={wizardData}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {result && !result.success && (
+                      <div className="rounded-md border border-danger/20 bg-danger/10 p-3 text-sm text-danger">
+                        <div className="font-medium">
+                          {t("cameraWizard.step2.testFailedTitle")}
+                        </div>
+                        <div className="mt-1 text-xs">{result.error}</div>
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </div>
         </div>
-      </div>
+      )}
 
       <div className="flex flex-col-reverse gap-2 pt-6 sm:flex-row sm:justify-end">
         {onBack && (

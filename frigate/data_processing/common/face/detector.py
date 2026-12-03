@@ -68,6 +68,9 @@ class DetectionResult:
     # floats for sub pixel alignment accuracy
     landmarks: tuple[tuple[float, float], ...]
 
+    # detector confidence for the face box
+    confidence: float = 1.0
+
 
 class FaceDetector:
     """Face detection runner."""
@@ -154,8 +157,21 @@ class FaceDetector:
         Returns:
             The largest detected face with its landmarks, or None
         """
+        detections = self.detect_all(input, threshold)
+        return detections[0] if detections else None
+
+    def detect_all(self, input: np.ndarray, threshold: float) -> list[DetectionResult]:
+        """Detect every face in the input image.
+
+        Args:
+            input: The image to run detection on
+            threshold: Minimum detection confidence to accept a face
+
+        Returns:
+            All detected faces with their landmarks, largest first
+        """
         if not self.detector:
-            return None
+            return []
 
         height, width = input.shape[:2]
 
@@ -174,10 +190,9 @@ class FaceDetector:
             faces = self.detector.detect(input)
 
         if faces is None or faces[1] is None:
-            return None  # type: ignore[unreachable]
+            return []  # type: ignore[unreachable]
 
-        best: DetectionResult | None = None
-        best_area = 0
+        detections: list[DetectionResult] = []
 
         for potential_face in faces[1]:
             if potential_face[-1] < threshold:
@@ -194,22 +209,22 @@ class FaceDetector:
                 min(int(raw_x + float(potential_face[2]) / scale_factor), width),
                 min(int(raw_y + float(potential_face[3]) / scale_factor), height),
             )
-            bbox_area = area(bbox)
-
-            if bbox_area <= best_area:
-                continue
 
             # landmarks are left unclamped for a more accurate alignment fit
-            best = DetectionResult(
-                face=bbox,
-                landmarks=tuple(
-                    (float(x) / scale_factor, float(y) / scale_factor)
-                    for x, y in potential_face[4:14].reshape(5, 2)
-                ),
+            detections.append(
+                DetectionResult(
+                    face=bbox,
+                    landmarks=tuple(
+                        (float(x) / scale_factor, float(y) / scale_factor)
+                        for x, y in potential_face[4:14].reshape(5, 2)
+                    ),
+                    confidence=float(potential_face[-1]),
+                )
             )
-            best_area = bbox_area
 
-        return best
+        # stable sort keeps YuNet's order for equal areas
+        detections.sort(key=lambda detection: area(detection.face), reverse=True)
+        return detections
 
     def get_face_landmarks(
         self, input: np.ndarray, threshold: float = 0.5

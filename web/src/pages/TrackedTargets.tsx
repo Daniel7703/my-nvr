@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { FrigateConfig } from "@/types/frigateConfig";
+import TargetDiagnosticsPanel from "@/components/trackedTargets/TargetDiagnosticsPanel";
 import {
   TrackedTarget,
   TrackedTargetHit,
@@ -296,6 +297,8 @@ export default function TrackedTargets() {
       {targetsError && (
         <div className="text-sm text-red-500">{t("page.error_load")}</div>
       )}
+
+      {config && <TargetDiagnosticsPanel config={config} isAdmin={isAdmin} />}
 
       <div className="flex items-center gap-2">
         <label className="text-sm" htmlFor="kind-filter">

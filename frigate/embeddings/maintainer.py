@@ -8,6 +8,8 @@ import threading
 from multiprocessing.synchronize import Event as MpEvent
 from typing import Any
 
+import cv2
+import numpy as np
 from peewee import DoesNotExist
 
 from frigate.comms.config_updater import ConfigSubscriber
@@ -41,6 +43,20 @@ from frigate.config.camera.updater import (
 from frigate.config.classification import ObjectClassificationType
 from frigate.data_processing.common.license_plate.model import (
     LicensePlateModelRunner,
+)
+from frigate.data_processing.common.target_candidates import (
+    FACE_KIND,
+    MAX_TARGET_FRAMES,
+    PLATE_KIND,
+    TargetCandidate,
+    build_face_candidates,
+    build_plate_candidates,
+    crop_box,
+    expand_box,
+    normalized_box,
+    selection_padding,
+    sharpness_score,
+    sort_candidates,
 )
 from frigate.data_processing.post.api import PostProcessorApi
 from frigate.data_processing.post.audio_transcription import (
@@ -470,11 +486,157 @@ class EmbeddingMaintainer(threading.Thread):
             f"Added classification processor for model: {model_name} (type: {type(processor).__name__})"
         )
 
+    def _detect_targets(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Detect face and plate candidates on pause frames.
+
+        Models stay loaded in their realtime processors, so this only decodes
+        the submitted frames, runs the existing detectors, and scores the
+        regions on the source image.
+        """
+        requested = {
+            kind
+            for kind in (data.get("types") or [FACE_KIND, PLATE_KIND])
+            if kind in {FACE_KIND, PLATE_KIND}
+        }
+        face_processor = next(
+            (
+                processor
+                for processor in self.realtime_processors
+                if isinstance(processor, FaceRealTimeProcessor)
+            ),
+            None,
+        )
+        plate_processor = next(
+            (
+                processor
+                for processor in self.realtime_processors
+                if isinstance(processor, LicensePlateRealTimeProcessor)
+            ),
+            None,
+        )
+
+        unavailable = [
+            kind
+            for kind, processor in (
+                (FACE_KIND, face_processor),
+                (PLATE_KIND, plate_processor),
+            )
+            if kind in requested and processor is None
+        ]
+
+        frames = []
+        for frame in (data.get("frames") or [])[:MAX_TARGET_FRAMES]:
+            index = frame.get("index")
+            frame_time = frame.get("frame_time")
+            stream_type = frame.get("stream_type")
+            encoded = frame.get("image")
+
+            try:
+                image = cv2.imdecode(
+                    np.frombuffer(base64.b64decode(encoded), dtype=np.uint8),
+                    cv2.IMREAD_COLOR,
+                )
+            except (TypeError, ValueError):
+                image = None
+
+            if image is None:
+                frames.append(
+                    {
+                        "index": index,
+                        "frame_time": frame_time,
+                        "stream_type": stream_type,
+                        "error": "Invalid image data",
+                        "score": 0.0,
+                        "candidates": [],
+                    }
+                )
+                continue
+
+            height, width = image.shape[:2]
+            candidates = []
+
+            if FACE_KIND in requested and face_processor is not None:
+                candidates.extend(
+                    build_face_candidates(image, face_processor.detect_faces(image))
+                )
+
+            if PLATE_KIND in requested and plate_processor is not None:
+                boxes, scores = plate_processor.detect_plate_boxes(image)
+                candidates.extend(build_plate_candidates(image, boxes, scores))
+
+            candidates = sort_candidates(candidates)
+            frames.append(
+                {
+                    "index": index,
+                    "frame_time": frame_time,
+                    "stream_type": stream_type,
+                    "width": width,
+                    "height": height,
+                    "score": candidates[0].score if candidates else 0.0,
+                    "candidates": [
+                        self._candidate_payload(candidate, image, width, height)
+                        for candidate in candidates
+                    ],
+                }
+            )
+
+        frames.sort(
+            key=lambda frame: (
+                -frame["score"],
+                frame.get("frame_time") or 0.0,
+            )
+        )
+
+        return {
+            "success": True,
+            "frames": frames,
+            "unavailable_types": unavailable,
+        }
+
+    @staticmethod
+    def _candidate_payload(
+        candidate: TargetCandidate,
+        image: np.ndarray,
+        width: int,
+        height: int,
+    ) -> dict[str, Any]:
+        """Serialize a candidate with its selection crop."""
+        selection = expand_box(
+            candidate.box,
+            selection_padding(candidate.kind),
+            width,
+            height,
+        )
+        crop = crop_box(image, selection)
+        encoded_crop = None
+
+        if crop.size:
+            ok, buffer = cv2.imencode(".jpg", crop, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+            if ok:
+                encoded_crop = base64.b64encode(buffer.tobytes()).decode("ascii")
+
+        return {
+            "kind": candidate.kind,
+            "box": list(candidate.box),
+            "normalized_box": list(normalized_box(candidate.box, width, height)),
+            "selection_box": list(selection),
+            "confidence": round(candidate.confidence, 4),
+            "score": candidate.score,
+            "sharpness": round(sharpness_score(crop), 2),
+            "exposure": round(candidate.exposure, 4),
+            "crop_width": selection[2] - selection[0],
+            "crop_height": selection[3] - selection[1],
+            "crop": encoded_crop,
+        }
+
     def _process_requests(self) -> None:
         """Process embeddings requests"""
 
         def _handle_request(topic: str, data: dict[str, Any]) -> str:
             try:
+                if topic == EmbeddingsRequestEnum.detect_targets.value:
+                    return self._detect_targets(data)
+
                 # First handle the embedding-specific topics when semantic search is enabled
                 if self.config.semantic_search.enabled:
                     if topic == EmbeddingsRequestEnum.embed_description.value:

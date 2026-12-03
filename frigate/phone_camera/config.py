@@ -8,6 +8,7 @@ from the phone browser.
 import logging
 import os
 import subprocess
+from typing import cast
 
 from filelock import FileLock, Timeout
 from ruamel.yaml import YAML
@@ -138,14 +139,16 @@ def add_phone_camera(config_file: str, name: str) -> FrigateConfig:
             try:
                 with open(config_file) as f:
                     new_raw = f.read()
-                config = FrigateConfig.parse(new_raw)
+                config = cast(FrigateConfig, FrigateConfig.parse(new_raw))
             except Exception as err:
                 _restore(config_file, old_raw)
                 raise PhoneCameraConfigError(
                     f"Unable to parse config after adding {name}"
                 ) from err
 
-            if name not in config.cameras or name not in (config.go2rtc.streams or {}):
+            go2rtc_streams = config.go2rtc.model_dump().get("streams") or {}
+
+            if name not in config.cameras or name not in go2rtc_streams:
                 _restore(config_file, old_raw)
                 raise PhoneCameraConfigError(
                     f"Phone camera {name} was not written to the config"
@@ -190,7 +193,7 @@ def remove_phone_camera(config_file: str, name: str) -> FrigateConfig:
             try:
                 with open(config_file) as f:
                     new_raw = f.read()
-                config = FrigateConfig.parse(new_raw)
+                config = cast(FrigateConfig, FrigateConfig.parse(new_raw))
             except Exception as err:
                 _restore(config_file, old_raw)
                 raise PhoneCameraConfigError(

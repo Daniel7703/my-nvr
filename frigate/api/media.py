@@ -7,8 +7,11 @@ import math
 import os
 import subprocess as sp
 import tempfile
+import threading
 import time
+from collections import OrderedDict
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import Enum
 from pathlib import Path as FilePath
@@ -38,6 +41,7 @@ from frigate.api.defs.query.media_query_parameters import (
 from frigate.api.defs.tags import Tags
 from frigate.camera.state import CameraState
 from frigate.config import FrigateConfig
+from frigate.config.camera.ffmpeg import FfmpegConfig
 from frigate.config.camera.snapshots import SnapshotsConfig
 from frigate.const import (
     CACHE_DIR,
@@ -45,6 +49,14 @@ from frigate.const import (
     PREVIEW_FRAME_TYPE,
     STREAM_TYPE_MAIN,
     STREAM_TYPE_SUB,
+)
+from frigate.data_processing.common.target_candidates import (
+    DEFAULT_TARGET_FRAMES,
+    DEFAULT_TARGET_WINDOW,
+    FACE_KIND,
+    MAX_TARGET_FRAMES,
+    MAX_TARGET_WINDOW,
+    PLATE_KIND,
 )
 from frigate.models import Event, Previews, Recordings, Regions, ReviewSegment
 from frigate.output.preview import get_most_recent_preview_frame
@@ -107,6 +119,203 @@ def _resolve_cache_age(max_cache_age: int) -> int:
         return max_cache_age
 
     return max_cache_age.default
+
+
+@dataclass(frozen=True)
+class RecordingFrame:
+    """A still frame extracted from a recording segment.
+
+    `width` and `height` describe the extracted image, which may differ from
+    the source resolution when a `height` limit was requested.
+    """
+
+    data: bytes
+    width: int
+    height: int
+    stream_type: str
+    frame_time: float
+
+
+# Extracted stills are reused by the snapshot and target candidate endpoints.
+# Segments are immutable, so a short TTL is enough to collapse repeated
+# requests while keeping memory bounded.
+RECORDING_FRAME_CACHE_TTL = 5.0
+RECORDING_FRAME_CACHE_MAX_BYTES = 64 * 1024 * 1024
+
+_recording_frame_cache: OrderedDict[
+    tuple[str, float, str, int | None], tuple[float, RecordingFrame]
+] = OrderedDict()
+_recording_frame_cache_bytes = 0
+_recording_frame_cache_lock = threading.Lock()
+
+
+def clear_recording_frame_cache() -> None:
+    """Drop all cached recording frames."""
+    global _recording_frame_cache_bytes
+
+    with _recording_frame_cache_lock:
+        _recording_frame_cache.clear()
+        _recording_frame_cache_bytes = 0
+
+
+def _get_cached_recording_frame(
+    key: tuple[str, float, str, int | None],
+) -> RecordingFrame | None:
+    global _recording_frame_cache_bytes
+
+    now = time.monotonic()
+    with _recording_frame_cache_lock:
+        cached = _recording_frame_cache.get(key)
+        if cached is None:
+            return None
+
+        expires_at, frame = cached
+        if expires_at <= now:
+            del _recording_frame_cache[key]
+            _recording_frame_cache_bytes -= len(frame.data)
+            return None
+
+        _recording_frame_cache.move_to_end(key)
+        return frame
+
+
+def _put_cached_recording_frame(
+    key: tuple[str, float, str, int | None], frame: RecordingFrame
+) -> None:
+    global _recording_frame_cache_bytes
+
+    size = len(frame.data)
+    if size > RECORDING_FRAME_CACHE_MAX_BYTES:
+        return
+
+    with _recording_frame_cache_lock:
+        existing = _recording_frame_cache.pop(key, None)
+        if existing is not None:
+            _recording_frame_cache_bytes -= len(existing[1].data)
+
+        _recording_frame_cache[key] = (
+            time.monotonic() + RECORDING_FRAME_CACHE_TTL,
+            frame,
+        )
+        _recording_frame_cache_bytes += size
+
+        while (
+            _recording_frame_cache_bytes > RECORDING_FRAME_CACHE_MAX_BYTES
+            and _recording_frame_cache
+        ):
+            _, (_, evicted) = _recording_frame_cache.popitem(last=False)
+            _recording_frame_cache_bytes -= len(evicted.data)
+
+
+def _find_recording(
+    camera_name: str, frame_time: float
+) -> tuple[Recordings, float] | None:
+    """Return the recording row that covers frame_time, preferring main.
+
+    Returns the row and the time used for the lookup, which may be rounded up
+    when the requested time falls between segment boundaries.
+    """
+    for candidate_time in (frame_time, math.ceil(frame_time)):
+        try:
+            recording = (
+                Recordings.select(
+                    Recordings.path,
+                    Recordings.start_time,
+                    Recordings.stream_type,
+                )
+                .where(recording_overlap(candidate_time, candidate_time))
+                .where(Recordings.camera == camera_name)
+                .order_by(Recordings.stream_type.asc(), Recordings.start_time.desc())
+                .limit(1)
+                .get()
+            )
+            return recording, candidate_time
+        except DoesNotExist:
+            continue
+
+    return None
+
+
+def _read_image_dimensions(image_data: bytes) -> tuple[int, int]:
+    """Read PNG/JPEG dimensions without decoding when possible."""
+    if image_data.startswith(b"\x89PNG\r\n\x1a\n") and len(image_data) >= 24:
+        width = int.from_bytes(image_data[16:20], "big")
+        height = int.from_bytes(image_data[20:24], "big")
+        return width, height
+
+    if image_data.startswith(b"\xff\xd8"):
+        index = 2
+        while index + 9 < len(image_data):
+            if image_data[index] != 0xFF:
+                index += 1
+                continue
+
+            marker = image_data[index + 1]
+            if marker in (0xD8, 0xD9, 0x01) or 0xD0 <= marker <= 0xD7:
+                index += 2
+                continue
+
+            length = int.from_bytes(image_data[index + 2 : index + 4], "big")
+            if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+                height = int.from_bytes(image_data[index + 5 : index + 7], "big")
+                width = int.from_bytes(image_data[index + 7 : index + 9], "big")
+                return width, height
+
+            if length < 2:
+                break
+
+            index += 2 + length
+
+    image = cv2.imdecode(np.frombuffer(image_data, np.uint8), cv2.IMREAD_GRAYSCALE)
+    if image is None:
+        return 0, 0
+
+    return int(image.shape[1]), int(image.shape[0])
+
+
+def get_recording_frame(
+    ffmpeg_config: FfmpegConfig,
+    camera_name: str,
+    frame_time: float,
+    codec: str = "mjpeg",
+    height: int | None = None,
+) -> RecordingFrame | None:
+    """Extract a still from the recording that covers frame_time.
+
+    The recording query orders by stream type, so the main stream is preferred
+    over the sub stream. Results are cached per output format for a few
+    seconds to avoid extracting the same frame twice.
+    """
+    key = (camera_name, round(frame_time, 3), codec, height)
+    cached = _get_cached_recording_frame(key)
+    if cached is not None:
+        return cached
+
+    recording = _find_recording(camera_name, frame_time)
+    if recording is None:
+        return None
+
+    recording_row, effective_time = recording
+    image_data = get_image_from_recording(
+        ffmpeg_config,
+        recording_row.path,
+        effective_time - recording_row.start_time,
+        codec,
+        height,
+    )
+    if not image_data:
+        return None
+
+    width, image_height = _read_image_dimensions(image_data)
+    frame = RecordingFrame(
+        data=image_data,
+        width=width,
+        height=image_height,
+        stream_type=recording_row.stream_type,
+        frame_time=frame_time,
+    )
+    _put_cached_recording_frame(key, frame)
+    return frame
 
 
 @router.get(
@@ -363,73 +572,223 @@ async def get_snapshot_from_recording(
             content={"success": False, "message": "Camera not found"},
             status_code=404,
         )
-    recording: Recordings | None = None
+    codec = "png" if format == "png" else "mjpeg"
+    mime_type = "png" if format == "png" else "jpeg"
+    config: FrigateConfig = request.app.frigate_config
 
-    try:
-        recording = (
-            Recordings.select(
-                Recordings.path,
-                Recordings.start_time,
-            )
-            .where(recording_overlap(frame_time, frame_time))
-            .where(Recordings.camera == camera_name)
-            .order_by(Recordings.stream_type.asc(), Recordings.start_time.desc())
-            .limit(1)
-            .get()
-        )
-    except DoesNotExist:
-        # try again with a rounded frame time as it may be between
-        # the rounded segment start time
-        frame_time = math.ceil(frame_time)
-        try:
-            recording = (
-                Recordings.select(
-                    Recordings.path,
-                    Recordings.start_time,
-                )
-                .where(recording_overlap(frame_time, frame_time))
-                .where(Recordings.camera == camera_name)
-                .order_by(Recordings.stream_type.asc(), Recordings.start_time.desc())
-                .limit(1)
-                .get()
-            )
-        except DoesNotExist:
-            pass
+    frame = await asyncio.to_thread(
+        get_recording_frame,
+        config.ffmpeg,
+        camera_name,
+        frame_time,
+        codec,
+        height,
+    )
 
-    if recording is not None:
-        time_in_segment = frame_time - recording.start_time
-        codec = "png" if format == "png" else "mjpeg"
-        mime_type = "png" if format == "png" else "jpeg"
-        config: FrigateConfig = request.app.frigate_config
-
-        image_data = await asyncio.to_thread(
-            get_image_from_recording,
-            config.ffmpeg,
-            recording.path,
-            time_in_segment,
-            codec,
-            height,
-        )
-
-        if not image_data:
-            return JSONResponse(
-                content=(
-                    {
-                        "success": False,
-                        "message": f"Unable to parse frame at time {frame_time}",
-                    }
-                ),
-                status_code=404,
-            )
-        return Response(image_data, headers={"Content-Type": f"image/{mime_type}"})
-    else:
+    if frame is None:
         return JSONResponse(
             content={
                 "success": False,
-                "message": "Recording not found at {}".format(frame_time),
+                "message": f"Recording not found at {frame_time}",
             },
             status_code=404,
         )
+
+    return Response(frame.data, headers={"Content-Type": f"image/{mime_type}"})
+
+
+def _candidate_frame_offsets(window: float, max_frames: int) -> list[float]:
+    """Return pause point offsets for candidate sampling.
+
+    The offsets are evenly spaced across the window and include the pause
+    point when an odd number of frames is requested.
+    """
+    if window <= 0 or max_frames <= 1:
+        return [0.0]
+
+    step = (window * 2) / (max_frames - 1)
+    return [-window + step * index for index in range(max_frames)]
+
+
+def _parse_candidate_types(types: str) -> list[str] | None:
+    """Parse the comma separated candidate type filter."""
+    parsed = [part.strip().lower() for part in types.split(",") if part.strip()]
+
+    if not parsed or any(kind not in {FACE_KIND, PLATE_KIND} for kind in parsed):
+        return None
+
+    # keep a stable order and drop duplicates
+    return [kind for kind in (FACE_KIND, PLATE_KIND) if kind in parsed]
+
+
+def _candidate_response_frames(
+    extracted: list[tuple[float, RecordingFrame]],
+    detected: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Merge extraction metadata with detector results by request index."""
+    detected_by_index = {
+        frame.get("index"): frame for frame in detected.get("frames", [])
+    }
+    frames = []
+
+    for index, (frame_time, frame) in enumerate(extracted):
+        result = detected_by_index.get(index, {})
+        frames.append(
+            {
+                "frame_time": frame_time,
+                "stream_type": frame.stream_type,
+                "width": result.get("width", frame.width),
+                "height": result.get("height", frame.height),
+                "score": result.get("score", 0.0),
+                "candidates": result.get("candidates", []),
+                **({"error": result["error"]} if result.get("error") else {}),
+            }
+        )
+
+    frames.sort(key=lambda item: (-item["score"], item["frame_time"]))
+    return frames
+
+
+@router.get(
+    "/{camera_name}/recordings/{frame_time}/target_candidates",
+    dependencies=[
+        Depends(require_camera_access),
+        Depends(require_role(["admin"])),
+    ],
+    description=(
+        "Detects face and license plate candidates on the recording frame at "
+        "the requested pause time. Frames are sampled around the pause point "
+        "and each candidate includes its source resolution box and crop."
+    ),
+)
+async def get_recording_target_candidates(
+    request: Request,
+    camera_name: str,
+    frame_time: float,
+    types: str = f"{FACE_KIND},{PLATE_KIND}",
+    window: float = Query(DEFAULT_TARGET_WINDOW, ge=0.0, le=MAX_TARGET_WINDOW),
+    max_frames: int = Query(DEFAULT_TARGET_FRAMES, ge=1, le=MAX_TARGET_FRAMES),
+):
+    started = time.perf_counter()
+
+    if camera_name not in request.app.frigate_config.cameras:
+        return JSONResponse(
+            content={"success": False, "message": "Camera not found"},
+            status_code=404,
+        )
+
+    requested_types = _parse_candidate_types(types)
+
+    if requested_types is None:
+        return JSONResponse(
+            content={
+                "success": False,
+                "message": "types must be a comma separated list of face,plate",
+            },
+            status_code=400,
+        )
+
+    context = request.app.embeddings
+
+    if context is None:
+        return JSONResponse(
+            content={
+                "success": False,
+                "retryable": True,
+                "message": "Target detection is not available",
+            },
+            status_code=503,
+        )
+
+    config: FrigateConfig = request.app.frigate_config
+    offsets = _candidate_frame_offsets(window, max_frames)
+    semaphore = asyncio.Semaphore(2)
+
+    async def extract(offset: float) -> tuple[float, RecordingFrame | None]:
+        sample_time = max(frame_time + offset, 0.0)
+        async with semaphore:
+            frame = await asyncio.to_thread(
+                get_recording_frame,
+                config.ffmpeg,
+                camera_name,
+                sample_time,
+                "mjpeg",
+            )
+        return sample_time, frame
+
+    extracted_with_times = await asyncio.gather(
+        *(extract(offset) for offset in offsets)
+    )
+    extracted = [
+        (sample_time, frame)
+        for sample_time, frame in extracted_with_times
+        if frame is not None
+    ]
+
+    if not extracted:
+        return JSONResponse(
+            content={
+                "success": False,
+                "message": f"Recording not found at {frame_time}",
+            },
+            status_code=404,
+        )
+
+    detected = await asyncio.to_thread(
+        context.detect_targets,
+        [
+            {
+                "frame_time": sample_time,
+                "stream_type": frame.stream_type,
+                "image": frame.data,
+            }
+            for sample_time, frame in extracted
+        ],
+        requested_types,
+    )
+
+    if not isinstance(detected, dict) or not detected.get("success", False):
+        return JSONResponse(
+            content={
+                "success": False,
+                "retryable": True,
+                "message": "Target detection timed out or is busy. Try manual selection.",
+            },
+            status_code=503,
+        )
+
+    frames = _candidate_response_frames(extracted, detected)
+    reference = next(
+        (
+            frame
+            for sample_time, frame in extracted
+            if abs(sample_time - frame_time) < 1e-6
+        ),
+        extracted[0][1],
+    )
+
+    logger.debug(
+        "target candidate sampling camera=%s window=%.2f max_frames=%d "
+        "extracted=%d elapsed_ms=%.1f",
+        camera_name,
+        window,
+        max_frames,
+        len(extracted),
+        (time.perf_counter() - started) * 1000,
+    )
+
+    return JSONResponse(
+        content={
+            "success": True,
+            "frame_time": frame_time,
+            "width": reference.width,
+            "height": reference.height,
+            "stream_type": reference.stream_type,
+            "types": requested_types,
+            "unavailable_types": detected.get("unavailable_types", []),
+            "frames": frames,
+        }
+    )
 
 
 @router.post(

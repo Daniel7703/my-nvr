@@ -34,6 +34,32 @@ class FaceRecognitionResponse(BaseModel):
     face_name: str | None = Field(
         default=None, description="The recognized face name if successful"
     )
+    is_unknown: bool = Field(
+        default=False,
+        description="Whether the confidence was too low to trust the recognized name",
+    )
+
+
+class FaceBatchRegistrationResponse(BaseModel):
+    """Response model for batch face registration.
+
+    Reports whether every sample was registered and identifies the first
+    failing sample when validation or writing fails.
+    """
+
+    success: bool = Field(
+        description="Whether every face sample was registered successfully"
+    )
+    message: str = Field(description="Human readable result message")
+    registered: int | None = Field(
+        default=None, description="Number of samples written to the face library"
+    )
+    failed_index: int | None = Field(
+        default=None, description="Zero based index of the first failing sample"
+    )
+    error: str | None = Field(
+        default=None, description="Machine readable error code when registration fails"
+    )
 
 
 class LicensePlateRecognitionResponse(BaseModel):

@@ -81,7 +81,7 @@ class TrackedTargetMatcher:
     def handle_tracked_object_update(self, payload: dict[str, Any]) -> None:
         """Match a recognition update, recording a hit per matching target."""
         if not isinstance(payload, dict):
-            return
+            return  # type: ignore[unreachable]
 
         camera = payload.get("camera")
         object_id = payload.get("id")

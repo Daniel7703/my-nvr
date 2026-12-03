@@ -10,7 +10,7 @@ import string
 from typing import Any
 
 import cv2
-from fastapi import APIRouter, Depends, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Request, UploadFile
 from fastapi.responses import JSONResponse
 from peewee import DoesNotExist
 from playhouse.shortcuts import model_to_dict
@@ -24,6 +24,7 @@ from frigate.api.defs.request.classification_body import (
     RenameFaceBody,
 )
 from frigate.api.defs.response.classification_response import (
+    FaceBatchRegistrationResponse,
     FaceRecognitionResponse,
     FacesResponse,
     LicensePlateRecognitionResponse,
@@ -33,7 +34,13 @@ from frigate.api.defs.tags import Tags
 from frigate.config import FrigateConfig
 from frigate.config.camera import DetectConfig
 from frigate.config.classification import ObjectClassificationType
-from frigate.const import CLIPS_DIR, FACE_DIR, MODEL_CACHE_DIR
+from frigate.const import (
+    CLIPS_DIR,
+    FACE_DIR,
+    FACE_REGISTRATION_MAX_SAMPLES,
+    FACE_REGISTRATION_MIN_SAMPLES,
+    MODEL_CACHE_DIR,
+)
 from frigate.embeddings import EmbeddingsContext
 from frigate.models import Event, TrackedTarget
 from frigate.util.classification import (
@@ -338,6 +345,68 @@ def register_face(request: Request, name: str, file: UploadFile):
         status_code=200 if result.get("success", True) else 400,
         content=result,
     )
+
+
+@router.post(
+    "/faces/{name}/register_batch",
+    response_model=FaceBatchRegistrationResponse,
+    dependencies=[Depends(require_role(["admin"]))],
+    summary="Register multiple face images",
+    description="""Registers three to five face samples for a specific face name.
+    Every sample is validated before any file is written. If validation or writing
+    fails, the request reports the failing sample index and leaves the face library
+    unchanged.""",
+)
+def register_face_batch(
+    request: Request, name: str, files: list[UploadFile] = File(...)
+):
+    if not request.app.frigate_config.face_recognition.enabled:
+        return JSONResponse(
+            status_code=400,
+            content={"message": "Face recognition is not enabled.", "success": False},
+        )
+
+    if sanitize_path_component(name) is None or name.strip().lower() == "unknown":
+        return invalid_name_response(name)
+
+    if not (
+        FACE_REGISTRATION_MIN_SAMPLES <= len(files) <= FACE_REGISTRATION_MAX_SAMPLES
+    ):
+        return JSONResponse(
+            status_code=400,
+            content={
+                "success": False,
+                "message": (
+                    f"Register between {FACE_REGISTRATION_MIN_SAMPLES} and "
+                    f"{FACE_REGISTRATION_MAX_SAMPLES} face samples."
+                ),
+            },
+        )
+
+    context: EmbeddingsContext = request.app.embeddings
+    result = (
+        None
+        if context is None
+        else context.register_face_batch(name, [face.file.read() for face in files])
+    )
+
+    if not isinstance(result, dict):
+        return JSONResponse(
+            status_code=500,
+            content={
+                "success": False,
+                "message": "Could not process request. Try restarting Frigate.",
+            },
+        )
+
+    if result.get("success"):
+        status_code = 200
+    elif result.get("error") == "io_error":
+        status_code = 500
+    else:
+        status_code = 400
+
+    return JSONResponse(status_code=status_code, content=result)
 
 
 @router.post(

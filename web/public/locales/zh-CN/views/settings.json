@@ -1039,7 +1039,10 @@
     },
     "save": {
       "success": "已保存新摄像头 {{cameraName}}。",
-      "failure": "保存摄像头 {{cameraName}} 遇到了错误。"
+      "failure": "保存摄像头 {{cameraName}} 遇到了错误。",
+      "localInvalid": "请先选择一个视频文件。",
+      "localSuccess": "本地视频摄像头 {{cameraName}} 已创建，请重启 Frigate 完成应用。",
+      "previewWarning": "摄像头已保存，但实时预览尚未就绪。请重启 Frigate 完成应用。"
     },
     "testResultLabels": {
       "resolution": "分辨率",
@@ -1085,7 +1088,21 @@
       "detectionMethodDescription": "如果摄像头支持 ONVIF 协议，将使用该协议探测摄像头，以自动获取摄像头视频流地址；若不支持，也可手动选择摄像头品牌来使用预设地址。如需输入自定义RTSP地址，请选择“手动选择”并选择“其他”选项。",
       "onvifPortDescription": "对于支持ONVIF协议的摄像头，该端口通常为80或8080。",
       "useDigestAuth": "使用摘要认证",
-      "useDigestAuthDescription": "为 ONVIF 协议开启 HTTP 摘要认证。部分摄像头可能需要专用的 ONVIF 用户名/密码，而非默认的 admin 账户。"
+      "useDigestAuthDescription": "为 ONVIF 协议开启 HTTP 摘要认证。部分摄像头可能需要专用的 ONVIF 用户名/密码，而非默认的 admin 账户。",
+      "sourceType": "摄像头来源",
+      "sourceNetwork": "网络摄像头",
+      "sourceLocalVideo": "本地视频",
+      "sourceDescription": "选择网络视频流，或 Frigate 服务器上已有的视频文件。",
+      "localVideoDescription": "从 Frigate 媒体目录中选择一个受支持的视频，文件会循环播放。",
+      "localVideoLoading": "正在加载本地视频...",
+      "localVideoEmpty": "{{mediaRoot}} 中没有找到受支持的视频。请将视频文件放入该目录后重试。",
+      "localVideoLoadError": "无法加载本地视频，请确认媒体目录可读。",
+      "localVideoProbing": "正在检查所选视频...",
+      "localVideoProbeError": "无法读取该视频，请选择其他文件。",
+      "localVideoResolution": "{{width}}x{{height}}",
+      "localVideoFps": "{{fps}} fps",
+      "localVideoCodec": "编码：{{codec}}",
+      "localVideoDuration": "{{duration}} 秒"
     },
     "step2": {
       "description": "将根据你选择的检测方式，将会自动查找摄像头可用流配置，或进行手动配置。",
@@ -1231,7 +1248,11 @@
           "substreamWarning": "子码流1当前被锁定为低分辨率。多数海康威视的摄像头都支持额外的子码流，这些子码流需要在摄像头设置中手动开启。如果你的设备支持，建议你检查并使用这些高分辨率子码流。"
         },
         "resolutionUnknown": "无法检测此视频流的分辨率。你需要在设置或配置文件中手动指定检测分辨率。"
-      }
+      },
+      "localVideoDescription": "创建摄像头前，请确认所选本地视频信息。",
+      "localVideoTitle": "本地视频",
+      "localVideoDetectResolution": "检测分辨率：{{width}}x{{height}}",
+      "localVideoRestartNotice": "保存后请重启 Frigate 以应用全部摄像头设置。实时预览会通过 go2rtc 循环播放同一个文件。"
     }
   },
   "cameraManagement": {
@@ -2014,6 +2035,7 @@
     "lpr": {
       "vehicleNotTracked": "车牌识别需要先追踪到车辆才能工作。请在该摄像头的检测目标中添加“汽车”或其他类型的车辆目标。",
       "globalDisabled": "要让该摄像头的车牌识别功能正常使用，必须先开启车牌识别增强功能。",
+      "inheritedFromGlobal": "此处显示的是从全局 LPR 配置继承后的生效值；在此保存的修改会创建摄像头级覆盖。",
       "modelSizeLarge": "大型模型针对多行格式车牌做了优化。小型模型的性能优于大型模型，而且只有小型模型才能支持中文车牌。除非你所在地区使用多行车牌格式，否则建议使用小型模型。"
     },
     "audio": {

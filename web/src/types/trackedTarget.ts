@@ -1,6 +1,41 @@
 export type TrackedTargetKind = "face" | "plate";
 export type TrackedTargetMatchMode = "exact" | "fuzzy";
 
+export type TrackedTargetCandidate = {
+  kind: TrackedTargetKind;
+  box: [number, number, number, number];
+  normalized_box: [number, number, number, number];
+  selection_box: [number, number, number, number];
+  confidence: number;
+  score: number;
+  sharpness: number;
+  exposure: number;
+  crop_width: number;
+  crop_height: number;
+  crop?: string | null;
+};
+
+export type TrackedTargetCandidateFrame = {
+  frame_time: number;
+  stream_type?: string | null;
+  width: number;
+  height: number;
+  score: number;
+  candidates: TrackedTargetCandidate[];
+  error?: string;
+};
+
+export type TrackedTargetCandidatesResponse = {
+  success: boolean;
+  frame_time: number;
+  width: number;
+  height: number;
+  stream_type: string;
+  types: TrackedTargetKind[];
+  unavailable_types: TrackedTargetKind[];
+  frames: TrackedTargetCandidateFrame[];
+};
+
 export type TrackedTarget = {
   id: string;
   name: string;

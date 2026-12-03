@@ -17,6 +17,9 @@ from pathvalidate import ValidationError, sanitize_filename
 from frigate.comms.embeddings_updater import EmbeddingsRequestEnum, EmbeddingsRequestor
 from frigate.config import FrigateConfig
 from frigate.const import CONFIG_DIR, FACE_DIR, PROCESS_PRIORITY_HIGH
+from frigate.data_processing.common.target_candidates import (
+    TARGET_CANDIDATE_TIMEOUT_MS,
+)
 from frigate.data_processing.types import DataProcessorMetrics
 from frigate.db.sqlitevecq import SqliteVecQueueDatabase
 from frigate.models import Event
@@ -215,6 +218,17 @@ class EmbeddingsContext:
             },
         )
 
+    def register_face_batch(
+        self, face_name: str, images: list[bytes]
+    ) -> dict[str, Any]:
+        return self.requestor.send_data(
+            EmbeddingsRequestEnum.register_face_batch.value,
+            {
+                "face_name": face_name,
+                "images": [base64.b64encode(image).decode("ASCII") for image in images],
+            },
+        )
+
     def recognize_face(self, image_data: bytes) -> dict[str, Any]:
         return self.requestor.send_data(
             EmbeddingsRequestEnum.recognize_face.value,
@@ -233,6 +247,43 @@ class EmbeddingsContext:
                 "camera": camera,
             },
         )
+
+    def detect_targets(
+        self, frames: list[dict[str, Any]], types: list[str]
+    ) -> dict[str, Any] | None:
+        """Detect face and plate candidates on pause frames.
+
+        Args:
+            frames: Frame dictionaries with frame_time, stream_type and raw
+                image bytes in the image key.
+            types: Candidate kinds to detect.
+
+        Returns:
+            The detector response, or None when detection timed out, was busy,
+            or the embeddings process is unavailable.
+        """
+        payload = {
+            "types": types,
+            "frames": [
+                {
+                    "index": index,
+                    "frame_time": frame["frame_time"],
+                    "stream_type": frame.get("stream_type"),
+                    "image": base64.b64encode(frame["image"]).decode("ASCII"),
+                }
+                for index, frame in enumerate(frames)
+            ],
+        }
+        result = self.requestor.send_data(
+            EmbeddingsRequestEnum.detect_targets.value,
+            payload,
+            timeout_ms=TARGET_CANDIDATE_TIMEOUT_MS,
+        )
+
+        if not isinstance(result, dict):
+            return None
+
+        return result
 
     def get_face_ids(self, name: str) -> list[str]:
         sql_query = """

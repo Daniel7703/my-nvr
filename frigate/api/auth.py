@@ -94,6 +94,7 @@ def require_admin_by_default():
         "/vainfo",
         "/nvinfo",
         "/labels",
+        "/local_videos",
         "/sub_labels",
         "/categorized_object_names",
         "/plus/models",
@@ -121,6 +122,7 @@ def require_admin_by_default():
         "/reviews/",  # /reviews/viewed, /reviews/delete
         "/events/",  # /events/{id}/thumbnail, /events/summary, etc. (camera-scoped)
         "/export/",  # /export/{camera}/start/..., /export/{id}/rename, /export/{id}
+        "/local_videos/",  # /local_videos/probe, /local_videos/cameras
         "/go2rtc/streams/",  # /go2rtc/streams/{camera}
         "/users/",  # /users/{username}/password (has own auth)
         "/preview/",  # /preview/{file}/thumbnail.jpg

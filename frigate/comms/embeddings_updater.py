@@ -23,6 +23,7 @@ class EmbeddingsRequestEnum(Enum):
     clear_face_classifier = "clear_face_classifier"
     recognize_face = "recognize_face"
     register_face = "register_face"
+    register_face_batch = "register_face_batch"
     reprocess_face = "reprocess_face"
     # semantic search
     embed_description = "embed_description"
@@ -35,6 +36,8 @@ class EmbeddingsRequestEnum(Enum):
     # Review Descriptions
     summarize_review = "summarize_review"
     regenerate_review_description = "regenerate_review_description"
+    # tracked target selection
+    detect_targets = "detect_targets"
 
 
 class EmbeddingsResponder:
@@ -83,19 +86,39 @@ class EmbeddingsRequestor:
         self.socket.connect(SOCKET_REP_REQ)
         self.lock = threading.Lock()
 
-    def send_data(self, topic: str, data: Any) -> Any:
-        """Sends data and then waits for reply."""
+    def send_data(self, topic: str, data: Any, timeout_ms: int | None = None) -> Any:
+        """Sends data and then waits for reply.
+
+        A timeout is optional because most callers cannot make progress without
+        the reply. Target candidate detection can fall back to manual
+        selection, so it bounds the wait and resets the socket afterwards to
+        discard a late reply before the next request.
+        """
         # an overlapping call fails fast so a slow reply can't stall the API
         if not self.lock.acquire(blocking=False):
             return ""
 
         try:
             self.socket.send_json((topic, data))
-            return self.socket.recv_json()
+
+            if timeout_ms is None:
+                return self.socket.recv_json()
+
+            if self.socket.poll(timeout_ms, zmq.POLLIN):
+                return self.socket.recv_json()
+
+            self._reset_socket()
+            return ""
         except zmq.ZMQError:
             return ""
         finally:
             self.lock.release()
+
+    def _reset_socket(self) -> None:
+        """Replace the request socket so a late reply is never read."""
+        self.socket.close(linger=0)
+        self.socket = self.context.socket(zmq.REQ)
+        self.socket.connect(SOCKET_REP_REQ)
 
     def stop(self) -> None:
         self.socket.close()

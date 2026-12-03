@@ -333,7 +333,7 @@ class EventCleanup(threading.Thread):
         now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
 
         for name, camera in self.config.cameras.items():
-            days = camera.flow_counting.retention_days
+            days: float = camera.flow_counting.retention_days
 
             if days <= 0:
                 days = max(

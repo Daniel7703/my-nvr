@@ -1,6 +1,7 @@
 """Handle processing images for face detection and recognition."""
 
 import base64
+import binascii
 import datetime
 import json
 import logging
@@ -18,8 +19,13 @@ from frigate.comms.event_metadata_updater import (
 )
 from frigate.comms.inter_process import InterProcessRequestor
 from frigate.config import FrigateConfig
-from frigate.const import FACE_DIR
-from frigate.data_processing.common.face.detector import FaceDetector
+from frigate.const import (
+    FACE_CAPTURE_MIN_SHORT_SIDE,
+    FACE_DIR,
+    FACE_REGISTRATION_MAX_SAMPLES,
+    FACE_REGISTRATION_MIN_SAMPLES,
+)
+from frigate.data_processing.common.face.detector import DetectionResult, FaceDetector
 from frigate.data_processing.common.face.recognizer import (
     ArcFaceRecognizer,
     FaceNetRecognizer,
@@ -91,6 +97,15 @@ class FaceRealTimeProcessor(RealTimeProcessorApi):
     def __update_metrics(self, duration: float) -> None:
         self.faces_per_second.update()
         self.inference_speed.update(duration)
+
+    def detect_faces(
+        self, image: np.ndarray, threshold: float | None = None
+    ) -> list[DetectionResult]:
+        """Detect every face in a pause frame for target selection."""
+        return self.face_detector.detect_all(
+            image,
+            self.face_config.detection_threshold if threshold is None else threshold,
+        )
 
     def process_frame(self, obj_data: dict[str, Any], frame: np.ndarray) -> None:
         """Look for faces in image."""
@@ -297,11 +312,19 @@ class FaceRealTimeProcessor(RealTimeProcessorApi):
                 return {"success": False, "message": "No face was recognized."}
 
             sub_label, score = res
+            score = float(score)
 
-            if score <= self.face_config.unknown_score:
+            is_unknown = bool(score <= self.face_config.unknown_score)
+
+            if is_unknown:
                 sub_label = "unknown"
 
-            return {"success": True, "score": score, "face_name": sub_label}
+            return {
+                "success": True,
+                "score": score,
+                "face_name": sub_label,
+                "is_unknown": is_unknown,
+            }
         elif topic == EmbeddingsRequestEnum.register_face.value:
             label = request_data["face_name"]
 
@@ -355,6 +378,8 @@ class FaceRealTimeProcessor(RealTimeProcessorApi):
                 "message": "Successfully registered face.",
                 "success": True,
             }
+        elif topic == EmbeddingsRequestEnum.register_face_batch.value:
+            return self._register_face_batch(request_data)
         elif topic == EmbeddingsRequestEnum.reprocess_face.value:
             current_file: str = request_data["image_file"]
             (id_time, id_rand, timestamp, _, _) = current_file.split("-")
@@ -403,6 +428,134 @@ class FaceRealTimeProcessor(RealTimeProcessorApi):
             }
 
         return None
+
+    def _register_face_batch(self, request_data: dict[str, Any]) -> dict[str, Any]:
+        label = str(request_data.get("face_name") or "")
+        sanitized_label = sanitize_path_component(label)
+        folder = safe_join(FACE_DIR, label) if sanitized_label else None
+
+        if (
+            sanitized_label is None
+            or folder is None
+            or sanitized_label.lower() == "unknown"
+        ):
+            return {
+                "success": False,
+                "message": f"Invalid face name: {label}",
+            }
+
+        encoded_images = request_data.get("images")
+
+        if not isinstance(encoded_images, list) or not (
+            FACE_REGISTRATION_MIN_SAMPLES
+            <= len(encoded_images)
+            <= FACE_REGISTRATION_MAX_SAMPLES
+        ):
+            return {
+                "success": False,
+                "message": (
+                    f"Register between {FACE_REGISTRATION_MIN_SAMPLES} and "
+                    f"{FACE_REGISTRATION_MAX_SAMPLES} face samples."
+                ),
+            }
+
+        thumbnails: list[bytes] = []
+
+        for index, encoded in enumerate(encoded_images):
+            if not isinstance(encoded, str):
+                return self._batch_sample_failure(index, "Invalid image data.")
+
+            try:
+                raw = base64.b64decode(encoded, validate=True)
+            except (binascii.Error, ValueError):
+                return self._batch_sample_failure(index, "Invalid image data.")
+
+            img = cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_COLOR)
+
+            if img is None:
+                return self._batch_sample_failure(  # type: ignore[unreachable]
+                    index, "Could not decode the image."
+                )
+
+            # detect with lower confidence since the face should be visible in
+            # the uploaded capture
+            detection = self.face_detector.detect(img, 0.5)
+
+            if detection is None:
+                return self._batch_sample_failure(index, "No face was detected.")
+
+            x1, y1, x2, y2 = detection.face
+            face = img[y1:y2, x1:x2]
+
+            if face.size == 0 or min(face.shape[:2]) < FACE_CAPTURE_MIN_SHORT_SIDE:
+                return self._batch_sample_failure(
+                    index, "The detected face is too small."
+                )
+
+            ok, encoded_sample = cv2.imencode(
+                ".webp", face, [int(cv2.IMWRITE_WEBP_QUALITY), 100]
+            )
+
+            if not ok:
+                return self._batch_sample_failure(index, "Could not encode the face.")
+
+            thumbnails.append(encoded_sample.tobytes())
+
+        # validate every sample before writing, then roll back this batch if any
+        # write fails so a partial registration never reaches the face library
+        created_folder = not os.path.isdir(folder)
+        written: list[str] = []
+
+        try:
+            os.makedirs(folder, exist_ok=True)
+            timestamp = datetime.datetime.now().timestamp()
+
+            for index, sample in enumerate(thumbnails):
+                file = os.path.join(
+                    folder,
+                    f"{sanitized_label}_{timestamp}_{index}.webp",
+                )
+                written.append(file)
+
+                with open(file, "wb") as output:
+                    output.write(sample)
+        except OSError:
+            logger.exception("Failed to write face registration batch for %s", label)
+
+            for file in written:
+                try:
+                    os.remove(file)
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    logger.warning("Failed to remove partial face sample %s", file)
+
+            if created_folder:
+                try:
+                    os.rmdir(folder)
+                except OSError:
+                    pass
+
+            return {
+                "success": False,
+                "failed_index": max(len(written) - 1, 0),
+                "error": "io_error",
+                "message": "Could not save the face samples.",
+            }
+
+        self.recognizer.clear()
+        return {
+            "success": True,
+            "registered": len(thumbnails),
+            "message": "Successfully registered face samples.",
+        }
+
+    def _batch_sample_failure(self, index: int, message: str) -> dict[str, Any]:
+        return {
+            "success": False,
+            "failed_index": index,
+            "message": f"Sample {index + 1}: {message}",
+        }
 
     def expire_object(self, object_id: str, camera: str) -> None:
         if object_id in self.person_face_history:

@@ -4,7 +4,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, patch
 from zoneinfo import ZoneInfo
 
 import cv2
@@ -12,6 +12,7 @@ import numpy as np
 from fastapi import Request
 
 from frigate.api.auth import get_allowed_cameras_for_filter, get_current_user
+from frigate.api.media import RecordingFrame
 from frigate.const import MAX_SEGMENT_DURATION
 from frigate.models import Event, Recordings
 from frigate.test.http_api.base_http_test import AuthTestClient, BaseTestHttp
@@ -2120,6 +2121,197 @@ class TestHttpMedia(BaseTestHttp):
 
         self.assertEqual(absent.status_code, 404)
         self.assertEqual(rounded_miss.status_code, 404)
+
+    def test_target_candidates_returns_detected_frames(self):
+        self._insert_recording("candidates", 1000, 1010)
+        image = np.full((120, 160, 3), 127, np.uint8)
+        ok, jpeg = cv2.imencode(".jpg", image)
+        assert ok
+        frame = RecordingFrame(
+            data=jpeg.tobytes(),
+            width=160,
+            height=120,
+            stream_type="main",
+            frame_time=1005.0,
+        )
+        self.app.embeddings = Mock()
+        self.app.embeddings.detect_targets.return_value = {
+            "success": True,
+            "unavailable_types": [],
+            "frames": [
+                {
+                    "index": 0,
+                    "frame_time": 1005.0,
+                    "width": 160,
+                    "height": 120,
+                    "score": 0.8,
+                    "candidates": [{"kind": "face", "box": [1, 2, 3, 4]}],
+                }
+            ],
+        }
+
+        with (
+            AuthTestClient(self.app) as client,
+            patch(
+                "frigate.api.media.get_recording_frame", return_value=frame
+            ) as get_frame,
+        ):
+            with self.assertLogs("frigate.api.media", level="DEBUG") as logs:
+                response = client.get(
+                    "/front_door/recordings/1005/target_candidates",
+                    params={"window": 0},
+                )
+
+        assert any("elapsed_ms" in line for line in logs.output)
+        assert response.status_code == 200
+        body = response.json()
+        assert body["width"] == 160
+        assert body["height"] == 120
+        assert body["frames"][0]["candidates"][0]["kind"] == "face"
+        assert get_frame.call_count == 1
+        self.app.embeddings.detect_targets.assert_called_once()
+
+    def test_target_candidates_samples_multiple_frames(self):
+        self._insert_recording("candidates", 1000, 1010)
+        frame = RecordingFrame(
+            data=b"jpeg",
+            width=160,
+            height=120,
+            stream_type="main",
+            frame_time=1005.0,
+        )
+        self.app.embeddings = Mock()
+        self.app.embeddings.detect_targets.return_value = {
+            "success": True,
+            "unavailable_types": [],
+            "frames": [
+                {
+                    "index": index,
+                    "frame_time": 1005.0 + offset,
+                    "width": 160,
+                    "height": 120,
+                    "score": 0.1 * index,
+                    "candidates": [],
+                }
+                for index, offset in enumerate((-0.4, 0.0, 0.4))
+            ],
+        }
+
+        with (
+            AuthTestClient(self.app) as client,
+            patch(
+                "frigate.api.media.get_recording_frame", return_value=frame
+            ) as get_frame,
+        ):
+            response = client.get(
+                "/front_door/recordings/1005/target_candidates",
+                params={"window": 0.4, "max_frames": 3},
+            )
+
+        assert response.status_code == 200
+        assert get_frame.call_count == 3
+        assert len(self.app.embeddings.detect_targets.call_args.args[0]) == 3
+        body = response.json()
+        assert [frame["score"] for frame in body["frames"]] == [0.2, 0.1, 0.0]
+
+    def test_target_candidates_unknown_camera_returns_404(self):
+        with AuthTestClient(self.app) as client:
+            response = client.get("/back_yard/recordings/1005/target_candidates")
+
+        assert response.status_code == 404
+        assert response.json()["message"] == "Camera not found"
+
+    def test_target_candidates_missing_recording_returns_404(self):
+        self.app.embeddings = Mock()
+
+        with AuthTestClient(self.app) as client:
+            response = client.get(
+                "/front_door/recordings/2000/target_candidates",
+                params={"window": 0},
+            )
+
+        assert response.status_code == 404
+        self.app.embeddings.detect_targets.assert_not_called()
+
+    def test_target_candidates_requires_admin_role(self):
+        self._insert_recording("candidates", 1000, 1010)
+
+        with AuthTestClient(self.app) as client:
+            response = client.get(
+                "/front_door/recordings/1005/target_candidates",
+                headers={"remote-role": "viewer"},
+                params={"window": 0},
+            )
+
+        assert response.status_code == 403
+
+    def test_target_candidates_requires_camera_access(self):
+        self._insert_recording("candidates", 1000, 1010)
+        self.app.frigate_config.auth.roles["viewer"] = ["back_yard"]
+
+        with AuthTestClient(self.app) as client:
+            response = client.get(
+                "/front_door/recordings/1005/target_candidates",
+                headers={"remote-role": "viewer"},
+                params={"window": 0},
+            )
+
+        assert response.status_code == 403
+
+    def test_target_candidates_timeout_is_retryable(self):
+        self._insert_recording("candidates", 1000, 1010)
+        frame = RecordingFrame(
+            data=b"jpeg",
+            width=160,
+            height=120,
+            stream_type="main",
+            frame_time=1005.0,
+        )
+        self.app.embeddings = Mock()
+        self.app.embeddings.detect_targets.return_value = None
+
+        with (
+            AuthTestClient(self.app) as client,
+            patch("frigate.api.media.get_recording_frame", return_value=frame),
+        ):
+            response = client.get(
+                "/front_door/recordings/1005/target_candidates",
+                params={"window": 0},
+            )
+
+        assert response.status_code == 503
+        assert response.json()["retryable"] is True
+
+    def test_target_candidates_without_embeddings_is_retryable(self):
+        self._insert_recording("candidates", 1000, 1010)
+        self.app.embeddings = None
+
+        with AuthTestClient(self.app) as client:
+            response = client.get(
+                "/front_door/recordings/1005/target_candidates",
+                params={"window": 0},
+            )
+
+        assert response.status_code == 503
+        assert response.json()["retryable"] is True
+
+    def test_target_candidates_rejects_invalid_types(self):
+        with AuthTestClient(self.app) as client:
+            response = client.get(
+                "/front_door/recordings/1005/target_candidates",
+                params={"types": "face,barcode"},
+            )
+
+        assert response.status_code == 400
+
+    def test_target_candidates_rejects_too_many_frames(self):
+        with AuthTestClient(self.app) as client:
+            response = client.get(
+                "/front_door/recordings/1005/target_candidates",
+                params={"max_frames": 6},
+            )
+
+        assert response.status_code == 422
 
     def test_plus_snapshot_miss_returns_404_without_image_lookup(self):
         with (

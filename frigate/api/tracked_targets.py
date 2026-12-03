@@ -93,6 +93,11 @@ def _validate_identity(
                 status_code=400, detail="face_name is required for face targets"
             )
 
+        if face_name.strip().lower() == "unknown":
+            raise HTTPException(
+                status_code=400, detail="Face name 'unknown' is reserved"
+            )
+
         faces = set(os.listdir(FACE_DIR)) if os.path.isdir(FACE_DIR) else set()
 
         if face_name not in faces:

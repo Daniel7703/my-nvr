@@ -6,6 +6,7 @@
  */
 
 import { test, expect, type FrigateApp } from "../fixtures/frigate-test";
+import type { ApiMockOverrides } from "../helpers/api-mocker";
 
 const NOW = 1775487131.3863528;
 
@@ -71,10 +72,15 @@ function hitsFor(targetId: string, value: string) {
   };
 }
 
-async function openPage(frigateApp: FrigateApp) {
+async function openPage(
+  frigateApp: FrigateApp,
+  overrides: Partial<ApiMockOverrides> = {},
+) {
   await frigateApp.installDefaults({
-    trackedTargets: [faceTarget(), plateTarget()],
-    trackedTargetHits: hitsFor("target-face", "Alice"),
+    trackedTargets: overrides.trackedTargets ?? [faceTarget(), plateTarget()],
+    trackedTargetHits:
+      overrides.trackedTargetHits ?? hitsFor("target-face", "Alice"),
+    ...overrides,
   });
   await frigateApp.gotoAndWait("/tracked-targets", "#pageRoot");
 }
@@ -135,6 +141,119 @@ test.describe("tracked targets", () => {
     await expect(row).toContainText("License plate");
   });
 
+  test("shows runtime diagnostics without changing config", async ({
+    frigateApp,
+  }) => {
+    await openPage(frigateApp, {
+      config: {
+        face_recognition: { enabled: true },
+        lpr: { enabled: true },
+        cameras: {
+          front_door: {
+            detect: { enabled: true },
+            face_recognition: { enabled: false },
+            lpr: { enabled: true },
+          },
+        },
+      },
+    });
+    const page = frigateApp.page;
+    const configWrites: string[] = [];
+
+    page.on("request", (request) => {
+      if (
+        ["PUT", "PATCH"].includes(request.method()) &&
+        request.url().includes("/api/config")
+      ) {
+        configWrites.push(request.url());
+      }
+    });
+
+    await page.getByTestId("target-diagnostics").locator("summary").click();
+    await page.getByTestId("diagnostics-camera").selectOption("front_door");
+
+    await expect(page.getByTestId("diagnostics-resolution")).toHaveText(
+      "1280 x 720",
+    );
+    await expect(
+      page.locator('[data-risk-code="face_camera_disabled"]'),
+    ).toContainText("Face recognition is disabled on this camera");
+    await expect(
+      page.getByTestId("diagnostic-config-face_camera_disabled"),
+    ).toHaveAttribute("href", /page=cameraFaceRecognition/);
+    await expect(
+      page.getByTestId("diagnostic-config-face_camera_disabled"),
+    ).toHaveAttribute("href", /camera=front_door/);
+    await expect(
+      page.getByTestId("diagnostic-docs-night_imaging"),
+    ).toHaveAttribute("href", /usage\/tracked-targets#night-tuning/);
+    await expect(page.getByTestId("diagnostics-read-only")).toContainText(
+      "Nothing is changed automatically",
+    );
+    expect(configWrites).toHaveLength(0);
+  });
+
+  test("renders diagnostics in Simplified Chinese", async ({ frigateApp }) => {
+    await frigateApp.page.addInitScript(() => {
+      localStorage.setItem("frigate-ui-language", "zh-CN");
+    });
+    await openPage(frigateApp, {
+      config: {
+        face_recognition: { enabled: true },
+        lpr: { enabled: true },
+        cameras: {
+          front_door: {
+            detect: { enabled: true },
+            face_recognition: { enabled: false },
+            lpr: { enabled: true },
+          },
+        },
+      },
+    });
+    const page = frigateApp.page;
+
+    await expect(page.getByRole("heading", { name: "追踪目标" })).toBeVisible();
+    await page.getByTestId("target-diagnostics").locator("summary").click();
+    await page.getByTestId("diagnostics-camera").selectOption("front_door");
+
+    const panel = page.getByTestId("target-diagnostics");
+    await expect(panel).toContainText("运行时准确率诊断");
+    await expect(
+      page.locator('[data-risk-code="face_camera_disabled"]'),
+    ).toContainText("此摄像头已禁用人脸识别");
+    await expect(page.getByTestId("diagnostics-read-only")).toContainText(
+      "系统不会自动更改任何配置",
+    );
+    await expect(panel).not.toContainText("page.diagnostics");
+    await expect(panel).not.toContainText("diagnostics.title");
+  });
+
+  test("flags a low detect resolution", async ({ frigateApp }) => {
+    await openPage(frigateApp, {
+      config: {
+        face_recognition: { enabled: true },
+        lpr: { enabled: false },
+        cameras: {
+          front_door: {
+            detect: { enabled: true, width: 640, height: 360 },
+            face_recognition: { enabled: true },
+          },
+        },
+      },
+    });
+    const page = frigateApp.page;
+
+    await page.getByTestId("target-diagnostics").locator("summary").click();
+    await page.getByTestId("diagnostics-camera").selectOption("front_door");
+
+    await expect(
+      page.locator('[data-risk-code="low_detect_resolution"]'),
+    ).toContainText("Detect resolution is 640 x 360");
+    await expect(page.getByTestId("diagnostics-reference")).toContainText(
+      "18 px",
+    );
+  });
+
   test("toggles a target off and back on", async ({ frigateApp }) => {
     await openPage(frigateApp);
     const page = frigateApp.page;
@@ -153,5 +272,21 @@ test.describe("tracked targets", () => {
     await expect(
       page.getByRole("row", { name: /Alice/ }).first(),
     ).toContainText("Enabled");
+  });
+});
+
+test.describe("tracked targets mobile @medium @mobile", () => {
+  test.skip(({ frigateApp }) => !frigateApp.isMobile, "Mobile-only");
+
+  test("lists targets on a phone", async ({ frigateApp }) => {
+    await openPage(frigateApp);
+    const page = frigateApp.page;
+
+    await expect(
+      page.getByRole("heading", { name: "Tracked targets" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("row", { name: /Alice/ }).first(),
+    ).toBeVisible();
   });
 });

@@ -38,7 +38,7 @@ class FlowCountWriter(threading.Thread):
     def __init__(
         self,
         flow_queue: Any,
-        stop_event: threading.Event,
+        stop_event: Any,
         dispatcher: Any,
         flush_interval: float = 1.0,
     ) -> None:

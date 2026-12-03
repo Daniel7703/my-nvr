@@ -389,7 +389,10 @@
     },
     "save": {
       "success": "Successfully saved new camera {{cameraName}}.",
-      "failure": "Error saving {{cameraName}}."
+      "failure": "Error saving {{cameraName}}.",
+      "localInvalid": "Select a video file first.",
+      "localSuccess": "Local video camera {{cameraName}} created. Restart Frigate to finish applying it.",
+      "previewWarning": "The camera was saved, but live preview is not ready yet. Restart Frigate to finish applying the change."
     },
     "testResultLabels": {
       "resolution": "Resolution",
@@ -435,7 +438,21 @@
         "nameExists": "Camera name already exists",
         "customUrlRtspRequired": "Custom URLs must begin with \"rtsp://\" or \"rtsps://\". Manual configuration is required for non-RTSP camera streams.",
         "onvifPortInvalid": "ONVIF port must be a whole number from 1 to 65535"
-      }
+      },
+      "sourceType": "Camera source",
+      "sourceNetwork": "Network camera",
+      "sourceLocalVideo": "Local video",
+      "sourceDescription": "Choose a network stream or a video file stored on the Frigate server.",
+      "localVideoDescription": "Select a supported video from the Frigate media library. The file is played in a loop.",
+      "localVideoLoading": "Loading local videos...",
+      "localVideoEmpty": "No supported videos found in {{mediaRoot}}. Add a video file to that folder and try again.",
+      "localVideoLoadError": "Unable to load local videos. Check that the media folder is readable.",
+      "localVideoProbing": "Checking the selected video...",
+      "localVideoProbeError": "This video could not be read. Choose another file.",
+      "localVideoResolution": "{{width}}x{{height}}",
+      "localVideoFps": "{{fps}} fps",
+      "localVideoCodec": "Codec: {{codec}}",
+      "localVideoDuration": "{{duration}} s"
     },
     "step2": {
       "description": "Probe the camera for available streams or configure manual settings based on your selected detection method.",
@@ -581,7 +598,11 @@
         "hikvision": {
           "substreamWarning": "Substream 1 is locked to a low resolution. Many Hikvision cameras support additional substreams that need to be enabled in the camera's settings. It is recommended to check and utilize those streams if available."
         }
-      }
+      },
+      "localVideoDescription": "Review the selected local video before creating the camera.",
+      "localVideoTitle": "Local video",
+      "localVideoDetectResolution": "Detect resolution: {{width}}x{{height}}",
+      "localVideoRestartNotice": "Restart Frigate after saving to apply all camera settings. Live view uses the same looping file through go2rtc."
     }
   },
   "cameraManagement": {
@@ -2223,6 +2244,7 @@
     },
     "lpr": {
       "globalDisabled": "The license plate recognition enrichment must be enabled for LPR features to function on this camera.",
+      "inheritedFromGlobal": "The values shown here are the effective camera values inherited from the global LPR configuration. Saving changes creates camera-specific overrides.",
       "vehicleNotTracked": "License plate recognition requires a vehicle to be tracked. Enable 'car' or another vehicle type in Objects for this camera.",
       "modelSizeLarge": "The 'large' model is optimized for multi-line license plates. The 'small' model provides better performance over 'large' and should be used unless your region uses multi-line plate formats."
     },

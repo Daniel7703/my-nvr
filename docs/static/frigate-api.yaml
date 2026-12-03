@@ -1247,6 +1247,48 @@ paths:
       security:
         - frigateAdminAuth: []
       x-required-role: admin
+  /faces/{name}/register_batch:
+    post:
+      tags:
+        - Classification
+      summary: Register multiple face images
+      description: |-
+        **Access:** Admin role required.
+
+        Registers three to five face samples for a specific face name.
+            Every sample is validated before any file is written. If validation or writing
+            fails, the request reports the failing sample index and leaves the face library
+            unchanged.
+      operationId: register_face_batch_faces__name__register_batch_post
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+            title: Name
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Body_register_face_batch_faces__name__register_batch_post'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FaceBatchRegistrationResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
   /faces/recognize:
     post:
       tags:
@@ -6700,6 +6742,90 @@ paths:
       security:
         - frigateAdminAuth: []
       x-required-role: admin
+  /local_videos/probe:
+    post:
+      tags:
+        - Camera
+      summary: Probe a local video file
+      description: |-
+        **Access:** Admin role required.
+
+        Validate a local video in the Frigate media root and return its video and container metadata.
+      operationId: probe_local_video_endpoint_local_videos_probe_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LocalVideoProbeBody'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+  /local_videos/cameras:
+    post:
+      tags:
+        - Camera
+      summary: Create a camera from a local video
+      description: |-
+        **Access:** Admin role required.
+
+        Validate and probe a local video, then add it as a looping camera and a same-name go2rtc stream for live preview.
+      operationId: create_local_video_camera_local_videos_cameras_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LocalVideoCameraBody'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+  /local_videos:
+    get:
+      tags:
+        - Camera
+      summary: List local video files
+      description: |-
+        **Access:** Admin role required.
+
+        List supported video files in the first level of the Frigate media root so an admin can add one as a camera.
+      operationId: local_videos_local_videos_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Local Videos Local Videos Get
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
   /{camera_name}:
     get:
       tags:
@@ -7016,6 +7142,72 @@ paths:
         - frigateUserAuth: []
       x-required-role: camera
       description: '**Access:** Authenticated user with access to the referenced camera.'
+  /{camera_name}/recordings/{frame_time}/target_candidates:
+    get:
+      tags:
+        - Media
+      summary: Get Recording Target Candidates
+      description: |-
+        **Access:** Admin role required.
+
+        Detects face and license plate candidates on the recording frame at the requested pause time. Frames are sampled around the pause point and each candidate includes its source resolution box and crop.
+      operationId: 
+        get_recording_target_candidates__camera_name__recordings__frame_time__target_candidates_get
+      parameters:
+        - name: camera_name
+          in: path
+          required: true
+          schema:
+            anyOf:
+              - type: string
+              - type: 'null'
+            title: Camera Name
+        - name: frame_time
+          in: path
+          required: true
+          schema:
+            type: number
+            title: Frame Time
+        - name: types
+          in: query
+          required: false
+          schema:
+            type: string
+            default: face,plate
+            title: Types
+        - name: window
+          in: query
+          required: false
+          schema:
+            type: number
+            maximum: 2.0
+            minimum: 0.0
+            default: 0.5
+            title: Window
+        - name: max_frames
+          in: query
+          required: false
+          schema:
+            type: integer
+            maximum: 5
+            minimum: 1
+            default: 5
+            title: Max Frames
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
   /{camera_name}/plus/{frame_time}:
     post:
       tags:
@@ -9033,6 +9225,18 @@ components:
       required:
         - file
       title: Body_recognize_plate_lpr_recognize_plate_post
+    Body_register_face_batch_faces__name__register_batch_post:
+      properties:
+        files:
+          items:
+            type: string
+            contentMediaType: application/octet-stream
+          type: array
+          title: Files
+      type: object
+      required:
+        - files
+      title: Body_register_face_batch_faces__name__register_batch_post
     Body_register_face_faces__name__register_post:
       properties:
         file:
@@ -10025,6 +10229,44 @@ components:
         - jpg
         - jpeg
       title: Extension
+    FaceBatchRegistrationResponse:
+      properties:
+        success:
+          type: boolean
+          title: Success
+          description: Whether every face sample was registered successfully
+        message:
+          type: string
+          title: Message
+          description: Human readable result message
+        registered:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          title: Registered
+          description: Number of samples written to the face library
+        failed_index:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          title: Failed Index
+          description: Zero based index of the first failing sample
+        error:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Error
+          description: Machine readable error code when registration fails
+      type: object
+      required:
+        - success
+        - message
+      title: FaceBatchRegistrationResponse
+      description: |-
+        Response model for batch face registration.
+
+        Reports whether every sample was registered and identifies the first
+        failing sample when validation or writing fails.
     FaceRecognitionResponse:
       properties:
         success:
@@ -10043,6 +10285,12 @@ components:
             - type: 'null'
           title: Face Name
           description: The recognized face name if successful
+        is_unknown:
+          type: boolean
+          title: Is Unknown
+          description: Whether the confidence was too low to trust the 
+            recognized name
+          default: false
       type: object
       required:
         - success
@@ -10316,6 +10564,33 @@ components:
 
         Returns the result of attempting to read a license plate from an uploaded
         crop of a camera frame.
+    LocalVideoCameraBody:
+      properties:
+        name:
+          type: string
+          title: Name
+        path:
+          type: string
+          title: Path
+        friendly_name:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Friendly Name
+      type: object
+      required:
+        - name
+        - path
+      title: LocalVideoCameraBody
+    LocalVideoProbeBody:
+      properties:
+        path:
+          type: string
+          title: Path
+      type: object
+      required:
+        - path
+      title: LocalVideoProbeBody
     MediaSyncBody:
       properties:
         dry_run:

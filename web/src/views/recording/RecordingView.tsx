@@ -1,4 +1,5 @@
 import ReviewCard from "@/components/card/ReviewCard";
+import axios from "axios";
 import ReviewFilterGroup from "@/components/filter/ReviewFilterGroup";
 import DebugReplayDialog from "@/components/overlay/DebugReplayDialog";
 import ExportDialog from "@/components/overlay/ExportDialog";
@@ -8,7 +9,7 @@ import { PreviewController } from "@/components/player/PreviewController";
 import { DynamicVideoController } from "@/components/player/dynamic/DynamicVideoController";
 import DynamicVideoPlayer from "@/components/player/dynamic/DynamicVideoPlayer";
 import TargetSelectionLayer, {
-  type SelectionRect,
+  type SelectionResult,
 } from "@/components/overlay/TargetSelectionLayer";
 import TargetCaptureDialog from "@/components/trackedTargets/TargetCaptureDialog";
 import QualitySelector from "@/components/player/QualitySelector";
@@ -24,6 +25,12 @@ import { DEFAULT_DRAWER_FEATURES, ExportMode } from "@/types/filter";
 import { FrigateConfig } from "@/types/frigateConfig";
 import { Preview } from "@/types/preview";
 import {
+  TrackedTargetCandidate,
+  TrackedTargetCandidateFrame,
+  TrackedTargetCandidatesResponse,
+  TrackedTargetKind,
+} from "@/types/trackedTarget";
+import {
   MotionData,
   RecordingsSummary,
   REVIEW_PADDING,
@@ -32,6 +39,15 @@ import {
   ReviewSummary,
   ZoomLevel,
 } from "@/types/review";
+import {
+  MANUAL_SELECTION_PADDING,
+  boxesMatch,
+  evaluateCaptureQuality,
+  expandSelectionBox,
+  measureCropQuality,
+  selectionPadding,
+  type TargetCaptureQuality,
+} from "@/utils/targetQuality";
 import { findChunkIndex, getChunkedTimeDay } from "@/utils/timelineUtil";
 import {
   MutableRefObject,
@@ -94,6 +110,89 @@ import { shareOrCopy } from "@/utils/browserUtil";
 import { createRecordingReviewUrl } from "@/utils/recordingReviewUrl";
 
 const DATA_REFRESH_TIME = 600000; // 10 minutes
+
+function waitForPausedFrame(video: HTMLVideoElement): Promise<void> {
+  if (!video.seeking && video.readyState >= 2) {
+    return Promise.resolve();
+  }
+
+  return new Promise((resolve) => {
+    const finish = () => {
+      window.clearTimeout(timeout);
+      video.removeEventListener("seeked", onReady);
+      video.removeEventListener("loadeddata", onReady);
+      resolve();
+    };
+
+    const onReady = () => {
+      if (!video.seeking && video.readyState >= 2) {
+        finish();
+      }
+    };
+
+    const timeout = window.setTimeout(finish, 3000);
+
+    video.addEventListener("seeked", onReady);
+    video.addEventListener("loadeddata", onReady);
+  });
+}
+
+function loadImage(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = reject;
+    image.src = url;
+  });
+}
+
+async function cropImageToFile(
+  image: HTMLImageElement,
+  frameWidth: number,
+  frameHeight: number,
+  box: [number, number, number, number],
+): Promise<File | null> {
+  const naturalWidth = image.naturalWidth || frameWidth;
+  const naturalHeight = image.naturalHeight || frameHeight;
+  const scaleX = naturalWidth / frameWidth;
+  const scaleY = naturalHeight / frameHeight;
+  const x1 = Math.min(Math.max(Math.round(box[0] * scaleX), 0), naturalWidth);
+  const y1 = Math.min(Math.max(Math.round(box[1] * scaleY), 0), naturalHeight);
+  const x2 = Math.min(Math.max(Math.round(box[2] * scaleX), x1), naturalWidth);
+  const y2 = Math.min(Math.max(Math.round(box[3] * scaleY), y1), naturalHeight);
+  const width = Math.max(x2 - x1, 1);
+  const height = Math.max(y2 - y1, 1);
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d");
+
+  if (!context) {
+    return null;
+  }
+
+  context.drawImage(image, x1, y1, width, height, 0, 0, width, height);
+
+  const blob = await new Promise<Blob | null>((resolve) =>
+    canvas.toBlob(resolve, "image/jpeg", 0.95),
+  );
+
+  if (!blob) {
+    return null;
+  }
+
+  return new File([blob], `target-${Date.now()}.jpg`, {
+    type: "image/jpeg",
+  });
+}
+
+type SelectionFrame = {
+  url: string;
+  width: number;
+  height: number;
+  streamType: string;
+  frameTime: number;
+};
 
 type RecordingViewProps = {
   startCamera: string;
@@ -169,78 +268,418 @@ export function RecordingView({
   const mainLayoutRef = useRef<HTMLDivElement | null>(null);
 
   const [selectingTarget, setSelectingTarget] = useState(false);
+  const [selectionFrame, setSelectionFrame] = useState<SelectionFrame | null>(
+    null,
+  );
+  const [selectionCandidates, setSelectionCandidates] = useState<
+    TrackedTargetCandidate[]
+  >([]);
+  const [selectionLoading, setSelectionLoading] = useState(false);
+  const [selectionError, setSelectionError] = useState<string | null>(null);
+  const selectionImageRef = useRef<HTMLImageElement | null>(null);
+  const selectionFrameUrlRef = useRef<string | null>(null);
+  const selectionRequestRef = useRef(0);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [captureFile, setCaptureFile] = useState<File | null>(null);
   const [capturePreview, setCapturePreview] = useState<string | null>(null);
+  const [captureKind, setCaptureKind] = useState<TrackedTargetKind | null>(
+    null,
+  );
+  const [captureQuality, setCaptureQuality] =
+    useState<TargetCaptureQuality | null>(null);
+  const [captureFramesInsufficient, setCaptureFramesInsufficient] =
+    useState(false);
+  const [selectionFrames, setSelectionFrames] = useState<
+    TrackedTargetCandidateFrame[]
+  >([]);
+  const [activeFrameIndex, setActiveFrameIndex] = useState(0);
+  const [selectionPauseTime, setSelectionPauseTime] = useState<number | null>(
+    null,
+  );
+  const [framesInsufficient, setFramesInsufficient] = useState(false);
 
-  const handleSelectTarget = useCallback(() => {
-    mainControllerRef.current?.pause();
-    setSelectingTarget(true);
+  const faceMinArea =
+    config?.cameras[mainCamera ?? ""]?.face_recognition?.min_area ??
+    config?.face_recognition?.min_area ??
+    750;
+  const plateMinArea =
+    config?.cameras[mainCamera ?? ""]?.lpr?.min_area ??
+    config?.lpr?.min_area ??
+    1000;
+
+  const resetSelection = useCallback(() => {
+    selectionRequestRef.current += 1;
+
+    if (selectionFrameUrlRef.current) {
+      URL.revokeObjectURL(selectionFrameUrlRef.current);
+      selectionFrameUrlRef.current = null;
+    }
+
+    selectionImageRef.current = null;
+    setSelectionFrame(null);
+    setSelectionCandidates([]);
+    setSelectionFrames([]);
+    setActiveFrameIndex(0);
+    setSelectionPauseTime(null);
+    setFramesInsufficient(false);
+    setSelectionError(null);
+    setSelectionLoading(false);
   }, []);
 
-  const handleTargetSelected = useCallback(
-    (rect: SelectionRect) => {
-      const video = mainLayoutRef.current?.querySelector(
-        "video",
-      ) as HTMLVideoElement | null;
+  const openCapture = useCallback(
+    (
+      file: File,
+      kind: TrackedTargetKind | null,
+      quality: TargetCaptureQuality,
+      framesInsufficient: boolean = false,
+    ) => {
+      setCaptureFile(file);
+      setCapturePreview((current) => {
+        if (current) {
+          URL.revokeObjectURL(current);
+        }
+        return URL.createObjectURL(file);
+      });
+      setCaptureKind(kind);
+      setCaptureQuality(quality);
+      setCaptureFramesInsufficient(framesInsufficient);
+      setCaptureOpen(true);
+    },
+    [],
+  );
 
-      setSelectingTarget(false);
+  const handleSelectTarget = useCallback(async () => {
+    const video = mainLayoutRef.current?.querySelector(
+      "video",
+    ) as HTMLVideoElement | null;
+    const controller = mainControllerRef.current;
 
-      if (!video || !video.videoWidth || !video.videoHeight) {
-        return;
-      }
+    if (controller) {
+      controller.pause();
+    } else {
+      video?.pause();
+    }
 
-      const sourceX = Math.round(rect.x * video.videoWidth);
-      const sourceY = Math.round(rect.y * video.videoHeight);
-      const sourceWidth = Math.max(
-        1,
-        Math.round(rect.width * video.videoWidth),
+    const requestId = selectionRequestRef.current + 1;
+    selectionRequestRef.current = requestId;
+    setSelectionCandidates([]);
+    setSelectionFrames([]);
+    setActiveFrameIndex(0);
+    setFramesInsufficient(false);
+    setSelectionError(null);
+    setSelectionLoading(true);
+    setSelectingTarget(true);
+
+    if (!video) {
+      setSelectionLoading(false);
+      setSelectionError(
+        t("capture.candidate_frame_failed", { ns: "views/trackedTargets" }),
       );
-      const sourceHeight = Math.max(
-        1,
-        Math.round(rect.height * video.videoHeight),
-      );
+      return;
+    }
 
+    await waitForPausedFrame(video);
+
+    if (selectionRequestRef.current !== requestId) {
+      return;
+    }
+
+    if (!video.videoWidth || !video.videoHeight) {
+      setSelectionLoading(false);
+      setSelectionError(
+        t("capture.candidate_frame_failed", { ns: "views/trackedTargets" }),
+      );
+      return;
+    }
+
+    const frameTime = controller?.getProgress(video.currentTime) ?? startTime;
+
+    if (!Number.isFinite(frameTime) || frameTime <= 0) {
+      setSelectionLoading(false);
+      setSelectionError(
+        t("capture.candidate_frame_failed", { ns: "views/trackedTargets" }),
+      );
+      return;
+    }
+
+    setSelectionPauseTime(frameTime);
+
+    // Freeze the visible player frame immediately. The recording snapshot
+    // replaces it once the main-stream still is available.
+    try {
       const canvas = document.createElement("canvas");
-      canvas.width = sourceWidth;
-      canvas.height = sourceHeight;
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
       const context = canvas.getContext("2d");
 
       if (!context) {
+        throw new Error("Canvas unavailable");
+      }
+
+      context.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const fallback = await loadImage(canvas.toDataURL("image/jpeg", 0.92));
+
+      if (selectionRequestRef.current !== requestId) {
         return;
       }
 
-      context.drawImage(
-        video,
-        sourceX,
-        sourceY,
-        sourceWidth,
-        sourceHeight,
-        0,
-        0,
-        sourceWidth,
-        sourceHeight,
+      selectionImageRef.current = fallback;
+      setSelectionFrame({
+        url: fallback.src,
+        width: video.videoWidth,
+        height: video.videoHeight,
+        streamType: "unknown",
+        frameTime,
+      });
+    } catch {
+      // Continue with the recording snapshot path below.
+    }
+
+    try {
+      const response = await axios.get<TrackedTargetCandidatesResponse>(
+        `${encodeURIComponent(mainCamera ?? "")}/recordings/${frameTime}/target_candidates`,
+        { params: { window: 0.5, max_frames: 5 } },
       );
 
-      canvas.toBlob(
-        (blob) => {
-          if (!blob) {
-            return;
-          }
+      if (selectionRequestRef.current !== requestId) {
+        return;
+      }
 
-          const file = new File([blob], `target-${Date.now()}.jpg`, {
-            type: "image/jpeg",
-          });
-          setCaptureFile(file);
-          setCapturePreview(URL.createObjectURL(file));
-          setCaptureOpen(true);
-        },
-        "image/jpeg",
-        0.95,
+      const data = response.data;
+      const frames = data.frames ?? [];
+      const frame = frames[0];
+      const candidates = frame?.candidates ?? [];
+      const unavailable = data.unavailable_types ?? [];
+
+      setSelectionFrames(frames);
+      setActiveFrameIndex(0);
+      setSelectionCandidates(candidates);
+
+      const allFramesBelowGate =
+        frames.length > 0 &&
+        frames.some((entry) => entry.candidates.length > 0) &&
+        frames.every(
+          (entry) =>
+            entry.candidates.length === 0 ||
+            entry.candidates.every(
+              (candidate) =>
+                evaluateCaptureQuality({
+                  kind: candidate.kind,
+                  width: candidate.crop_width,
+                  height: candidate.crop_height,
+                  sharpness: candidate.sharpness,
+                  minArea:
+                    candidate.kind === "face" ? faceMinArea : plateMinArea,
+                }).status !== "ok",
+            ),
+        );
+
+      setFramesInsufficient(allFramesBelowGate);
+
+      if (allFramesBelowGate) {
+        setSelectionError(
+          t("capture.frames_insufficient", { ns: "views/trackedTargets" }),
+        );
+      } else if (candidates.length === 0 && unavailable.length > 0) {
+        setSelectionError(
+          t("capture.candidates_failed", { ns: "views/trackedTargets" }),
+        );
+      }
+
+      try {
+        const snapshot = await axios.get(
+          `${encodeURIComponent(mainCamera ?? "")}/recordings/${frameTime}/snapshot.jpg`,
+          { responseType: "blob" },
+        );
+
+        if (selectionRequestRef.current !== requestId) {
+          return;
+        }
+
+        const url = URL.createObjectURL(snapshot.data);
+        const image = await loadImage(url);
+
+        if (selectionRequestRef.current !== requestId) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+
+        if (selectionFrameUrlRef.current) {
+          URL.revokeObjectURL(selectionFrameUrlRef.current);
+        }
+
+        selectionFrameUrlRef.current = url;
+        selectionImageRef.current = image;
+        setSelectionFrame({
+          url,
+          width: data.width || image.naturalWidth,
+          height: data.height || image.naturalHeight,
+          streamType: data.stream_type ?? "main",
+          frameTime,
+        });
+      } catch {
+        if (selectionRequestRef.current !== requestId) {
+          return;
+        }
+
+        // Keep the player frame as the background but map candidate boxes
+        // with the source dimensions returned by the detection endpoint.
+        setSelectionError(
+          t("capture.candidate_frame_failed", { ns: "views/trackedTargets" }),
+        );
+        setSelectionFrame((current) =>
+          current
+            ? {
+                ...current,
+                width: data.width || current.width,
+                height: data.height || current.height,
+                streamType: data.stream_type ?? current.streamType,
+              }
+            : current,
+        );
+      }
+    } catch (error) {
+      if (selectionRequestRef.current !== requestId) {
+        return;
+      }
+
+      const timedOut =
+        axios.isAxiosError(error) && error.response?.status === 503;
+      setSelectionError(
+        t(
+          timedOut ? "capture.candidates_timeout" : "capture.candidates_failed",
+          {
+            ns: "views/trackedTargets",
+          },
+        ),
       );
+    } finally {
+      if (selectionRequestRef.current === requestId) {
+        setSelectionLoading(false);
+      }
+    }
+  }, [faceMinArea, mainCamera, plateMinArea, startTime, t]);
+
+  const handleTargetSelected = useCallback(
+    async (selection: SelectionResult) => {
+      const frame = selectionFrame;
+      const image = selectionImageRef.current;
+
+      setSelectingTarget(false);
+
+      if (!frame || !image) {
+        return;
+      }
+
+      const candidate = selection.candidate;
+      const kind = candidate?.kind ?? null;
+      const box = expandSelectionBox(
+        selection.box,
+        kind ? selectionPadding(kind) : MANUAL_SELECTION_PADDING,
+        frame.width,
+        frame.height,
+      );
+      const file = await cropImageToFile(image, frame.width, frame.height, box);
+
+      if (!file) {
+        setSelectionError(
+          t("capture.candidates_failed", { ns: "views/trackedTargets" }),
+        );
+        return;
+      }
+
+      let quality: TargetCaptureQuality;
+
+      if (candidate && boxesMatch(selection.box, candidate.box)) {
+        quality = {
+          cropWidth: candidate.crop_width,
+          cropHeight: candidate.crop_height,
+          sharpness: candidate.sharpness,
+          confidence: candidate.confidence,
+          source: "candidate",
+        };
+      } else {
+        const measured = await measureCropQuality(image, box);
+        quality = {
+          cropWidth: measured.width,
+          cropHeight: measured.height,
+          sharpness: measured.sharpness,
+          confidence: candidate?.confidence ?? null,
+          source: candidate ? "candidate" : "manual",
+        };
+      }
+
+      openCapture(file, kind, quality, framesInsufficient);
     },
-    [mainLayoutRef],
+    [framesInsufficient, openCapture, selectionFrame, t],
   );
+
+  const handleSelectFrame = useCallback(
+    async (index: number) => {
+      const frame = selectionFrames[index];
+
+      if (!frame || index === activeFrameIndex) {
+        return;
+      }
+
+      const requestId = selectionRequestRef.current;
+      setActiveFrameIndex(index);
+      setSelectionCandidates(frame.candidates);
+      setSelectionError(null);
+      setSelectionLoading(true);
+
+      try {
+        const snapshot = await axios.get(
+          `${encodeURIComponent(mainCamera ?? "")}/recordings/${frame.frame_time}/snapshot.jpg`,
+          { responseType: "blob" },
+        );
+
+        if (selectionRequestRef.current !== requestId) {
+          return;
+        }
+
+        const url = URL.createObjectURL(snapshot.data);
+        const image = await loadImage(url);
+
+        if (selectionRequestRef.current !== requestId) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+
+        if (selectionFrameUrlRef.current) {
+          URL.revokeObjectURL(selectionFrameUrlRef.current);
+        }
+
+        selectionFrameUrlRef.current = url;
+        selectionImageRef.current = image;
+        setSelectionFrame({
+          url,
+          width: frame.width || image.naturalWidth,
+          height: frame.height || image.naturalHeight,
+          streamType: frame.stream_type ?? "main",
+          frameTime: frame.frame_time,
+        });
+      } catch {
+        if (selectionRequestRef.current !== requestId) {
+          return;
+        }
+
+        setSelectionError(
+          t("capture.candidate_frame_failed", { ns: "views/trackedTargets" }),
+        );
+      } finally {
+        if (selectionRequestRef.current === requestId) {
+          setSelectionLoading(false);
+        }
+      }
+    },
+    [activeFrameIndex, mainCamera, selectionFrames, t],
+  );
+
+  const handleCancelTargetSelection = useCallback(() => {
+    setSelectingTarget(false);
+    resetSelection();
+  }, [resetSelection]);
 
   // Grid entry point: the recording opens paused with the crop overlay armed as
   // soon as a decoded frame is available.
@@ -259,8 +698,7 @@ export function RecordingView({
       }
 
       window.clearInterval(interval);
-      mainControllerRef.current?.pause();
-      setSelectingTarget(true);
+      void handleSelectTarget();
     }, 300);
 
     const timeout = window.setTimeout(() => {
@@ -271,21 +709,28 @@ export function RecordingView({
       window.clearInterval(interval);
       window.clearTimeout(timeout);
     };
-  }, [initialSelectTarget]);
+  }, [handleSelectTarget, initialSelectTarget]);
 
-  const handleCaptureOpenChange = useCallback((open: boolean) => {
-    setCaptureOpen(open);
+  const handleCaptureOpenChange = useCallback(
+    (open: boolean) => {
+      setCaptureOpen(open);
 
-    if (!open) {
-      setCaptureFile(null);
-      setCapturePreview((current) => {
-        if (current) {
-          URL.revokeObjectURL(current);
-        }
-        return null;
-      });
-    }
-  }, []);
+      if (!open) {
+        setCaptureFile(null);
+        setCaptureKind(null);
+        setCaptureQuality(null);
+        setCaptureFramesInsufficient(false);
+        setCapturePreview((current) => {
+          if (current) {
+            URL.revokeObjectURL(current);
+          }
+          return null;
+        });
+        resetSelection();
+      }
+    },
+    [resetSelection],
+  );
   const cameraLayoutRef = useRef<HTMLDivElement | null>(null);
   const previewRowRef = useRef<HTMLDivElement | null>(null);
   const previewRefs = useRef<{ [camera: string]: PreviewController }>({});
@@ -1180,8 +1625,21 @@ export function RecordingView({
                 {selectingTarget && (
                   <TargetSelectionLayer
                     containerRef={mainLayoutRef}
+                    frameImageUrl={selectionFrame?.url}
+                    frameWidth={selectionFrame?.width ?? 0}
+                    frameHeight={selectionFrame?.height ?? 0}
+                    candidates={selectionCandidates}
+                    frames={selectionFrames}
+                    activeFrameIndex={activeFrameIndex}
+                    anchorTime={selectionPauseTime ?? undefined}
+                    loading={selectionLoading}
+                    error={selectionError}
+                    limitedResolution={
+                      !!selectionFrame && selectionFrame.streamType !== "main"
+                    }
                     onSelect={handleTargetSelected}
-                    onCancel={() => setSelectingTarget(false)}
+                    onSelectFrame={(index) => void handleSelectFrame(index)}
+                    onCancel={handleCancelTargetSelection}
                   />
                 )}
                 <TargetCaptureDialog
@@ -1190,6 +1648,11 @@ export function RecordingView({
                   camera={mainCamera ?? ""}
                   imageFile={captureFile}
                   previewUrl={capturePreview ?? undefined}
+                  initialKind={captureKind ?? undefined}
+                  quality={captureQuality}
+                  framesInsufficient={captureFramesInsufficient}
+                  faceMinArea={faceMinArea}
+                  plateMinArea={plateMinArea}
                   onCreated={() => setCaptureOpen(false)}
                 />
               </div>

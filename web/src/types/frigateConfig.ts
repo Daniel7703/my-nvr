@@ -30,6 +30,10 @@ export interface FaceRecognitionConfig {
   unknown_score: number;
   detection_threshold: number;
   recognition_threshold: number;
+  min_area: number;
+  min_faces: number;
+  save_attempts: number;
+  blur_confidence_filter: boolean;
 }
 
 // a GenAI provider name is also accepted by the backend
@@ -573,6 +577,15 @@ export interface FrigateConfig {
   lpr: {
     enabled: boolean;
     device?: string | null;
+    min_area: number;
+    model_size: SearchModelSize;
+    detection_threshold: number;
+    recognition_threshold: number;
+    min_plate_length: number;
+    format: string | null;
+    match_distance: number;
+    enhancement: number;
+    debug_save_plates: boolean;
   };
 
   logger: {

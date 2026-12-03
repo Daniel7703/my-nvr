@@ -104,7 +104,61 @@ export type CandidateTestMap = Record<
   TestResult | { success: false; error: string }
 >;
 
+export type CameraSourceType = "network" | "local_video";
+
+export type LocalVideoFile = {
+  name: string;
+  path: string;
+  size: number;
+  modified_at: string;
+};
+
+export type LocalVideoListResponse = {
+  success: boolean;
+  media_root: string;
+  supported_extensions: string[];
+  videos: LocalVideoFile[];
+};
+
+export type LocalVideoProbeResponse = {
+  success: boolean;
+  path: string;
+  video: {
+    codec?: string;
+    width: number;
+    height: number;
+    fps?: number;
+    duration?: number;
+    pixel_format?: string;
+  };
+  container?: {
+    format?: string;
+    duration?: number;
+    size?: number;
+  };
+};
+
+export type LocalVideoCreateRequest = {
+  name: string;
+  path: string;
+  friendly_name?: string;
+};
+
+export type LocalVideoCreateResponse = {
+  success: boolean;
+  name: string;
+  path: string;
+  preview_ready: boolean;
+  restart_required: boolean;
+  message: string;
+  warning?: string;
+};
+
 export type WizardFormData = {
+  sourceType?: CameraSourceType;
+  localVideoPath?: string;
+  localVideoName?: string;
+  localVideoMetadata?: LocalVideoProbeResponse;
   cameraName?: string;
   host?: string;
   username?: string;

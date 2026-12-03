@@ -278,6 +278,17 @@ class TestHttpTrackedTargetsApi(BaseTestHttp):
         assert "does not exist" in response.json()["detail"]
         assert TrackedTarget.select().count() == 0
 
+    def test_create_face_target_rejects_unknown_name(self):
+        with AuthTestClient(self.app) as client:
+            response = client.post(
+                "/tracked_targets",
+                json={"name": "Unknown", "kind": "face", "face_name": "unknown"},
+            )
+
+        assert response.status_code == 400
+        assert "reserved" in response.json()["detail"]
+        assert TrackedTarget.select().count() == 0
+
     def test_create_target_with_unknown_camera(self):
         with AuthTestClient(self.app) as client:
             response = client.post(

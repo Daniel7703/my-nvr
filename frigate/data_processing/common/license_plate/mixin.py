@@ -99,6 +99,17 @@ class LicensePlateProcessingMixin:
         Returns:
             List[np.ndarray]: A list of bounding box coordinates representing detected license plates.
         """
+        boxes, _ = self._detect_with_scores(image, debug_frame_id)
+        return boxes
+
+    def _detect_with_scores(
+        self, image: np.ndarray, debug_frame_id: int
+    ) -> tuple[list[np.ndarray], list[float]]:
+        """Detect plate boxes and keep the detector score for each box.
+
+        Coordinates are mapped back to the input image dimensions, so callers can
+        use them for source resolution crops.
+        """
         h, w = image.shape[:2]
 
         if sum([h, w]) < 64:
@@ -117,7 +128,7 @@ class LicensePlateProcessingMixin:
             outputs = self.model_runner.detection_model([normalized_image])[0]  # type: ignore[arg-type]
         except Exception as e:
             logger.warning(f"Error running LPR box detection model: {e}")
-            return []
+            return [], []
 
         outputs = outputs[0, :, :]
 
@@ -128,8 +139,10 @@ class LicensePlateProcessingMixin:
                 (outputs * 255).astype(np.uint8),
             )
 
-        boxes, _ = self._boxes_from_bitmap(outputs, outputs > self.mask_thresh, w, h)
-        return self._filter_polygon(boxes, (h, w))  # type: ignore[return-value,arg-type]
+        boxes, scores = self._boxes_from_bitmap(
+            outputs, outputs > self.mask_thresh, w, h
+        )
+        return self._filter_polygon_with_scores(boxes, scores, (h, w))  # type: ignore[arg-type]
 
     def _classify(
         self, images: list[np.ndarray]
@@ -676,6 +689,24 @@ class LicensePlateProcessingMixin:
         offset.AddPath(points, JT_ROUND, ET_CLOSEDPOLYGON)
         expanded = np.array(offset.Execute(distance * 1.5)).reshape((-1, 2))
         return expanded
+
+    def _filter_polygon_with_scores(
+        self,
+        points: list[np.ndarray],
+        scores: list[float],
+        shape: tuple[int, int],
+    ) -> tuple[list[np.ndarray], list[float]]:
+        """Filter polygons and keep each valid polygon paired with its score."""
+        height, width = shape
+        filtered_points = []
+        filtered_scores = []
+
+        for point, score in zip(points, scores):
+            if self._is_valid_polygon(point, width, height):
+                filtered_points.append(self._clockwise_order(point))
+                filtered_scores.append(float(score))
+
+        return filtered_points, filtered_scores
 
     def _filter_polygon(
         self, points: list[np.ndarray], shape: tuple[int, int]
