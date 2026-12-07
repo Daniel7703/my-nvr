@@ -2,20 +2,28 @@ name: On release
 
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish, for example v0.5.1"
+        required: true
+        type: string
   release:
     types: [published]
 
 permissions:
   contents: read
   packages: write
+  actions: read
 
 jobs:
   release:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
 
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
       - id: lowercaseRepo
         run: echo "lowercase=${GITHUB_REPOSITORY,,}" >> $GITHUB_OUTPUT
@@ -25,32 +33,124 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Create tag variables
+      - name: Resolve release tag
+        id: release
         env:
-          TAG: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          EVENT_TAG: ${{ github.event.release.tag_name }}
           LOWERCASE_REPO: ${{ steps.lowercaseRepo.outputs.lowercase }}
         run: |
+          set -euo pipefail
+
+          TAG="${INPUT_TAG:-${EVENT_TAG:-${GITHUB_REF_NAME}}}"
+
+          if [[ ! "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Release tag must be a version tag such as v0.5.1, got '${TAG}'"
+            exit 1
+          fi
+
+          git fetch --tags --force
+          RELEASE_SHA=$(git rev-parse "${TAG}^{commit}")
+          BUILD_TAG="${RELEASE_SHA::7}"
+          CLEAN_VERSION=$(echo "${TAG}" | tr '[:upper:]' '[:lower:]' | sed 's/^[v]//')
           BUILD_TYPE=$([[ "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && echo "stable" || echo "beta")
-          echo "BUILD_TYPE=${BUILD_TYPE}" >> $GITHUB_ENV
-          echo "BASE=ghcr.io/${LOWERCASE_REPO}" >> $GITHUB_ENV
-          echo "BUILD_TAG=${GITHUB_SHA::7}" >> $GITHUB_ENV
-          echo "CLEAN_VERSION=$(echo ${GITHUB_REF##*/} | tr '[:upper:]' '[:lower:]' | sed 's/^[v]//')" >> $GITHUB_ENV
+
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "sha=${RELEASE_SHA}" >> "$GITHUB_OUTPUT"
+          echo "BASE=ghcr.io/${LOWERCASE_REPO}" >> "$GITHUB_ENV"
+          echo "BUILD_TAG=${BUILD_TAG}" >> "$GITHUB_ENV"
+          echo "CLEAN_VERSION=${CLEAN_VERSION}" >> "$GITHUB_ENV"
+          echo "BUILD_TYPE=${BUILD_TYPE}" >> "$GITHUB_ENV"
+
+          echo "Publishing ${TAG} from ${RELEASE_SHA} (${BUILD_TAG}, ${BUILD_TYPE})"
+      - name: Wait for CI image build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_SHA: ${{ steps.release.outputs.sha }}
+        run: |
+          set -euo pipefail
+
+          echo "Waiting for a successful CI run for ${RELEASE_SHA}"
+
+          for attempt in $(seq 1 90); do
+            response=$(gh api \
+              "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${RELEASE_SHA}&per_page=20")
+
+            # Prefer a successful run if the SHA was retried. Otherwise watch the
+            # newest run for this commit.
+            run=$(jq -r --arg sha "${RELEASE_SHA}" '
+              [.workflow_runs[] | select(.head_sha == $sha)] as $runs
+              | ($runs | map(select(.status == "completed" and .conclusion == "success")) | first)
+                // ($runs | sort_by(.created_at) | last)
+                // {}
+              | [(.status // ""), (.conclusion // ""), (.html_url // "")]
+              | join("|")
+            ' <<< "${response}")
+            IFS='|' read -r status conclusion run_url <<< "${run}"
+
+            if [[ "${status}" == "completed" ]]; then
+              if [[ "${conclusion}" == "success" ]]; then
+                echo "CI succeeded: ${run_url}"
+                exit 0
+              fi
+
+              echo "::error::CI for ${RELEASE_SHA} completed with '${conclusion}': ${run_url}"
+              exit 1
+            fi
+
+            echo "CI status for ${RELEASE_SHA}: ${status:-not started} (${attempt}/90)"
+            sleep 30
+          done
+
+          echo "::error::Timed out waiting for a successful CI run for ${RELEASE_SHA}"
+          exit 1
+      - name: Verify source images exist
+        env:
+          SKOPEO: quay.io/skopeo/stable:v1.24.1-immutable@sha256:81a8d4265c339539cba229459fdc4cb3580e1d2c2cb4285271c75adaa0fcb9b5
+        run: |
+          set -euo pipefail
+
+          inspect_image() {
+            docker run --rm \
+              -v "$HOME/.docker/config.json:/config.json" \
+              ${SKOPEO} inspect \
+              --authfile /config.json \
+              "docker://$1" >/dev/null
+          }
+
+          inspect_image "${BASE}:${BUILD_TAG}"
+          for variant in standard-arm64 tensorrt tensorrt-jp6 rk rocm synaptics; do
+            inspect_image "${BASE}:${BUILD_TAG}-${variant}"
+          done
       - name: Tag and push the main image
         env:
           SKOPEO: quay.io/skopeo/stable:v1.24.1-immutable@sha256:81a8d4265c339539cba229459fdc4cb3580e1d2c2cb4285271c75adaa0fcb9b5
         run: |
+          set -euo pipefail
+
           VERSION_TAG=${BASE}:${CLEAN_VERSION}
           STABLE_TAG=${BASE}:stable
           PULL_TAG=${BASE}:${BUILD_TAG}
-          docker run --rm -v $HOME/.docker/config.json:/config.json ${SKOPEO} copy --authfile /config.json --multi-arch all docker://${PULL_TAG} docker://${VERSION_TAG}
+
+          copy_image() {
+            docker run --rm \
+              -v "$HOME/.docker/config.json:/config.json" \
+              ${SKOPEO} copy \
+              --authfile /config.json \
+              --multi-arch all \
+              "docker://$1" \
+              "docker://$2"
+          }
+
+          copy_image "${PULL_TAG}" "${VERSION_TAG}"
           for variant in standard-arm64 tensorrt tensorrt-jp6 rk rocm synaptics; do
-            docker run --rm -v $HOME/.docker/config.json:/config.json ${SKOPEO} copy --authfile /config.json --multi-arch all docker://${PULL_TAG}-${variant} docker://${VERSION_TAG}-${variant}
+            copy_image "${PULL_TAG}-${variant}" "${VERSION_TAG}-${variant}"
           done
 
           # stable tag
           if [[ "${BUILD_TYPE}" == "stable" ]]; then
-            docker run --rm -v $HOME/.docker/config.json:/config.json ${SKOPEO} copy --authfile /config.json --multi-arch all docker://${PULL_TAG} docker://${STABLE_TAG}
+            copy_image "${PULL_TAG}" "${STABLE_TAG}"
             for variant in standard-arm64 tensorrt tensorrt-jp6 rk rocm synaptics; do
-              docker run --rm -v $HOME/.docker/config.json:/config.json ${SKOPEO} copy --authfile /config.json --multi-arch all docker://${PULL_TAG}-${variant} docker://${STABLE_TAG}-${variant}
+              copy_image "${PULL_TAG}-${variant}" "${STABLE_TAG}-${variant}"
             done
           fi
