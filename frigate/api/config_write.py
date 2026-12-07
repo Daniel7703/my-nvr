@@ -36,7 +36,7 @@ from frigate.util.builtin import (
     split_config_key_path,
     update_yaml_file_bulk,
 )
-from frigate.util.env import substitute_frigate_vars
+from frigate.util.env import candidate_env_vars, substitute_frigate_vars
 from frigate.util.live_streams import generated_transcode_streams
 from frigate.util.services import (
     Go2rtcStreamIssue,
@@ -47,14 +47,18 @@ from frigate.util.services import (
 logger = logging.getLogger(__name__)
 
 
-def _go2rtc_config(raw_config: str) -> dict[str, Any]:
-    """Load the go2rtc section with the same loader Frigate uses.
+def _go2rtc_config(raw_config: str) -> tuple[dict[str, Any], Any]:
+    """Load the go2rtc section and environment_vars with the same loader Frigate
+    and go2rtc startup use.
 
     Raises ruamel.yaml.YAMLError when the config cannot be parsed.
     """
     loaded = ruamel.yaml.YAML().load(raw_config)
-    go2rtc = loaded.get("go2rtc") if isinstance(loaded, dict) else None
-    return go2rtc if isinstance(go2rtc, dict) else {}
+    if not isinstance(loaded, dict):
+        return {}, None
+
+    go2rtc = loaded.get("go2rtc")
+    return go2rtc if isinstance(go2rtc, dict) else {}, loaded.get("environment_vars")
 
 
 def _restricted_go2rtc_response(
@@ -62,7 +66,7 @@ def _restricted_go2rtc_response(
 ) -> JSONResponse | None:
     """Reject config changes that add restricted go2rtc sources or options."""
     try:
-        new_go2rtc = _go2rtc_config(new_raw_config)
+        new_go2rtc, new_env_vars = _go2rtc_config(new_raw_config)
     except ruamel.yaml.YAMLError:
         logger.warning("Rejected config change that could not be parsed")
         return JSONResponse(
@@ -71,13 +75,13 @@ def _restricted_go2rtc_response(
         )
 
     try:
-        old_go2rtc = _go2rtc_config(old_raw_config)
+        old_go2rtc, _ = _go2rtc_config(old_raw_config)
     except ruamel.yaml.YAMLError:
         # with no readable saved config, every source is treated as new
         old_go2rtc = {}
 
     issues = find_restricted_go2rtc_stream_changes(
-        old_go2rtc.get("streams"), new_go2rtc.get("streams")
+        old_go2rtc.get("streams"), new_go2rtc.get("streams"), new_env_vars
     )
     exec_keys = find_restricted_go2rtc_exec_changes(old_go2rtc, new_go2rtc)
     if not issues and not exec_keys:
@@ -106,7 +110,9 @@ def _restricted_go2rtc_response(
     )
 
 
-def _restore_masked_camera_paths(config_data: dict, saved: dict) -> str | None:
+def _restore_masked_camera_paths(
+    config_data: dict, saved: dict, shown_env_vars: dict[str, str]
+) -> str | None:
     """Substitute incoming masked camera paths with the saved ones."""
     cameras = config_data.get("cameras")
     if not isinstance(cameras, dict):
@@ -142,11 +148,13 @@ def _restore_masked_camera_paths(config_data: dict, saved: dict) -> str | None:
             path = input_obj.get("path")
             if not isinstance(path, str) or not is_masked_camera_path(path):
                 continue
-            candidates = [
-                inp
-                for inp in saved_inputs
-                if clean_camera_user_pass(_resolve_frigate_vars(inp["path"])) == path
-            ]
+            with candidate_env_vars(shown_env_vars):
+                candidates = [
+                    inp
+                    for inp in saved_inputs
+                    if clean_camera_user_pass(_resolve_frigate_vars(inp["path"]))
+                    == path
+                ]
             if len({inp["path"] for inp in candidates}) > 1:
                 candidates = [
                     inp
@@ -190,10 +198,10 @@ def _saved_config_from_memory(config: FrigateConfig) -> dict[str, Any]:
 
 
 def _config_data_to_updates(
-    config_data: dict, saved: dict[str, Any]
+    config_data: dict, saved: dict[str, Any], running: FrigateConfig
 ) -> tuple[dict[str, Any], str | None]:
     """Flatten a /config/set payload after restoring masked credentials."""
-    error = _restore_masked_camera_paths(config_data, saved)
+    error = _restore_masked_camera_paths(config_data, saved, running.environment_vars)
     if error:
         return {}, error
 
@@ -292,6 +300,7 @@ def apply_config_set(request: Request, body: AppConfigSetBody) -> JSONResponse:
                     updates, error = _config_data_to_updates(
                         body.config_data,
                         saved_config if isinstance(saved_config, dict) else {},
+                        request.app.frigate_config,
                     )
 
                 if error:

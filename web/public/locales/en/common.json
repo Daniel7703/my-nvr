@@ -329,6 +329,10 @@
     "copyDetails": "Copy details",
     "copyFailed": "Could not copy details to clipboard"
   },
+  "plusRateLimited": {
+    "retryIn": "Frigate+ is rate limiting requests. Try again in {{duration}}.",
+    "retryLater": "Frigate+ is rate limiting requests. Try again later."
+  },
   "selectItem": "Select {{item}}",
   "readTheDocumentation": "Read the documentation",
   "information": {
@@ -359,6 +363,23 @@
     },
     "action": {
       "toggleTheme": "Toggle light and dark mode"
+    }
+  },
+  "review": {
+    "activityPromptPolish": {
+      "rolesFailed": "review.activityPromptPolish.rolesFailed",
+      "retry": "review.activityPromptPolish.retry",
+      "emptyText": "review.activityPromptPolish.emptyText",
+      "noChatRole": "review.activityPromptPolish.noChatRole",
+      "timeout": "review.activityPromptPolish.timeout",
+      "failed": "review.activityPromptPolish.failed",
+      "polishing": "review.activityPromptPolish.polishing",
+      "button": "review.activityPromptPolish.button",
+      "rolesLoading": "review.activityPromptPolish.rolesLoading",
+      "previewTitle": "review.activityPromptPolish.previewTitle",
+      "previewStale": "review.activityPromptPolish.previewStale",
+      "cancel": "review.activityPromptPolish.cancel",
+      "apply": "review.activityPromptPolish.apply"
     }
   }
 }

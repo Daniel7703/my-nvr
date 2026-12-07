@@ -1642,8 +1642,10 @@
       "description": "These settings apply only to this camera and override the global settings.",
       "noCameras": "No cameras available"
     },
-    "advancedSettingsCount": "Advanced Settings ({{count}})",
-    "advancedCount": "Advanced ({{count}})",
+    "advancedSettingsCount_one": "Advanced Settings ({{count}})",
+    "advancedSettingsCount_other": "Advanced Settings ({{count}})",
+    "advancedCount_one": "Advanced ({{count}})",
+    "advancedCount_other": "Advanced ({{count}})",
     "showAdvanced": "Show Advanced Settings",
     "tabs": {
       "sharedDefaults": "Shared Defaults",
@@ -1720,7 +1722,11 @@
       "preset": "Preset",
       "manual": "Manual arguments",
       "inherit": "Inherit from camera setting",
-      "none": "None",
+      "default": "Default",
+      "auto": "Auto",
+      "autoDescription": "Frigate detects Nvidia or VAAPI hardware. After saving, this field shows the detected preset, or Disabled if none is found. Other hardware needs a preset.",
+      "disabled": "Disabled",
+      "sameAsFfmpeg": "Same as FFmpeg hardware acceleration",
       "sameAsRecord": "Same as record output arguments",
       "useGlobalSetting": "Inherit from global setting",
       "selectPreset": "Select preset",
@@ -2243,6 +2249,7 @@
     },
     "detect": {
       "fpsGreaterThanFive": "Setting the detect FPS higher than 5 is not recommended. Higher values may cause performance issues and will not provide any benefit.",
+      "resolutionNotProbed": "Frigate could not probe the resolution of this camera's detect stream, so it is using a default of 1280x720, which may not match the camera. Set the detect width and height to match the stream.",
       "disabled": "Object detection is disabled. Snapshots, review items, and enrichments such as face recognition, license plate recognition, and Generative AI will not function.",
       "runtimeDisabled": "Object detection is enabled in your config, but it is currently turned off for this camera. Snapshots, review items, and enrichments such as face recognition, license plate recognition, and Generative AI will not function until it is turned back on from the camera's live view, or until the active profile stops disabling it.",
       "sceneWithoutModel": "No detection model is configured for this scene, so this camera falls back to the Default model. Add a model for this scene to give the camera its own.",
@@ -2377,7 +2384,8 @@
         "stoppedHint": "The model is stopped. Cameras that use it pause object detection until it is started again.",
         "errorHint": "The model failed to start or stop. Check the logs and try again.",
         "notConfiguredHint": "Add this model to the configuration before cameras can use it.",
-        "speedUnavailable": "Not running"
+        "speedUnavailable": "Not running",
+        "unknownHint": "detectionModels.manage.status.unknownHint"
       },
       "start": "Start",
       "stop": "Stop",

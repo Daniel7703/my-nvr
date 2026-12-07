@@ -102,7 +102,7 @@ proxy:
   # Optional: Auth secret that is checked against the X-Proxy-Secret header sent from
   # the proxy. If not set, all requests are trusted regardless of origin.
   auth_secret: None
-  # Optional: The default role to use for proxy auth. Must be "admin" or "viewer"
+  # Optional: The default role to use for proxy auth. Must be "admin", "viewer", a custom role, or "none" to deny
   default_role: viewer
   # Optional: The character used to separate multiple values in the proxy headers. (default: shown below)
   separator: ","
@@ -895,7 +895,7 @@ classification:
         interval: None
 
 # Optional: Restream configuration
-# Uses https://github.com/AlexxIT/go2rtc (v1.9.14)
+# Uses https://github.com/AlexxIT/go2rtc (v1.10.0)
 # NOTE: The default go2rtc API port (1984) must be used,
 #       changing this port for the integrated go2rtc instance is not supported.
 go2rtc:

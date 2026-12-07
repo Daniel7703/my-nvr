@@ -138,7 +138,7 @@
       "bs": "Bosanski (Bosniacă)",
       "zhHant": "繁體中文 (Chineză tradițională)",
       "be": "Беларуская (Bielorusă)",
-      "srLatn": "Srpski (Serbian, Latin)",
+      "srLatn": "Srpski (Sârbă, Llatină)",
       "withSystem": {
         "label": "Utilizează setările de limbă ale sistemului"
       }
@@ -365,5 +365,9 @@
     "action": {
       "toggleTheme": "Comută între modul luminos și întunecat"
     }
+  },
+  "plusRateLimited": {
+    "retryIn": "Frigate+ limitează rata cererilor. Încearcă din nou în {{duration}}.",
+    "retryLater": "Frigate+ limitează rata cererilor. Încearcă din nou mai târziu."
   }
 }

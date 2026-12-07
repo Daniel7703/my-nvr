@@ -39,6 +39,7 @@ from frigate.api.defs.query.media_query_parameters import (
     MediaMjpegFeedQueryParams,
 )
 from frigate.api.defs.tags import Tags
+from frigate.api.plus_util import plus_rate_limited_response
 from frigate.camera.state import CameraState
 from frigate.config import FrigateConfig
 from frigate.config.camera.ffmpeg import FfmpegConfig
@@ -78,7 +79,11 @@ from frigate.object_detection.ondemand import (
     OnDemandDetectionTimeout,
     detect_hosts_on_demand,
 )
-from frigate.output.preview import get_most_recent_preview_frame
+from frigate.output.preview import (
+    get_most_recent_preview_frame,
+    is_camera_preview_frame,
+)
+from frigate.plus import PlusRateLimitError
 from frigate.track.object_processing import TrackedObjectProcessor
 from frigate.util.ffmpeg import terminate_ffmpeg_stream
 from frigate.util.file import (
@@ -88,7 +93,11 @@ from frigate.util.file import (
     get_event_thumbnail_bytes,
     load_event_snapshot_image,
 )
-from frigate.util.image import get_image_from_recording, get_image_quality_params
+from frigate.util.image import (
+    get_image_from_recording,
+    get_image_quality_params,
+    read_image,
+)
 from frigate.util.object import create_empty_regions_grid
 from frigate.util.recording_coverage import (
     build_spans,
@@ -485,7 +494,7 @@ async def latest_frame(
 
             if preview_path:
                 logger.debug(f"Using most recent preview frame for {camera_name}")
-                frame = cv2.imread(preview_path, cv2.IMREAD_UNCHANGED)
+                frame = read_image(preview_path, cv2.IMREAD_UNCHANGED)
 
                 if frame is not None:
                     is_offline = True
@@ -1306,7 +1315,7 @@ async def get_recording_target_candidates(
 
 
 @router.post(
-    "/{camera_name}/plus/{frame_time}", dependencies=[Depends(require_camera_access)]
+    "/{camera_name}/plus/{frame_time}", dependencies=[Depends(require_role(["admin"]))]
 )
 async def submit_recording_snapshot_to_plus(
     request: Request, camera_name: str, frame_time: str
@@ -1351,9 +1360,12 @@ async def submit_recording_snapshot_to_plus(
             )
 
         nd = cv2.imdecode(np.frombuffer(image_data, dtype=np.int8), cv2.IMREAD_COLOR)
-        await asyncio.to_thread(
-            request.app.frigate_config.plus_api.upload_image, nd, camera_name
-        )
+        try:
+            await asyncio.to_thread(
+                request.app.frigate_config.plus_api.upload_image, nd, camera_name
+            )
+        except PlusRateLimitError as err:
+            return plus_rate_limited_response(err)
 
         return JSONResponse(
             content={
@@ -2543,7 +2555,7 @@ async def preview_gif(
         camera_files = [
             entry.name
             for entry in os.scandir(preview_dir)
-            if entry.name.startswith(file_start)
+            if is_camera_preview_frame(entry.name, camera_name)
         ]
         camera_files.sort()
 
@@ -2734,7 +2746,7 @@ async def preview_mp4(
         camera_files = [
             entry.name
             for entry in os.scandir(preview_dir)
-            if entry.name.startswith(file_start)
+            if is_camera_preview_frame(entry.name, camera_name)
         ]
         camera_files.sort()
 

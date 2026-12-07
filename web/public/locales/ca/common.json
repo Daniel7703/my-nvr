@@ -50,7 +50,7 @@
       "bs": "Bosanski (Bosni)",
       "zhHant": "繁體中文 (Xinès Tradicional)",
       "be": "Беларуская (belarús)",
-      "srLatn": "Srpski (Serbian, Latin)",
+      "srLatn": "Srpski (serbi, llatí)",
       "withSystem": {
         "label": "Utilitzeu la configuració del sistema per a l'idioma"
       }
@@ -365,5 +365,9 @@
     "action": {
       "toggleTheme": "Commuta el mode clar i fosc"
     }
+  },
+  "plusRateLimited": {
+    "retryIn": "Frigate+ és la limitació de tarifes de sol·licituds. Torneu-ho a provar a {{duration}}.",
+    "retryLater": "Frigate+ és la limitació de tarifes de sol·licituds. Torneu-ho a provar més tard."
   }
 }

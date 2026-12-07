@@ -178,7 +178,7 @@
       "zhHant": "繁體中文 (Traditionell kinesisk)",
       "bs": "Bosanski (Bosniska)",
       "be": "Беларуская (belarusiska)",
-      "srLatn": "Srpski (Serbian, Latin)",
+      "srLatn": "Srpski (serbiska, latin)",
       "withSystem": {
         "label": "Använd systeminställningarna för språk"
       }
@@ -358,5 +358,9 @@
     "action": {
       "toggleTheme": "Växla mellan ljust och mörkt läge"
     }
+  },
+  "plusRateLimited": {
+    "retryIn": "Frigate+ hastighetsbegränsansar antalet förfrågningar. Prova igen om {{duration}}.",
+    "retryLater": "Frigate+ hastighetsbegränsar antalet förfrågningar. Försök igen senare."
   }
 }

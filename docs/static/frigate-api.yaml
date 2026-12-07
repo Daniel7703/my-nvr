@@ -2169,6 +2169,12 @@ paths:
           schema:
             type: number
             title: After
+        - name: sort
+          in: query
+          required: false
+          schema:
+            type: string
+            title: Sort
       responses:
         '200':
           description: Successful Response
@@ -2416,8 +2422,8 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
       security:
         - frigateUserAuth: []
-      x-required-role: camera
-      description: '**Access:** Authenticated user with access to the referenced camera.'
+      x-required-role: any
+      description: '**Access:** Any authenticated user.'
   /review/{review_id}:
     get:
       tags:
@@ -2875,7 +2881,7 @@ paths:
         - App
       summary: Metrics
       description: |-
-        **Access:** Any authenticated user.
+        **Access:** Admin role required.
 
         Expose Prometheus metrics endpoint and update metrics with latest stats
       operationId: metrics_metrics_get
@@ -2886,8 +2892,8 @@ paths:
             application/json:
               schema: {}
       security:
-        - frigateUserAuth: []
-      x-required-role: any
+        - frigateAdminAuth: []
+      x-required-role: admin
   /genai/models:
     get:
       tags:
@@ -5292,7 +5298,7 @@ paths:
       security:
         - frigateAdminAuth: []
       x-required-role: admin
-  /notices/{notice_id}/acknowledge:
+  /notices/acknowledge:
     post:
       tags:
         - Notices
@@ -5304,14 +5310,13 @@ paths:
 
         Config and stream check rows and the update notice never repeat, so they
         can only be muted.
-      operationId: acknowledge_notice_notices__notice_id__acknowledge_post
-      parameters:
-        - name: notice_id
-          in: path
-          required: true
-          schema:
-            type: string
-            title: Notice Id
+      operationId: acknowledge_notice_notices_acknowledge_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NoticeIdBody'
       responses:
         '200':
           description: Successful Response
@@ -5327,7 +5332,7 @@ paths:
       security:
         - frigateAdminAuth: []
       x-required-role: admin
-  /notices/{notice_id}/mute:
+  /notices/mute:
     post:
       tags:
         - Notices
@@ -5336,14 +5341,13 @@ paths:
         **Access:** Admin role required.
 
         Hide a notice or a config or stream check row for good.
-      operationId: mute_notice_notices__notice_id__mute_post
-      parameters:
-        - name: notice_id
-          in: path
-          required: true
-          schema:
-            type: string
-            title: Notice Id
+      operationId: mute_notice_notices_mute_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NoticeIdBody'
       responses:
         '200':
           description: Successful Response
@@ -5359,8 +5363,8 @@ paths:
       security:
         - frigateAdminAuth: []
       x-required-role: admin
-  /notices/{notice_id}/hidden:
-    delete:
+  /notices/unhide:
+    post:
       tags:
         - Notices
       summary: Unhide Notice
@@ -5368,14 +5372,13 @@ paths:
         **Access:** Admin role required.
 
         Show an acknowledged or muted notice or check row again.
-      operationId: unhide_notice_notices__notice_id__hidden_delete
-      parameters:
-        - name: notice_id
-          in: path
-          required: true
-          schema:
-            type: string
-            title: Notice Id
+      operationId: unhide_notice_notices_unhide_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NoticeIdBody'
       responses:
         '200':
           description: Successful Response
@@ -5560,14 +5563,6 @@ paths:
               - type: 'null'
             default: 1
             title: Include Thumbnails
-        - name: favorites
-          in: query
-          required: false
-          schema:
-            anyOf:
-              - type: integer
-              - type: 'null'
-            title: Favorites
         - name: min_score
           in: query
           required: false
@@ -6075,75 +6070,6 @@ paths:
         Deletes an event from the database.
             Returns a success message or an error if the event is not found.
       operationId: delete_event_events__event_id__delete
-      parameters:
-        - name: event_id
-          in: path
-          required: true
-          schema:
-            type: string
-            title: Event Id
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericResponse'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-      security:
-        - frigateAdminAuth: []
-      x-required-role: admin
-  /events/{event_id}/retain:
-    post:
-      tags:
-        - Events
-      summary: Set event retain indefinitely.
-      description: |-
-        **Access:** Admin role required.
-
-        Sets an event to retain indefinitely.
-            Returns a success message or an error if the event is not found.
-            NOTE: This is a legacy endpoint and is not supported in the frontend.
-      operationId: set_retain_events__event_id__retain_post
-      parameters:
-        - name: event_id
-          in: path
-          required: true
-          schema:
-            type: string
-            title: Event Id
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericResponse'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-      security:
-        - frigateAdminAuth: []
-      x-required-role: admin
-    delete:
-      tags:
-        - Events
-      summary: Stop event from being retained indefinitely
-      description: |-
-        **Access:** Admin role required.
-
-        Stops an event from being retained indefinitely.
-            Returns a success message or an error if the event is not found.
-            NOTE: This is a legacy endpoint and is not supported in the frontend.
-      operationId: delete_retain_events__event_id__retain_delete
       parameters:
         - name: event_id
           in: path
@@ -7270,9 +7196,7 @@ paths:
           in: path
           required: true
           schema:
-            anyOf:
-              - type: string
-              - type: 'null'
+            type: string
             title: Camera Name
         - name: frame_time
           in: path
@@ -7293,9 +7217,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
       security:
-        - frigateUserAuth: []
-      x-required-role: camera
-      description: '**Access:** Authenticated user with access to the referenced camera.'
+        - frigateAdminAuth: []
+      x-required-role: admin
+      description: '**Access:** Admin role required.'
   /{camera_name}/start/{start_ts}/end/{end_ts}/clip.mp4:
     get:
       tags:
@@ -9834,9 +9758,6 @@ components:
         has_snapshot:
           type: boolean
           title: Has Snapshot
-        retain_indefinitely:
-          type: boolean
-          title: Retain Indefinitely
         plus_id:
           anyOf:
             - type: string
@@ -9874,7 +9795,6 @@ components:
         - thumbnail
         - has_clip
         - has_snapshot
-        - retain_indefinitely
         - plus_id
         - model_hash
         - detector_type
@@ -10967,6 +10887,15 @@ components:
         - status
       title: MotionSearchStatusResponse
       description: Response containing job status and results.
+    NoticeIdBody:
+      properties:
+        id:
+          type: string
+          title: Notice or check row id
+      type: object
+      required:
+        - id
+      title: NoticeIdBody
     PhoneCameraCreateBody:
       properties:
         name:
@@ -11373,6 +11302,8 @@ components:
           title: Condition
         max_duration_minutes:
           type: integer
+          maximum: 1440.0
+          minimum: 1.0
           title: Max Duration Minutes
           default: 60
         labels:
