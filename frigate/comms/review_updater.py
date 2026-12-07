@@ -28,3 +28,21 @@ class ReviewDataSubscriber(Subscriber):
 
     def __init__(self, topic: str) -> None:
         super().__init__(topic)
+
+
+class FastTriageDataPublisher(Publisher):
+    """Publishes fast behavior triage results to the review maintainer."""
+
+    topic_base = "fast_triage/"
+
+    def __init__(self) -> None:
+        super().__init__()
+
+
+class FastTriageDataSubscriber(Subscriber):
+    """Receives fast behavior triage results."""
+
+    topic_base = "fast_triage/"
+
+    def __init__(self) -> None:
+        super().__init__()

@@ -13,8 +13,18 @@ import numpy as np
 from fastapi import Request
 
 from frigate.api.auth import get_allowed_cameras_for_filter, get_current_user
-from frigate.api.media import RecordingFrame
+from frigate.api.media import (
+    OnDemandHostResult,
+    RecordingFrame,
+    _query_host_events,
+)
 from frigate.const import CLIPS_DIR, MAX_SEGMENT_DURATION
+from frigate.data_processing.common.target_candidates import (
+    FACE_KIND,
+    HOST_SOURCE_ONDEMAND,
+    PERSON_HOST_KIND,
+    TargetHost,
+)
 from frigate.models import Event, Recordings
 from frigate.test.http_api.base_http_test import AuthTestClient, BaseTestHttp
 
@@ -2122,6 +2132,389 @@ class TestHttpMedia(BaseTestHttp):
 
         self.assertEqual(absent.status_code, 404)
         self.assertEqual(rounded_miss.status_code, 404)
+
+    def _set_host_detection(self, labels: list[str]) -> None:
+        camera = self.app.frigate_config.cameras["front_door"]
+        camera.detect.enabled = True
+        camera.objects.track = labels
+
+    def _insert_host_event(
+        self,
+        event_id: str,
+        label: str,
+        start_time: float = 1000.0,
+        end_time: float | None = 1010.0,
+        false_positive: bool = False,
+        data: dict | None = None,
+    ) -> Event:
+        self.insert_mock_event(
+            event_id,
+            start_time=start_time,
+            end_time=end_time,
+            data=data if data is not None else {"box": [0.25, 0.25, 0.5, 0.5]},
+        )
+        Event.update(
+            label=label,
+            end_time=end_time,
+            false_positive=false_positive,
+        ).where(Event.id == event_id).execute()
+        return Event.get(Event.id == event_id)
+
+    def _target_candidate_frame(self) -> RecordingFrame:
+        image = np.full((120, 160, 3), 127, np.uint8)
+        ok, jpeg = cv2.imencode(".jpg", image)
+        assert ok
+        return RecordingFrame(
+            data=jpeg.tobytes(),
+            width=160,
+            height=120,
+            stream_type="main",
+            frame_time=1005.0,
+        )
+
+    def _mock_target_candidates(self, frame_metadata: dict | None = None) -> None:
+        self.app.embeddings = Mock()
+        self.app.embeddings.detect_targets.return_value = {
+            "success": True,
+            "unavailable_types": [],
+            "frames": [
+                {
+                    "index": 0,
+                    "frame_time": 1005.0,
+                    "width": 160,
+                    "height": 120,
+                    "score": 0.8,
+                    "candidates": [],
+                    **(frame_metadata or {}),
+                }
+            ],
+        }
+
+    def test_target_candidates_event_hosts_for_enabled_person(self):
+        self._insert_recording("candidates", 1000, 1010)
+        self._set_host_detection(["person"])
+        self._insert_host_event("person-event", "person")
+        self._mock_target_candidates()
+
+        with (
+            AuthTestClient(self.app) as client,
+            patch(
+                "frigate.api.media.get_recording_frame",
+                return_value=self._target_candidate_frame(),
+            ),
+        ):
+            response = client.get(
+                "/front_door/recordings/1005/target_candidates",
+                params={"types": "face", "window": 0},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        frame_request = self.app.embeddings.detect_targets.call_args.args[0][0]
+        self.assertEqual(frame_request["host_sources"], {"face": "event"})
+        self.assertEqual(frame_request["host_errors"], {})
+        self.assertEqual(
+            frame_request["hosts"],
+            [
+                {
+                    "event_id": "person-event",
+                    "label": "person",
+                    "kind": "person",
+                    "source": "event",
+                    "box": [40, 30, 120, 90],
+                    "approximate": True,
+                }
+            ],
+        )
+        self.assertEqual(frame_request["no_host_types"], [])
+        self.assertEqual(response.json()["no_host_types"], [])
+
+    def test_target_candidates_event_hosts_for_enabled_vehicle(self):
+        self._insert_recording("candidates", 1000, 1010)
+        self._set_host_detection(["car"])
+        self._insert_host_event("car-event", "car")
+        self._mock_target_candidates()
+
+        with (
+            AuthTestClient(self.app) as client,
+            patch(
+                "frigate.api.media.get_recording_frame",
+                return_value=self._target_candidate_frame(),
+            ),
+        ):
+            response = client.get(
+                "/front_door/recordings/1005/target_candidates",
+                params={"types": "plate", "window": 0},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        frame_request = self.app.embeddings.detect_targets.call_args.args[0][0]
+        self.assertEqual(frame_request["host_sources"], {"plate": "event"})
+        self.assertEqual(frame_request["host_errors"], {})
+        self.assertEqual(frame_request["hosts"][0]["label"], "car")
+        self.assertEqual(frame_request["hosts"][0]["kind"], "vehicle")
+        self.assertEqual(frame_request["no_host_types"], [])
+
+    def test_target_candidates_response_forwards_host_metadata(self):
+        self._insert_recording("candidates", 1000, 1010)
+        host = {
+            "event_id": "person-event",
+            "label": "person",
+            "kind": "person",
+            "source": "event",
+            "box": [40, 30, 120, 90],
+            "approximate": False,
+        }
+        metadata = {
+            "hosts": [host],
+            "host_sources": {FACE_KIND: "event"},
+            "host_errors": {},
+            "no_host_types": [],
+            "hosts_truncated": True,
+            "hosts_skipped": 1,
+            "detection_errors": {FACE_KIND: "face_detection_failed"},
+        }
+        self._mock_target_candidates(metadata)
+
+        with (
+            AuthTestClient(self.app) as client,
+            patch(
+                "frigate.api.media.get_recording_frame",
+                return_value=self._target_candidate_frame(),
+            ),
+        ):
+            response = client.get(
+                "/front_door/recordings/1005/target_candidates",
+                params={"types": "face", "window": 0},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        frame = response.json()["frames"][0]
+
+        for key, value in metadata.items():
+            self.assertEqual(frame[key], value)
+
+    def test_target_candidates_event_host_query_runs_once_for_both_types(self):
+        self._insert_recording("candidates", 1000, 1010)
+        self._set_host_detection(["person", "car"])
+        self._insert_host_event("person-event", "person")
+        self._insert_host_event("car-event", "car")
+        self._mock_target_candidates()
+        original_select = Event.select
+
+        with (
+            AuthTestClient(self.app) as client,
+            patch(
+                "frigate.api.media.get_recording_frame",
+                return_value=self._target_candidate_frame(),
+            ),
+            patch(
+                "frigate.api.media.Event.select",
+                side_effect=original_select,
+            ) as select,
+        ):
+            response = client.get(
+                "/front_door/recordings/1005/target_candidates",
+                params={"types": "face,plate", "window": 0},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(select.call_count, 1)
+        frame_request = self.app.embeddings.detect_targets.call_args.args[0][0]
+        self.assertEqual(
+            frame_request["host_sources"],
+            {"face": "event", "plate": "event"},
+        )
+
+    def test_target_candidates_event_query_includes_open_end_and_excludes_false_positive(
+        self,
+    ):
+        self._set_host_detection(["person", "car"])
+        self._insert_host_event("open-person", "person", end_time=None)
+        self._insert_host_event(
+            "false-positive-car",
+            "car",
+            false_positive=True,
+        )
+        self._insert_host_event("outside-person", "person", start_time=2000)
+
+        result = _query_host_events(
+            self.app.frigate_config,
+            "front_door",
+            ["face", "plate"],
+            [1005.0],
+        )
+
+        self.assertEqual(
+            [event.id for event in result.events],
+            ["open-person"],
+        )
+
+    def test_target_candidates_event_query_failure_maps_to_host_error(self):
+        self._insert_recording("candidates", 1000, 1010)
+        self._set_host_detection(["person"])
+        self._insert_host_event("person-event", "person")
+        self._mock_target_candidates()
+
+        with (
+            AuthTestClient(self.app) as client,
+            patch(
+                "frigate.api.media.get_recording_frame",
+                return_value=self._target_candidate_frame(),
+            ),
+            patch(
+                "frigate.api.media.Event.select",
+                side_effect=RuntimeError("database unavailable"),
+            ),
+        ):
+            response = client.get(
+                "/front_door/recordings/1005/target_candidates",
+                params={"types": "face", "window": 0},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        frame_request = self.app.embeddings.detect_targets.call_args.args[0][0]
+        self.assertEqual(frame_request["host_errors"], {"face": "failed"})
+        self.assertEqual(frame_request["host_sources"], {"face": "event"})
+        self.assertEqual(frame_request["hosts"], [])
+        self.assertEqual(frame_request["no_host_types"], [])
+
+    def test_target_candidates_enabled_detection_without_event_has_no_host(self):
+        self._insert_recording("candidates", 1000, 1010)
+        self._set_host_detection(["person"])
+        self._mock_target_candidates()
+
+        with (
+            AuthTestClient(self.app) as client,
+            patch(
+                "frigate.api.media.get_recording_frame",
+                return_value=self._target_candidate_frame(),
+            ),
+            patch("frigate.api.media.detect_hosts_on_demand") as ondemand,
+        ):
+            response = client.get(
+                "/front_door/recordings/1005/target_candidates",
+                params={"types": "face", "window": 0},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        ondemand.assert_not_called()
+        frame_request = self.app.embeddings.detect_targets.call_args.args[0][0]
+        self.assertEqual(frame_request["hosts"], [])
+        self.assertEqual(frame_request["host_sources"], {"face": "event"})
+        self.assertEqual(frame_request["host_errors"], {})
+        self.assertEqual(frame_request["no_host_types"], ["face"])
+        self.assertEqual(response.json()["no_host_types"], ["face"])
+
+    def test_target_candidates_ondemand_hosts_are_reused_as_approximate(self):
+        self._insert_recording("candidates", 1000, 1010)
+        self._mock_target_candidates()
+        host = TargetHost(
+            label="person",
+            kind=PERSON_HOST_KIND,
+            box=(10, 20, 110, 220),
+            source=HOST_SOURCE_ONDEMAND,
+            event_id=None,
+            approximate=False,
+            confidence=0.9,
+        )
+        ondemand_result = OnDemandHostResult(
+            hosts={FACE_KIND: [host]},
+            host_sources={FACE_KIND: HOST_SOURCE_ONDEMAND},
+            host_errors={},
+        )
+
+        with (
+            AuthTestClient(self.app) as client,
+            patch(
+                "frigate.api.media.get_recording_frame",
+                return_value=self._target_candidate_frame(),
+            ),
+            patch(
+                "frigate.api.media._detect_ondemand_hosts",
+                return_value=ondemand_result,
+            ) as ondemand,
+        ):
+            response = client.get(
+                "/front_door/recordings/1005/target_candidates",
+                params={"types": "face", "window": 0.4, "max_frames": 3},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        ondemand.assert_called_once()
+        self.assertEqual(ondemand.call_args.args[1], "front_door")
+        self.assertEqual(ondemand.call_args.args[3], [FACE_KIND])
+        frame_requests = self.app.embeddings.detect_targets.call_args.args[0]
+        self.assertEqual(len(frame_requests), 3)
+        self.assertFalse(frame_requests[1]["hosts"][0]["approximate"])
+        self.assertTrue(frame_requests[0]["hosts"][0]["approximate"])
+        self.assertTrue(frame_requests[2]["hosts"][0]["approximate"])
+        for frame_request in frame_requests:
+            self.assertEqual(frame_request["hosts"][0]["box"], [10, 20, 110, 220])
+            self.assertEqual(
+                frame_request["host_sources"], {"face": HOST_SOURCE_ONDEMAND}
+            )
+            self.assertEqual(frame_request["host_errors"], {})
+
+    def test_target_candidates_ondemand_errors_map_to_host_errors(self):
+        self._insert_recording("candidates", 1000, 1010)
+
+        for error in ("unavailable", "timeout", "failed"):
+            with self.subTest(error=error):
+                self._mock_target_candidates()
+                ondemand_result = OnDemandHostResult(
+                    hosts={},
+                    host_sources={},
+                    host_errors={FACE_KIND: error},
+                )
+
+                with (
+                    AuthTestClient(self.app) as client,
+                    patch(
+                        "frigate.api.media.get_recording_frame",
+                        return_value=self._target_candidate_frame(),
+                    ),
+                    patch(
+                        "frigate.api.media._detect_ondemand_hosts",
+                        return_value=ondemand_result,
+                    ),
+                ):
+                    response = client.get(
+                        "/front_door/recordings/1005/target_candidates",
+                        params={"types": "face", "window": 0},
+                    )
+
+                self.assertEqual(response.status_code, 200)
+                frame_request = self.app.embeddings.detect_targets.call_args.args[0][0]
+                self.assertEqual(frame_request["hosts"], [])
+                self.assertEqual(frame_request["host_errors"], {"face": error})
+                self.assertEqual(frame_request["host_sources"], {})
+                self.assertEqual(frame_request["no_host_types"], [])
+                self.assertEqual(response.json()["no_host_types"], [])
+
+    def test_target_candidates_event_hosts_are_truncated_to_six(self):
+        self._insert_recording("candidates", 1000, 1010)
+        self._set_host_detection(["person"])
+        for index in range(7):
+            self._insert_host_event(f"person-{index}", "person")
+        self._mock_target_candidates()
+
+        with (
+            AuthTestClient(self.app) as client,
+            patch(
+                "frigate.api.media.get_recording_frame",
+                return_value=self._target_candidate_frame(),
+            ),
+        ):
+            response = client.get(
+                "/front_door/recordings/1005/target_candidates",
+                params={"types": "face", "window": 0},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        frame_request = self.app.embeddings.detect_targets.call_args.args[0][0]
+        self.assertEqual(len(frame_request["hosts"]), 6)
+        self.assertTrue(frame_request["hosts_truncated"])
+        self.assertEqual(frame_request["no_host_types"], [])
 
     def test_target_candidates_returns_detected_frames(self):
         self._insert_recording("candidates", 1000, 1010)

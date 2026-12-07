@@ -17,16 +17,22 @@ from frigate.const import CLIPS_DIR
 from frigate.data_processing.post.types import ReviewMetadata
 from frigate.genai.manager import GenAIClientManager
 from frigate.genai.prompts import (
+    build_fast_behavior_triage_prompt,
+    build_fast_behavior_triage_response_format,
     build_object_description_prompt,
     build_review_description_prompt,
     build_review_description_response_format,
     build_review_summary_prompt,
 )
+from frigate.genai.types import FastTriageOutput
 from frigate.genai.utils import synthetic_jpeg
 from frigate.models import Event
 from frigate.util.builtin import has_non_finite_number
 
 logger = logging.getLogger(__name__)
+
+OBJECT_DESCRIPTION_TIMEOUT = 15.0
+OBJECT_DESCRIPTION_MAX_RETRIES = 0
 
 __all__ = [
     "GenAIClient",
@@ -246,6 +252,73 @@ class GenAIClient:
             )
             return None
 
+    def generate_fast_behavior_triage(
+        self,
+        review_data: dict[str, Any],
+        thumbnails: list[bytes],
+        frame_times: list[float],
+        preferred_language: str | None = None,
+        timeout: float | None = None,
+        debug_save: bool = False,
+    ) -> FastTriageOutput | None:
+        """Run a bounded early behavior check on a short preview sequence."""
+        if not thumbnails:
+            return None
+
+        prompt = build_fast_behavior_triage_prompt(
+            review_data,
+            frame_times,
+            preferred_language,
+        )
+
+        if debug_save:
+            debug_dir = os.path.join(
+                CLIPS_DIR,
+                "genai-requests",
+                f"fast-triage-{review_data['id']}",
+            )
+            os.makedirs(debug_dir, exist_ok=True)
+
+            with open(os.path.join(debug_dir, "prompt.txt"), "w") as f:
+                f.write(prompt)
+
+        response = self._send(
+            prompt,
+            thumbnails,
+            build_fast_behavior_triage_response_format(),
+            enable_thinking=False,
+            timeout=timeout,
+            max_retries=0,
+        )
+
+        if debug_save and response:
+            with open(
+                os.path.join(
+                    CLIPS_DIR,
+                    "genai-requests",
+                    f"fast-triage-{review_data['id']}",
+                    "response.txt",
+                ),
+                "w",
+            ) as f:
+                f.write(response)
+
+        if not response:
+            return None
+
+        clean_json = re.sub(
+            r"\n?```$", "", re.sub(r"^```[a-zA-Z0-9]*\n?", "", response)
+        )
+
+        try:
+            return FastTriageOutput.model_validate_json(clean_json)
+        except ValidationError as e:
+            logger.warning(
+                "Fast behavior triage response did not match the expected schema: %s",
+                e,
+            )
+            return None
+
     def generate_review_summary(
         self,
         start_ts: float,
@@ -295,7 +368,12 @@ class GenAIClient:
             return None
 
         logger.debug(f"Sending images to genai provider with prompt: {prompt}")
-        return self._send(prompt, thumbnails)
+        return self._send(
+            prompt,
+            thumbnails,
+            timeout=OBJECT_DESCRIPTION_TIMEOUT,
+            max_retries=OBJECT_DESCRIPTION_MAX_RETRIES,
+        )
 
     def _init_provider(self) -> Any:
         """Initialize the client."""
@@ -306,15 +384,21 @@ class GenAIClient:
         prompt: str,
         images: list[bytes],
         response_format: dict | None = None,
-        enable_thinking: bool = False,
+        enable_thinking: bool | None = None,
         image_captions: list[str] | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
     ) -> str | None:
         """Submit a request to the provider.
 
         ``enable_thinking`` is honored only by providers that report
-        ``supports_toggleable_thinking``. Description-style callers leave it
-        at the default (off) since synthesis tasks don't benefit from
-        reasoning traces.
+        ``supports_toggleable_thinking``. ``None`` leaves the provider default
+        unchanged; callers that need deterministic behavior pass ``False``.
+        Description-style callers default to the provider setting since
+        synthesis tasks do not always benefit from reasoning traces.
+
+        ``max_retries`` overrides the provider's SDK retry count for this
+        request. ``None`` keeps the provider default; ``0`` disables retries.
 
         ``image_captions`` carries one caption per image, to be placed
         immediately before its image so the model can tell the frames apart.

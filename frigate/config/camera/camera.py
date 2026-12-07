@@ -102,7 +102,7 @@ class CameraConfig(FrigateBaseModel):
     face_recognition: CameraFaceRecognitionConfig = Field(
         default_factory=CameraFaceRecognitionConfig,
         title="Face recognition",
-        description="Settings for face detection and recognition for this camera.",
+        description="Settings for face detection and recognition for this camera. Set enabled to opt in; the global face_recognition master switch must also be enabled.",
     )
     ffmpeg: CameraFfmpegConfig = Field(
         title="Streams (FFmpeg)",
@@ -121,7 +121,7 @@ class CameraConfig(FrigateBaseModel):
     lpr: CameraLicensePlateRecognitionConfig = Field(
         default_factory=CameraLicensePlateRecognitionConfig,
         title="License Plate Recognition",
-        description="License plate recognition settings including detection thresholds, formatting, and known plates.",
+        description="License plate recognition settings for this camera. Set enabled to opt in; the global lpr master switch must also be enabled.",
     )
     motion: MotionConfig = Field(
         None,

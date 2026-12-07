@@ -4,6 +4,10 @@ import CalendarFilterButton from "@/components/filter/CalendarFilterButton";
 import ReviewActionGroup from "@/components/filter/ReviewActionGroup";
 import ReviewFilterGroup from "@/components/filter/ReviewFilterGroup";
 import PreviewThumbnailPlayer from "@/components/player/PreviewThumbnailPlayer";
+import {
+  FastTriageChip,
+  FastTriageDialog,
+} from "@/components/overlay/chip/FastTriageChip";
 import EventReviewTimeline from "@/components/timeline/EventReviewTimeline";
 import ActivityIndicator from "@/components/indicators/activity-indicator";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -895,6 +899,13 @@ function DetectionReview({
                           : "outline-transparent duration-500",
                       )}
                     />
+                    {value.data.fast_triage && (
+                      <div className="absolute bottom-2 left-2 z-20">
+                        <FastTriageDialog review={value}>
+                          <FastTriageChip review={value} />
+                        </FastTriageDialog>
+                      </div>
+                    )}
                   </div>
                 );
               })

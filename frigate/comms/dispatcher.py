@@ -1,5 +1,6 @@
 """Handle communication between Frigate and other applications."""
 
+import copy
 import datetime
 import json
 import logging
@@ -43,6 +44,7 @@ from frigate.const import (
     UPDATE_MODEL_STATE,
     UPDATE_NOTICE,
     UPDATE_REVIEW_DESCRIPTION,
+    UPDATE_REVIEW_FAST_TRIAGE,
     UPSERT_REVIEW_SEGMENT,
 )
 from frigate.models import Event, Previews, Recordings, ReviewSegment
@@ -349,6 +351,59 @@ class Dispatcher:
             ).execute()
             self.publish("reviews", json.dumps(payload))
 
+        def handle_update_review_fast_triage() -> None:
+            review_id = payload.get("id")
+            fast_triage = payload.get("fast_triage")
+
+            if not review_id or not isinstance(fast_triage, dict):
+                return
+
+            review = ReviewSegment.get_or_none(ReviewSegment.id == review_id)
+
+            if review is None:
+                logger.warning(
+                    "Received fast triage for missing review item %s", review_id
+                )
+                return
+
+            def as_timestamp(value: Any) -> Any:
+                return (
+                    value.timestamp() if isinstance(value, datetime.datetime) else value
+                )
+
+            before = {
+                "id": review.id,
+                "camera": review.camera,
+                "start_time": as_timestamp(review.start_time),
+                "end_time": as_timestamp(review.end_time),
+                "severity": review.severity,
+                "thumb_path": review.thumb_path,
+                "data": copy.deepcopy(review.data),
+            }
+            review_data = copy.deepcopy(review.data) or {}
+            review_data["fast_triage"] = fast_triage
+            review.data = review_data
+            review.save(only=[ReviewSegment.data])
+            after = {
+                "id": review.id,
+                "camera": review.camera,
+                "start_time": as_timestamp(review.start_time),
+                "end_time": as_timestamp(review.end_time),
+                "severity": review.severity,
+                "thumb_path": review.thumb_path,
+                "data": copy.deepcopy(review.data),
+            }
+            self.publish(
+                "reviews",
+                json.dumps(
+                    {
+                        "type": "fast_triage",
+                        "before": before,
+                        "after": after,
+                    }
+                ),
+            )
+
         def handle_update_model_state() -> None:
             if payload:
                 model = payload["model"]
@@ -431,6 +486,7 @@ class Dispatcher:
             EXPIRE_AUDIO_ACTIVITY: handle_expire_audio_activity,
             UPDATE_EVENT_DESCRIPTION: handle_update_event_description,
             UPDATE_REVIEW_DESCRIPTION: handle_update_review_description,
+            UPDATE_REVIEW_FAST_TRIAGE: handle_update_review_fast_triage,
             UPDATE_MODEL_STATE: handle_update_model_state,
             UPDATE_JOB_STATE: handle_update_job_state,
             UPDATE_NOTICE: handle_update_notice,

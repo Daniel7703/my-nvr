@@ -1,13 +1,11 @@
 """Admin-only discovery of local video files that can be used as cameras."""
 
-import hashlib
 import json
 import logging
 import math
 import os
 import re
 import stat
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -16,7 +14,6 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from frigate.api import camera as camera_api
 from frigate.api.auth import allow_any_authenticated, require_role
 from frigate.api.config_write import apply_config_set
 from frigate.api.defs.request.app_body import AppConfigSetBody
@@ -278,10 +275,9 @@ def build_camera_config(
     name: str,
     path: Path,
     metadata: dict,
-    go2rtc_source: str,
     friendly_name: str | None = None,
 ) -> dict:
-    """Build the camera and go2rtc configuration for a local video."""
+    """Build the camera configuration for a local video."""
     video = metadata["video"]
     detect_width, detect_height = calculate_detect_dimensions(
         video["width"], video["height"]
@@ -312,86 +308,7 @@ def build_camera_config(
     if friendly_name:
         camera["friendly_name"] = friendly_name
 
-    return {
-        "cameras": {name: camera},
-        "go2rtc": {"streams": {name: [go2rtc_source]}},
-    }
-
-
-_UNSAFE_GO2RTC_PATH_CHARS = re.compile(r"""[\s'"#`{}]""")
-
-
-@dataclass(frozen=True)
-class LocalVideoGo2rtcSource:
-    source: str
-    alias_path: Path | None
-    created_alias: bool
-
-
-def is_safe_go2rtc_path(path: Path) -> bool:
-    return not _UNSAFE_GO2RTC_PATH_CHARS.search(str(path))
-
-
-def prepare_go2rtc_source(path: Path) -> LocalVideoGo2rtcSource:
-    """Return a go2rtc source, using a deterministic alias for unsafe names."""
-    direct_source = f"ffmpeg:{path}"
-    if is_safe_go2rtc_path(path):
-        return LocalVideoGo2rtcSource(direct_source, None, False)
-
-    root = get_media_root()
-    alias_dir = root / ".frigate-local-video-links"
-
-    try:
-        if alias_dir.is_symlink():
-            raise LocalVideoError(
-                "alias_unavailable",
-                "The local video preview link could not be prepared.",
-            )
-        alias_dir.mkdir(mode=0o700, exist_ok=True)
-    except LocalVideoError:
-        raise
-    except OSError:
-        raise LocalVideoError(
-            "alias_unavailable",
-            "The local video preview link could not be prepared.",
-        ) from None
-
-    digest = hashlib.sha256(str(path).encode("utf-8")).hexdigest()[:16]
-    alias_path = alias_dir / f"{digest}{path.suffix.lower()}"
-
-    if alias_path.is_symlink() or alias_path.exists():
-        try:
-            if alias_path.is_symlink() and alias_path.resolve(strict=True) == path:
-                return LocalVideoGo2rtcSource(
-                    f"ffmpeg:{alias_path}",
-                    alias_path,
-                    False,
-                )
-        except OSError:
-            pass
-
-        raise LocalVideoError(
-            "alias_conflict",
-            "The local video preview link conflicts with an existing file.",
-        )
-
-    try:
-        alias_path.symlink_to(path)
-    except OSError:
-        raise LocalVideoError(
-            "alias_unavailable",
-            "The local video preview link could not be prepared.",
-        ) from None
-
-    return LocalVideoGo2rtcSource(f"ffmpeg:{alias_path}", alias_path, True)
-
-
-def remove_created_alias(source: LocalVideoGo2rtcSource) -> None:
-    if source.created_alias and source.alias_path is not None:
-        try:
-            source.alias_path.unlink(missing_ok=True)
-        except OSError:
-            logger.warning("Unable to remove an unused local video preview link")
+    return {"cameras": {name: camera}}
 
 
 def probe_local_video(ffmpeg: FfmpegConfig, path: Path) -> dict:
@@ -506,12 +423,6 @@ def _validate_camera_name(name: str) -> str:
     return name
 
 
-def _go2rtc_streams(request: Request) -> dict:
-    go2rtc = request.app.frigate_config.go2rtc
-    streams = go2rtc.model_dump().get("streams") if go2rtc is not None else None
-    return streams if isinstance(streams, dict) else {}
-
-
 @router.post(
     "/local_videos/cameras",
     dependencies=[
@@ -520,13 +431,12 @@ def _go2rtc_streams(request: Request) -> dict:
     ],
     summary="Create a camera from a local video",
     description=(
-        "Validate and probe a local video, then add it as a looping camera and "
-        "a same-name go2rtc stream for live preview."
+        "Validate and probe a local video, then add it as a looping camera. "
+        "Live view uses the built-in jsmpeg player when no matching go2rtc "
+        "restream exists; no go2rtc configuration is written."
     ),
 )
 def create_local_video_camera(request: Request, body: LocalVideoCameraBody):
-    alias_source: LocalVideoGo2rtcSource | None = None
-
     try:
         name = _validate_camera_name(body.name)
 
@@ -537,26 +447,15 @@ def create_local_video_camera(request: Request, body: LocalVideoCameraBody):
                 status_code=409,
             )
 
-        if name in _go2rtc_streams(request):
-            raise LocalVideoError(
-                "stream_exists",
-                "A go2rtc stream with this name already exists.",
-                status_code=409,
-            )
-
         path = validate_local_video_path(body.path)
         metadata = probe_local_video(request.app.frigate_config.ffmpeg, path)
-        alias_source = prepare_go2rtc_source(path)
         config_data = build_camera_config(
             name,
             path,
             metadata,
-            alias_source.source,
             friendly_name=body.friendly_name.strip() if body.friendly_name else None,
         )
     except LocalVideoError as error:
-        if alias_source is not None:
-            remove_created_alias(alias_source)
         return local_video_error_response(error)
 
     config_body = AppConfigSetBody(
@@ -568,7 +467,6 @@ def create_local_video_camera(request: Request, body: LocalVideoCameraBody):
     try:
         response = apply_config_set(request, config_body)
     except Exception:
-        remove_created_alias(alias_source)
         logger.exception("Failed to save local video camera config")
         return JSONResponse(
             status_code=500,
@@ -580,43 +478,15 @@ def create_local_video_camera(request: Request, body: LocalVideoCameraBody):
         )
 
     if response.status_code != 200:
-        remove_created_alias(alias_source)
         return response
-
-    preview_ready = True
-    warning = None
-
-    try:
-        preview_response = camera_api.go2rtc_add_stream(
-            request,
-            name,
-            alias_source.source,
-        )
-        if preview_response.status_code != 200:
-            preview_ready = False
-            warning = (
-                "The camera was saved, but live preview is not ready yet. "
-                "Restart Frigate to finish applying the change."
-            )
-    except Exception:
-        logger.exception("Failed to start the local video go2rtc stream")
-        preview_ready = False
-        warning = (
-            "The camera was saved, but live preview is not ready yet. "
-            "Restart Frigate to finish applying the change."
-        )
 
     payload: dict[str, Any] = {
         "success": True,
         "name": name,
         "path": str(path),
-        "preview_ready": preview_ready,
         "restart_required": True,
         "message": "Camera created. Restart Frigate to apply all changes.",
     }
-
-    if warning:
-        payload["warning"] = warning
 
     return payload
 

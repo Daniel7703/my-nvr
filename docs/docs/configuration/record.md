@@ -498,7 +498,7 @@ Apple devices running the Safari browser may fail to playback h.265 recordings. 
 
 ## Syncing Media Files With Disk
 
-Media files (event snapshots, event thumbnails, review thumbnails, previews, exports, and recordings) can become orphaned when database entries are deleted but the corresponding files remain on disk.
+Media files (event snapshots, event thumbnails, review thumbnails, previews, exports, recordings, tracked object records, and recent face recognition attempts) can become orphaned when database entries are deleted but the corresponding files remain on disk.
 
 Normal operation may leave small numbers of orphaned files until Frigate's scheduled cleanup, but crashes, configuration changes, or upgrades may cause more orphaned files that Frigate does not clean up. This feature checks the file system for media files and removes any that are not referenced in the database.
 
@@ -520,7 +520,7 @@ Reset mode requires an explicit request with `reset: true` and all three ordinar
 
 :::warning
 
-Reset mode is irreversible. There is no dry run or undo, and it deletes media for every selected type rather than only orphaned files. Review thumbnails also delete all review history and per-user review status, and the recordings reset deletes recording segments that are still being written and clears event clip references. Back up anything you need before running a reset.
+Reset mode is irreversible. There is no dry run or undo, and it deletes media for every selected type rather than only orphaned files. Review thumbnails also delete all review history and per-user review status, and the recordings reset deletes recording segments that are still being written and clears event clip references. The `events` reset additionally deletes all tracked object records and Browse history, including timelines, target hits, snapshots, thumbnails, plate crops, and embeddings. The `face_attempts` reset deletes recent face recognition attempt images but keeps registered faces and their training images. Back up anything you need before running a reset.
 
 :::
 
@@ -536,7 +536,7 @@ curl -X POST http://localhost:5000/api/media/sync \
   }'
 ```
 
-The following table describes what each reset type deletes. Events themselves are kept for snapshot and thumbnail resets. Exports keep their export cases. Only exports that are still in progress are skipped.
+The following table describes what each reset type deletes. Events themselves are kept for snapshot, thumbnail, and recording resets; only the `events` type deletes them. Exports keep their export cases. Only exports that are still in progress are skipped.
 
 | Media type | Files deleted | Database changes |
 | --- | --- | --- |
@@ -545,7 +545,9 @@ The following table describes what each reset type deletes. Events themselves ar
 | `review_thumbnails` | All review thumbnails. | Deletes all `ReviewSegment` rows and `UserReviewStatus` rows, including unfinished reviews. |
 | `previews` | All preview video files. | Deletes all `Previews` rows. |
 | `exports` | Video and thumbnail files for exports that are not in progress. | Deletes the corresponding `Export` rows. `ExportCase` rows are kept. Exports with `in_progress: true` are skipped. |
-| `recordings` | All recording segment files, including segments that are still being written. | Deletes all `Recordings` rows and sets `Event.has_clip` to false for all events. Events themselves are kept. Empty recording directories are removed. |
+| `recordings` | All recording segment files, including segments that are still being written. | Deletes all `Recordings` rows and sets `Event.has_clip` to false for all events. Events themselves are kept; use `events` to delete the records. Empty recording directories are removed. |
+| `events` | Event snapshot files in the clips directory (`*.jpg`, `*-clean.webp`, `*-clean.png`), plate crops (`*-plate.webp`), and event thumbnails under the thumbnails directory. | Deletes all `Event` rows, `Timeline` rows for those events, `TrackedTargetHit` rows referencing those events, and their thumbnail and description embeddings. Review, recordings, previews, exports, and face data are kept. |
+| `face_attempts` | All files under `clips/faces/train`. | None. Registered face directories and their training images are kept. |
 | `all` | All of the above. | All of the above. Only in-progress exports are skipped. |
 
 Reset results report `files_deleted`, `records_deleted`, `skipped`, and `bytes_reclaimed` for each media type, plus the same fields in `totals`. `skipped` counts in-progress exports that were deliberately kept. A file that disappears between scanning and deletion is not counted as deleted and does not fail the job. Errors are recorded per media type, and one type failing does not stop the remaining types.

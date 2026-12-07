@@ -159,3 +159,11 @@ Because zones don't apply to audio, audio labels will always be marked as a dete
 ## Reviewing Motion
 
 The Review page can also surface periods of motion that didn't produce a tracked object, and lets you search past recordings for motion in a region you draw. See [Reviewing Motion](/usage/review#reviewing-motion) in the Usage docs for how to use **Motion Previews** and **Motion Search**, and [Tuning Motion Detection](motion_detection.md) for configuring the underlying motion detector.
+
+## Fast Behavior Triage
+
+Fast behavior triage is an optional early check for possible falls, fights, climbing, and fare evasion while a review is still active. It is configured under `review -> genai -> fast_triage`, is disabled by default, and reuses the GenAI provider that has the `descriptions` role. A long-running review can be checked periodically, up to the configured maximum attempts, and each attempt has its own configurable model timeout and total budget. The early result never replaces the full review summary that is generated when the review ends.
+
+Fast triage does not create a separate alert, add alert labels, or change the severity of the review item. Its results are possibilities only and always need human review. When `review -> genai -> fast_triage -> notify` is enabled, Frigate can send one notification for an alert review whose fast triage result needs review. Detections, reviews without a needs-review result, cameras with notifications disabled, and repeat attempts for an already-notified review do not send a fast triage notification.
+
+See [Fast Behavior Triage](/configuration/genai/genai_review#fast-behavior-triage) for trigger conditions, frame and time limits, result states, and notification behavior.

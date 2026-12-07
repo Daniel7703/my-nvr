@@ -259,13 +259,13 @@
         "label": "人脸识别",
         "enabled": {
             "label": "开启人脸识别",
-            "description": "为所有摄像头开启或关闭人脸识别；可按摄像头覆盖。"
+            "description": "人脸识别总开关。每个摄像头还必须在其配置中启用 face_recognition。"
         },
         "min_area": {
             "label": "最小人脸区域",
             "description": "需要尝试进行人脸识别的人脸检测框最小大小（像素）。"
         },
-        "description": "所有摄像头的人脸检测和识别设置；可按摄像头覆盖。",
+        "description": "人脸检测与识别设置。摄像头必须通过 face_recognition.enabled 显式启用。",
         "model_size": {
             "label": "模型大小",
             "description": "用于人脸嵌入的模型大小（小型/大型）；较大的可能需要 GPU。"
@@ -1052,6 +1052,30 @@
                 "label": "开启生成式 AI 描述",
                 "description": "为核查项开启或关闭使用生成式 AI 生成描述和摘要。"
             },
+            "fast_triage": {
+                "label": "快速行为研判",
+                "description": "在核查仍进行时，对摔倒、打架、翻越围栏和逃票进行早期行为检查。",
+                "enabled": {
+                    "label": "开启快速行为研判",
+                    "description": "在核查仍进行时运行一次有时限的早期生成式 AI 行为检查。"
+                },
+                "enabled_in_config": {
+                    "label": "原始快速研判状态",
+                    "description": "记录在静态配置中最初是否已开启快速行为研判。"
+                },
+                "required_zones": {
+                    "label": "快速研判区域",
+                    "description": "人员必须进入这些区域才会触发快速行为研判；留空表示允许任何区域。"
+                },
+                "cooldown": {
+                    "label": "快速研判冷却时间",
+                    "description": "同一摄像头再次发起快速行为研判请求前需要等待的秒数。"
+                },
+                "notify": {
+                    "label": "快速研判核查通知",
+                    "description": "当快速研判发现可能需要复核的行为时发送通知。"
+                }
+            },
             "alerts": {
                 "label": "为警报开启生成式 AI",
                 "description": "使用生成式 AI 为警报项生成描述。"
@@ -1300,10 +1324,10 @@
     },
     "lpr": {
         "label": "车牌识别",
-        "description": "车牌识别设置，包括检测阈值、格式化和已知车牌。",
+        "description": "车牌识别设置，包括检测阈值、格式化和已知车牌。摄像头必须通过 lpr.enabled 显式启用。",
         "enabled": {
             "label": "开启车牌识别",
-            "description": "为所有摄像头开启或关闭车牌识别；可按摄像头覆盖。"
+            "description": "车牌识别总开关。每个摄像头还必须在其配置中启用 lpr。"
         },
         "model_size": {
             "label": "模型大小",

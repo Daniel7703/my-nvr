@@ -39,8 +39,10 @@ class TestGenAIProcessorSync(unittest.TestCase):
         self,
         review: bool = False,
         objects: bool = False,
+        fast_triage: bool = False,
         review_in_config: bool | None = None,
         objects_in_config: bool | None = None,
+        fast_triage_in_config: bool | None = None,
     ) -> EmbeddingMaintainer:
         # Bypass the heavy __init__; only the attributes touched by
         # _sync_genai_processors are needed for these tests.
@@ -51,8 +53,10 @@ class TestGenAIProcessorSync(unittest.TestCase):
             "front": self._make_camera(
                 review,
                 objects,
+                fast_triage,
                 review if review_in_config is None else review_in_config,
                 objects if objects_in_config is None else objects_in_config,
+                fast_triage if fast_triage_in_config is None else fast_triage_in_config,
             )
         }
         maintainer.config_updater = MagicMock()
@@ -67,18 +71,35 @@ class TestGenAIProcessorSync(unittest.TestCase):
         self,
         review: bool,
         objects: bool,
+        fast_triage: bool,
         review_in_config: bool,
         objects_in_config: bool,
+        fast_triage_in_config: bool,
     ) -> MagicMock:
         camera = MagicMock()
         camera.review.genai.enabled = review
         camera.review.genai.enabled_in_config = review_in_config
+        camera.review.genai.fast_triage.enabled = fast_triage
+        camera.review.genai.fast_triage.enabled_in_config = fast_triage_in_config
         camera.objects.genai.enabled = objects
         camera.objects.genai.enabled_in_config = objects_in_config
         return camera
 
     def _processor_types(self, maintainer: EmbeddingMaintainer) -> list[type]:
         return [type(p) for p in maintainer.post_processors]
+
+    def test_shutdown_processors_calls_realtime_and_post_processors(self):
+        """The maintainer shuts down both processor groups on exit."""
+        maintainer = self._make_maintainer()
+        realtime_processors = [MagicMock(), MagicMock()]
+        post_processors = [MagicMock(), MagicMock()]
+        maintainer.realtime_processors = realtime_processors
+        maintainer.post_processors = post_processors
+
+        maintainer._shutdown_processors()
+
+        for processor in realtime_processors + post_processors:
+            processor.shutdown.assert_called_once()
 
     def test_no_processors_when_genai_disabled(self):
         """A config with no GenAI cameras registers neither processor."""
@@ -96,6 +117,28 @@ class TestGenAIProcessorSync(unittest.TestCase):
         camera = maintainer.config.cameras["front"]
         camera.review.genai.enabled = True
         camera.review.genai.enabled_in_config = True
+        maintainer._sync_genai_processors()
+
+        self.assertEqual(
+            self._processor_types(maintainer), [ReviewDescriptionProcessor]
+        )
+
+    def test_review_processor_added_when_only_fast_triage_enabled(self):
+        """Fast triage alone must create the review description processor."""
+        maintainer = self._make_maintainer(fast_triage=True)
+
+        maintainer._sync_genai_processors()
+
+        self.assertEqual(
+            self._processor_types(maintainer), [ReviewDescriptionProcessor]
+        )
+
+    def test_review_processor_added_when_fast_triage_enabled_by_profile(self):
+        """A profile can enable fast triage without setting enabled_in_config."""
+        maintainer = self._make_maintainer(
+            fast_triage=True, fast_triage_in_config=False
+        )
+
         maintainer._sync_genai_processors()
 
         self.assertEqual(
@@ -162,6 +205,241 @@ class TestGenAIProcessorSync(unittest.TestCase):
         self.assertEqual(maintainer.post_processors, [])
 
 
+class _FakeFaceRealTimeProcessor:
+    def __init__(self, *args, **kwargs):
+        self.init_args = args
+        self.init_kwargs = kwargs
+
+
+class _FakeLicensePlateRealTimeProcessor:
+    def __init__(self, *args, **kwargs):
+        self.init_args = args
+        self.init_kwargs = kwargs
+
+
+class _FakeLicensePlatePostProcessor:
+    def __init__(self, *args, **kwargs):
+        self.init_args = args
+        self.init_kwargs = kwargs
+
+
+class TestFaceLprProcessorSync(unittest.TestCase):
+    """Face and LPR models are created only after a camera opts in."""
+
+    def _make_maintainer(
+        self,
+        face: bool = False,
+        lpr: bool = False,
+        global_face: bool = True,
+        global_lpr: bool = True,
+    ) -> EmbeddingMaintainer:
+        maintainer = EmbeddingMaintainer.__new__(EmbeddingMaintainer)
+        maintainer.config = MagicMock()
+        maintainer.config.face_recognition.enabled = global_face
+        maintainer.config.lpr.enabled = global_lpr
+        maintainer.config.lpr.device = None
+        maintainer.config.lpr.model_size = "small"
+        camera = MagicMock()
+        camera.face_recognition.enabled = face
+        camera.lpr.enabled = lpr
+        maintainer.config.cameras = {"front": camera}
+        maintainer.realtime_processors = []
+        maintainer.post_processors = []
+        maintainer._lpr_model_runner = None
+        maintainer.requestor = MagicMock()
+        maintainer.event_metadata_publisher = MagicMock()
+        maintainer.metrics = MagicMock()
+        maintainer.detected_license_plates = {}
+        maintainer.config_updater = MagicMock()
+        maintainer.frame_manager = MagicMock()
+        maintainer.enrichment_config_subscriber = MagicMock()
+        maintainer.genai_manager = MagicMock()
+        maintainer.embeddings = None
+        maintainer.semantic_trigger_processor = None
+        return maintainer
+
+    def _patches(self):
+        return (
+            patch(
+                "frigate.embeddings.maintainer.FaceRealTimeProcessor",
+                _FakeFaceRealTimeProcessor,
+            ),
+            patch(
+                "frigate.embeddings.maintainer.LicensePlateRealTimeProcessor",
+                _FakeLicensePlateRealTimeProcessor,
+            ),
+            patch(
+                "frigate.embeddings.maintainer.LicensePlatePostProcessor",
+                _FakeLicensePlatePostProcessor,
+            ),
+            patch("frigate.embeddings.maintainer.LicensePlateModelRunner"),
+        )
+
+    def _assert_lpr_created_once(self, maintainer, runner_cls) -> None:
+        runner_cls.assert_called_once()
+        self.assertEqual(
+            len(
+                [
+                    p
+                    for p in maintainer.realtime_processors
+                    if isinstance(p, _FakeLicensePlateRealTimeProcessor)
+                ]
+            ),
+            1,
+        )
+        self.assertEqual(
+            len(
+                [
+                    p
+                    for p in maintainer.post_processors
+                    if isinstance(p, _FakeLicensePlatePostProcessor)
+                ]
+            ),
+            1,
+        )
+
+    def test_no_camera_opt_in_builds_no_models(self):
+        maintainer = self._make_maintainer()
+        face_patch, lpr_realtime_patch, lpr_post_patch, runner_patch = self._patches()
+
+        with face_patch, lpr_realtime_patch, lpr_post_patch, runner_patch as runner:
+            maintainer._sync_face_lpr_processors()
+
+        self.assertEqual(maintainer.realtime_processors, [])
+        self.assertEqual(maintainer.post_processors, [])
+        self.assertIsNone(maintainer._lpr_model_runner)
+        runner.assert_not_called()
+
+    def test_face_camera_opt_in_creates_one_processor(self):
+        maintainer = self._make_maintainer(face=True)
+        face_patch, lpr_realtime_patch, lpr_post_patch, runner_patch = self._patches()
+
+        with face_patch, lpr_realtime_patch, lpr_post_patch, runner_patch as runner:
+            maintainer._sync_face_lpr_processors()
+            maintainer._sync_face_lpr_processors()
+
+        self.assertEqual(
+            [
+                type(p)
+                for p in maintainer.realtime_processors
+                if isinstance(p, _FakeFaceRealTimeProcessor)
+            ],
+            [_FakeFaceRealTimeProcessor],
+        )
+        self.assertEqual(maintainer.post_processors, [])
+        runner.assert_not_called()
+
+    def test_lpr_camera_opt_in_creates_runner_and_processors_once(self):
+        maintainer = self._make_maintainer(lpr=True)
+        face_patch, lpr_realtime_patch, lpr_post_patch, runner_patch = self._patches()
+
+        with face_patch, lpr_realtime_patch, lpr_post_patch, runner_patch as runner:
+            maintainer._sync_face_lpr_processors()
+            maintainer._sync_face_lpr_processors()
+
+        self._assert_lpr_created_once(maintainer, runner)
+
+    def test_first_camera_opt_in_creates_processors_without_restart(self):
+        maintainer = self._make_maintainer()
+        face_patch, lpr_realtime_patch, lpr_post_patch, runner_patch = self._patches()
+
+        with face_patch, lpr_realtime_patch, lpr_post_patch, runner_patch as runner:
+            maintainer._sync_face_lpr_processors()
+            maintainer.config.cameras["front"].lpr.enabled = True
+            maintainer._sync_face_lpr_processors()
+
+        self._assert_lpr_created_once(maintainer, runner)
+
+    def test_add_camera_update_triggers_sync(self):
+        maintainer = self._make_maintainer(face=True)
+        maintainer.config_updater.check_for_updates.return_value = {"add": ["front"]}
+        face_patch, lpr_realtime_patch, lpr_post_patch, runner_patch = self._patches()
+
+        with face_patch, lpr_realtime_patch, lpr_post_patch, runner_patch:
+            maintainer._check_camera_config_updates()
+
+        self.assertEqual(
+            len(
+                [
+                    p
+                    for p in maintainer.realtime_processors
+                    if isinstance(p, _FakeFaceRealTimeProcessor)
+                ]
+            ),
+            1,
+        )
+
+    def test_face_camera_topic_triggers_sync(self):
+        maintainer = self._make_maintainer(face=True)
+        maintainer.config_updater.check_for_updates.return_value = {
+            "face_recognition": ["front"]
+        }
+        face_patch, lpr_realtime_patch, lpr_post_patch, runner_patch = self._patches()
+
+        with face_patch, lpr_realtime_patch, lpr_post_patch, runner_patch:
+            maintainer._check_camera_config_updates()
+
+        self.assertEqual(
+            len(
+                [
+                    p
+                    for p in maintainer.realtime_processors
+                    if isinstance(p, _FakeFaceRealTimeProcessor)
+                ]
+            ),
+            1,
+        )
+
+    def test_lpr_camera_topic_triggers_sync(self):
+        maintainer = self._make_maintainer(lpr=True)
+        maintainer.config_updater.check_for_updates.return_value = {"lpr": ["front"]}
+        face_patch, lpr_realtime_patch, lpr_post_patch, runner_patch = self._patches()
+
+        with face_patch, lpr_realtime_patch, lpr_post_patch, runner_patch as runner:
+            maintainer._check_camera_config_updates()
+
+        self._assert_lpr_created_once(maintainer, runner)
+
+    def test_global_face_topic_applies_config_and_syncs(self):
+        maintainer = self._make_maintainer(face=True, global_face=False)
+        payload = MagicMock()
+        maintainer.enrichment_config_subscriber.check_for_update.return_value = (
+            "config/face_recognition",
+            payload,
+        )
+        face_patch, lpr_realtime_patch, lpr_post_patch, runner_patch = self._patches()
+
+        with face_patch, lpr_realtime_patch, lpr_post_patch, runner_patch:
+            maintainer._check_enrichment_config_updates()
+
+        self.assertIs(maintainer.config.face_recognition, payload)
+        self.assertEqual(
+            len(
+                [
+                    p
+                    for p in maintainer.realtime_processors
+                    if isinstance(p, _FakeFaceRealTimeProcessor)
+                ]
+            ),
+            1,
+        )
+
+    def test_global_lpr_topic_applies_config_and_syncs(self):
+        maintainer = self._make_maintainer(lpr=True, global_lpr=False)
+        payload = MagicMock()
+        maintainer.enrichment_config_subscriber.check_for_update.return_value = (
+            "config/lpr",
+            payload,
+        )
+        face_patch, lpr_realtime_patch, lpr_post_patch, runner_patch = self._patches()
+
+        with face_patch, lpr_realtime_patch, lpr_post_patch, runner_patch as runner:
+            maintainer._check_enrichment_config_updates()
+
+        self.assertIs(maintainer.config.lpr, payload)
+        self._assert_lpr_created_once(maintainer, runner)
+
+
 class TestObjectDescriptionCameraGating(unittest.TestCase):
     """One camera enabling object descriptions must not enlist the others."""
 
@@ -213,7 +491,27 @@ class TestObjectDescriptionCameraGating(unittest.TestCase):
         self._update(processor)
 
         mock_create_thumbnail.assert_called_once()
+        self.assertEqual(
+            mock_create_thumbnail.call_args.kwargs,
+            {"height": 256, "quality": 80},
+        )
         self.assertEqual(len(processor.tracked_events["1234.5-abcdef"]), 1)
+        self.assertIsInstance(processor.tracked_events["1234.5-abcdef"][0], bytes)
+
+    @patch("frigate.data_processing.post.object_descriptions.create_thumbnail")
+    def test_keeps_first_and_ten_compressed_thumbnails(self, mock_create_thumbnail):
+        """The event state is capped at ten JPEG byte strings."""
+        mock_create_thumbnail.side_effect = [f"jpg-{idx}".encode() for idx in range(12)]
+        processor = self._make_processor(enabled=True)
+
+        for _ in range(12):
+            self._update(processor)
+
+        thumbnails = processor.tracked_events["1234.5-abcdef"]
+        self.assertEqual(len(thumbnails), 10)
+        self.assertEqual(thumbnails[0], b"jpg-0")
+        self.assertEqual(thumbnails[-1], b"jpg-11")
+        self.assertTrue(all(isinstance(thumbnail, bytes) for thumbnail in thumbnails))
 
 
 class TestReviewDescriptionOffLoop(unittest.TestCase):

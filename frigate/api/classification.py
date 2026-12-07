@@ -10,7 +10,7 @@ import string
 from typing import Any
 
 import cv2
-from fastapi import APIRouter, Depends, File, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 from fastapi.responses import JSONResponse
 from peewee import DoesNotExist
 from playhouse.shortcuts import model_to_dict
@@ -54,6 +54,22 @@ from frigate.util.file import get_event_snapshot
 from frigate.util.path import safe_join, sanitize_path_component
 
 logger = logging.getLogger(__name__)
+
+# Reject implausible manual LPR source dimensions without limiting real cameras.
+MAX_MANUAL_LPR_SOURCE_DIMENSION = 16384
+
+
+def _valid_manual_source_dimension(value: int | None, name: str) -> int | None:
+    """Return a usable source dimension or ignore invalid metadata."""
+    if value is None:
+        return None
+
+    if value <= 0 or value > MAX_MANUAL_LPR_SOURCE_DIMENSION:
+        logger.warning("Ignoring invalid manual LPR %s=%s", name, value)
+        return None
+
+    return value
+
 
 router = APIRouter(tags=[Tags.classification])
 
@@ -450,7 +466,19 @@ def recognize_face(request: Request, file: UploadFile):
     Returns the recognized plate text and confidence score, or an error if license
     plate recognition is not enabled or no plate could be read.""",
 )
-def recognize_plate(request: Request, file: UploadFile, camera: str | None = None):
+def recognize_plate(
+    request: Request,
+    file: UploadFile,
+    camera: str | None = None,
+    source_width: int | None = Query(
+        default=None,
+        description="Width of the full source image in pixels",
+    ),
+    source_height: int | None = Query(
+        default=None,
+        description="Height of the full source image in pixels",
+    ),
+):
     if not request.app.frigate_config.lpr.enabled:
         return JSONResponse(
             status_code=400,
@@ -461,7 +489,17 @@ def recognize_plate(request: Request, file: UploadFile, camera: str | None = Non
         )
 
     context: EmbeddingsContext = request.app.embeddings
-    result = context.recognize_plate(file.file.read(), camera)
+    valid_source_width = _valid_manual_source_dimension(source_width, "source_width")
+    valid_source_height = _valid_manual_source_dimension(source_height, "source_height")
+    recognize_kwargs: dict[str, int] = {}
+
+    if valid_source_width is not None:
+        recognize_kwargs["source_width"] = valid_source_width
+
+    if valid_source_height is not None:
+        recognize_kwargs["source_height"] = valid_source_height
+
+    result = context.recognize_plate(file.file.read(), camera, **recognize_kwargs)
 
     if not isinstance(result, dict):
         return JSONResponse(

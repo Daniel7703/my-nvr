@@ -1,8 +1,9 @@
+import base64
 import os
 import tempfile
 import unittest
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import cv2
 import numpy as np
@@ -18,6 +19,9 @@ from frigate.data_processing.common.license_plate.mixin import (
 )
 from frigate.data_processing.common.license_plate.normalize import (
     normalize_plate_text,
+)
+from frigate.data_processing.real_time.license_plate import (
+    LicensePlateRealTimeProcessor,
 )
 
 CHINA_PLATE_FORMAT = (
@@ -210,6 +214,199 @@ class TestPlateNormalizationFilters(unittest.TestCase):
         )
 
         self.assertFalse(processor._passes_plate_filters("car1", "京KS0537"))
+
+
+class TestManualPlateRecognition(unittest.TestCase):
+    def setUp(self) -> None:
+        encoded_ok, encoded = cv2.imencode(
+            ".jpg", np.zeros((20, 40, 3), dtype=np.uint8)
+        )
+        self.assertTrue(encoded_ok)
+        self.encoded_image = base64.b64encode(encoded.tobytes()).decode("ASCII")
+
+    def _processor(
+        self,
+        *,
+        min_area: int = 400,
+        camera_format: str | None = None,
+        min_plate_length: int = 4,
+    ) -> LicensePlateRealTimeProcessor:
+        processor = LicensePlateRealTimeProcessor.__new__(LicensePlateRealTimeProcessor)
+        processor.lpr_config = LicensePlateRecognitionConfig(
+            min_plate_length=min_plate_length
+        )
+        processor.config = SimpleNamespace(
+            cameras={
+                "car1": SimpleNamespace(
+                    lpr=CameraLicensePlateRecognitionConfig(
+                        min_area=min_area,
+                        format=camera_format,
+                    ),
+                    detect=SimpleNamespace(width=640, height=360),
+                )
+            },
+            lpr=processor.lpr_config,
+        )
+        return processor
+
+    def _recognize(
+        self,
+        processor: LicensePlateRealTimeProcessor,
+        plates: list[str],
+        confidences: list[list[float]] | None = None,
+        areas: list[int] | None = None,
+        *,
+        source_dimensions: bool = True,
+    ) -> dict:
+        processor._process_license_plate = Mock(
+            return_value=(plates, confidences or [], areas or [])
+        )
+        request = {"image": self.encoded_image, "camera": "car1"}
+
+        if source_dimensions:
+            request["source_width"] = 1920
+            request["source_height"] = 1080
+
+        return processor._recognize_plate_crop(request)
+
+    def test_returns_first_plate_that_passes_filters(self) -> None:
+        processor = self._processor()
+
+        result = self._recognize(
+            processor,
+            ["ABC123"],
+            [[0.8, 0.6]],
+            [4000],
+        )
+
+        self.assertTrue(result["success"])
+        self.assertEqual(result["plate"], "ABC123")
+        self.assertAlmostEqual(result["confidence"], 0.7)
+        self.assertIsNone(result["reason"])
+        self.assertEqual(result["verification"], "manual_unverified")
+        self.assertEqual(result["area"], 444)
+        self.assertEqual(result["min_area"], 400)
+        self.assertFalse(result["area_approximate"])
+
+    def test_reports_scaled_area_for_success(self) -> None:
+        processor = self._processor()
+
+        result = self._recognize(
+            processor,
+            ["ABC123"],
+            [[0.8, 0.6]],
+            [4000],
+        )
+
+        self.assertEqual(result["area"], 444)
+        self.assertFalse(result["area_approximate"])
+
+    def test_uses_crop_area_and_marks_it_approximate_without_source_dimensions(
+        self,
+    ) -> None:
+        processor = self._processor(min_area=4000)
+
+        result = self._recognize(
+            processor,
+            ["ABC123"],
+            [[0.8]],
+            [4000],
+            source_dimensions=False,
+        )
+
+        self.assertTrue(result["success"])
+        self.assertEqual(result["area"], 4000)
+        self.assertEqual(result["min_area"], 4000)
+        self.assertTrue(result["area_approximate"])
+
+    def test_text_filters_apply_without_source_dimensions(self) -> None:
+        processor = self._processor(camera_format=r"^[A-Z]{2}[0-9]{3}$")
+
+        result = self._recognize(
+            processor,
+            ["ABC123"],
+            [[0.9]],
+            [4000],
+            source_dimensions=False,
+        )
+
+        self.assertFalse(result["success"])
+        self.assertEqual(result["reason"], "format")
+        self.assertEqual(result["area"], 4000)
+        self.assertTrue(result["area_approximate"])
+
+    def test_rejects_plate_with_format_mismatch(self) -> None:
+        processor = self._processor(camera_format=r"^[A-Z]{2}[0-9]{3}$")
+
+        result = self._recognize(processor, ["ABC123"], [[0.9]], [4000])
+
+        self.assertFalse(result["success"])
+        self.assertEqual(result["reason"], "format")
+
+    def test_rejects_plate_below_minimum_length(self) -> None:
+        processor = self._processor(min_plate_length=6)
+
+        result = self._recognize(processor, ["ABC12"], [[0.9]], [4000])
+
+        self.assertFalse(result["success"])
+        self.assertEqual(result["reason"], "length")
+
+    def test_rejects_plate_below_minimum_area(self) -> None:
+        processor = self._processor(min_area=500)
+
+        result = self._recognize(processor, ["ABC123"], [[0.9]], [4000])
+
+        self.assertFalse(result["success"])
+        self.assertEqual(result["reason"], "too_small")
+        self.assertEqual(result["area"], 444)
+        self.assertEqual(result["min_area"], 500)
+        self.assertFalse(result["area_approximate"])
+        self.assertIsNone(result["verification"])
+
+    def test_text_rejection_takes_priority_over_small_area(self) -> None:
+        processor = self._processor(
+            min_area=500,
+            camera_format=r"^[A-Z]{2}[0-9]{3}$",
+        )
+
+        result = self._recognize(
+            processor,
+            ["AB123", "ABC123"],
+            [[0.9], [0.8]],
+            [4000, 2000],
+        )
+
+        self.assertFalse(result["success"])
+        self.assertEqual(result["reason"], "format")
+        self.assertEqual(result["area"], 222)
+        self.assertEqual(result["min_area"], 500)
+        self.assertFalse(result["area_approximate"])
+
+    def test_skips_rejected_candidates_and_returns_next_valid_plate(self) -> None:
+        processor = self._processor(camera_format=r"^[A-Z]{2}[0-9]{3}$")
+
+        result = self._recognize(
+            processor,
+            ["ABC123", "AB123"],
+            [[0.1, 0.2], [0.8, 0.6]],
+            [4000, 4000],
+        )
+
+        self.assertTrue(result["success"])
+        self.assertEqual(result["plate"], "AB123")
+        self.assertAlmostEqual(result["confidence"], 0.7)
+
+    def test_returns_no_detection_when_no_plate_is_read(self) -> None:
+        processor = self._processor()
+
+        result = self._recognize(processor, [], [], [])
+
+        self.assertFalse(result["success"])
+        self.assertEqual(result["reason"], "no_detection")
+        self.assertIsNone(result["verification"])
+        self.assertIsNone(result["area"])
+        self.assertEqual(result["min_area"], 400)
+        self.assertFalse(result["area_approximate"])
 
 
 class TestClusterRepresentative(unittest.TestCase):

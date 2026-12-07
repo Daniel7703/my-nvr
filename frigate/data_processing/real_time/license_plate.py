@@ -3,7 +3,7 @@
 import base64
 import logging
 import secrets
-from typing import Any
+from typing import Any, cast
 
 import cv2
 import numpy as np
@@ -115,18 +115,127 @@ class LicensePlateRealTimeProcessor(LicensePlateProcessingMixin, RealTimeProcess
             return {"success": False, "message": "No cameras configured."}
 
         crop_id = f"crop-{secrets.token_hex(4)}"
-        plates, confidences, _ = self._process_license_plate(camera, crop_id, image, 0)
+        plates, confidences, areas = self._process_license_plate(
+            camera, crop_id, image, 0
+        )
 
-        if not plates:
+        camera_config = self.config.cameras[camera]
+        min_area = camera_config.lpr.min_area
+        source_dimensions = self._manual_source_dimensions(request_data)
+        area_scale: float | None = None
+
+        if source_dimensions is not None:
+            source_width, source_height = source_dimensions
+            detect_width = camera_config.detect.width
+            detect_height = camera_config.detect.height
+
+            if (
+                detect_width is not None
+                and detect_height is not None
+                and detect_width > 0
+                and detect_height > 0
+            ):
+                area_scale = (detect_width / source_width) * (
+                    detect_height / source_height
+                )
+
+        area_approximate = area_scale is None
+
+        rejection_reasons: list[str] = []
+        rejected_areas: dict[str, int] = {}
+
+        for index, plate in enumerate(plates):
+            raw_area = int(areas[index]) if index < len(areas) else 0
+
+            if area_scale is None:
+                area = raw_area
+            else:
+                area = int(round(raw_area * area_scale))
+
+            reason = self._get_plate_filter_reason(camera, plate)
+
+            if reason is not None:
+                logger.debug(
+                    "Manual plate rejected camera=%s reason=%s area=%s approximate=%s",
+                    camera,
+                    reason,
+                    area,
+                    area_approximate,
+                )
+                rejection_reasons.append(reason)
+                rejected_areas.setdefault(reason, area)
+                continue
+
+            if area < min_area:
+                logger.debug(
+                    "Manual plate rejected camera=%s reason=too_small area=%s min_area=%s approximate=%s",
+                    camera,
+                    area,
+                    min_area,
+                    area_approximate,
+                )
+                rejection_reasons.append("too_small")
+                rejected_areas.setdefault("too_small", area)
+                continue
+
+            scores = confidences[index] if index < len(confidences) else []
+            confidence = sum(scores) / len(scores) if scores else 0.0
+            return {
+                "success": True,
+                "plate": plate,
+                "confidence": confidence,
+                "reason": None,
+                "verification": "manual_unverified",
+                "area": area,
+                "min_area": min_area,
+                "area_approximate": area_approximate,
+            }
+
+        if not rejection_reasons:
             return {
                 "success": False,
                 "message": "No license plate detected in the selected region.",
+                "reason": "no_detection",
+                "verification": None,
+                "area": None,
+                "min_area": min_area,
+                "area_approximate": area_approximate,
             }
 
-        scores = confidences[0] if confidences else []
-        confidence = sum(scores) / len(scores) if scores else 0.0
+        text_reason = next(
+            (reason for reason in rejection_reasons if reason in {"format", "length"}),
+            None,
+        )
+        reason = text_reason or "too_small"
 
-        return {"success": True, "plate": plates[0], "confidence": confidence}
+        return {
+            "success": False,
+            "message": "License plate did not pass validation filters.",
+            "reason": reason,
+            "verification": None,
+            "area": rejected_areas.get(reason),
+            "min_area": min_area,
+            "area_approximate": area_approximate,
+        }
+
+    @staticmethod
+    def _manual_source_dimensions(
+        request_data: dict[str, Any],
+    ) -> tuple[int, int] | None:
+        """Return valid source image dimensions from a manual request."""
+        source_width = request_data.get("source_width")
+        source_height = request_data.get("source_height")
+
+        for value in (source_width, source_height):
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                return None
+
+            if value <= 0:
+                return None
+
+        return int(cast(int | float, source_width)), int(
+            cast(int | float, source_height)
+        )
 
     def expire_object(self, object_id: str, camera: str) -> None:
         """Expire lpr objects."""

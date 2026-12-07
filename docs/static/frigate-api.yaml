@@ -1344,6 +1344,26 @@ paths:
               - type: string
               - type: 'null'
             title: Camera
+        - name: source_width
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: integer
+              - type: 'null'
+            description: Width of the full source image in pixels
+            title: Source Width
+          description: Width of the full source image in pixels
+        - name: source_height
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: integer
+              - type: 'null'
+            description: Height of the full source image in pixels
+            title: Source Height
+          description: Height of the full source image in pixels
       requestBody:
         required: true
         content:
@@ -3292,7 +3312,11 @@ paths:
             references, skipping orphan detection and the 50% safety threshold. Reset mode
             requires `dry_run`, `force`, and `verbose` to be explicitly false; any true
             value returns 422. Recordings and review records are deleted even while active,
-            and recording reset clears `Event.has_clip`; only exports still in progress are
+            and recording reset clears `Event.has_clip` while keeping event rows. The
+            `events` type deletes all event rows, Browse history, timelines, tracked target
+            hits, event snapshots, thumbnails, plate crops, and embeddings. The
+            `face_attempts` type deletes only recent recognition attempt images and keeps
+            registered faces and training images. Only exports still in progress are
             skipped.
 
             Returns 202 with job details when queued, 409 if a job is already running, or
@@ -6807,7 +6831,7 @@ paths:
       description: |-
         **Access:** Admin role required.
 
-        Validate and probe a local video, then add it as a looping camera and a same-name go2rtc stream for live preview.
+        Validate and probe a local video, then add it as a looping camera. Live view uses the built-in jsmpeg player when no matching go2rtc restream exists; no go2rtc configuration is written.
       operationId: create_local_video_camera_local_videos_cameras_post
       requestBody:
         required: true
@@ -10662,6 +10686,36 @@ components:
             - type: 'null'
           title: Message
           description: Error message when recognition fails
+        reason:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Reason
+          description: Machine readable rejection reason when recognition fails
+        verification:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Verification
+          description: Verification status of the accepted manual plate
+        area:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          title: Area
+          description: Plate area in detect pixels when source size is known
+        min_area:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          title: Min Area
+          description: Configured minimum plate area for the camera
+        area_approximate:
+          type: boolean
+          title: Area Approximate
+          description: Whether the area is approximate because source dimensions
+            were not provided
+          default: false
       type: object
       required:
         - success
@@ -10711,7 +10765,7 @@ components:
           type: array
           title: Media Types
           description: "Types of media to sync: 'all', 'event_snapshots', 'event_thumbnails',
-            'review_thumbnails', 'previews', 'exports', 'recordings'"
+            'review_thumbnails', 'previews', 'exports', 'recordings', 'events', 'face_attempts'"
           default:
             - all
         force:

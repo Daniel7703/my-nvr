@@ -149,10 +149,10 @@
     },
     "face_recognition": {
         "label": "人脸识别",
-        "description": "该摄像头的人脸检测与识别设置。",
+        "description": "该摄像头的人脸检测与识别设置。设置 enabled 以显式启用；还必须启用全局 face_recognition 总开关。",
         "enabled": {
             "label": "开启人脸识别",
-            "description": "开启或关闭人脸识别。"
+            "description": "在此摄像头上启用人脸识别。还必须启用全局 face_recognition 总开关。"
         },
         "min_area": {
             "label": "最小人脸区域",
@@ -740,6 +740,46 @@
                 "label": "开启生成式 AI 描述",
                 "description": "为核查项开启或关闭使用生成式 AI 生成描述和摘要。"
             },
+            "fast_triage": {
+                "label": "快速行为研判",
+                "description": "在核查仍进行时，对摔倒、打架、翻越围栏和逃票进行早期行为检查。",
+                "enabled": {
+                    "label": "开启快速行为研判",
+                    "description": "在核查仍进行时运行一次有时限的早期生成式 AI 行为检查。"
+                },
+                "enabled_in_config": {
+                    "label": "原始快速研判状态",
+                    "description": "记录在静态配置中最初是否已开启快速行为研判。"
+                },
+                "required_zones": {
+                    "label": "快速研判区域",
+                    "description": "人员必须进入这些区域才会触发快速行为研判；留空表示允许任何区域。"
+                },
+                "cooldown": {
+                    "label": "快速研判冷却时间",
+                    "description": "同一摄像头再次发起快速行为研判请求前需要等待的秒数。"
+                },
+                "retry_interval": {
+                    "label": "快速研判重试间隔",
+                    "description": "长时间运行的核查中，两次快速行为研判尝试之间的秒数。"
+                },
+                "max_attempts": {
+                    "label": "快速研判最大尝试次数",
+                    "description": "每条核查允许的快速行为研判最大尝试次数，包含首次尝试。设为 1 可关闭重试。"
+                },
+                "model_timeout": {
+                    "label": "快速研判模型超时",
+                    "description": "单次快速行为研判模型请求允许的秒数。"
+                },
+                "total_budget": {
+                    "label": "快速研判总预算",
+                    "description": "单次快速行为研判尝试允许的总秒数，包含预览取帧和模型请求。必须大于模型超时。"
+                },
+                "notify": {
+                    "label": "快速研判核查通知",
+                    "description": "当快速研判发现可能需要复核的行为时发送通知。"
+                }
+            },
             "alerts": {
                 "label": "为警报开启生成式 AI",
                 "description": "使用生成式 AI 为警报项生成描述。"
@@ -905,10 +945,10 @@
     },
     "lpr": {
         "label": "车牌识别",
-        "description": "车牌识别设置，包括检测阈值、格式化和已知车牌。",
+        "description": "该摄像头的车牌识别设置。设置 enabled 以显式启用；还必须启用全局 lpr 总开关。",
         "enabled": {
             "label": "开启车牌识别",
-            "description": "在此摄像头上启用或禁用车牌识别。"
+            "description": "在此摄像头上启用车牌识别。还必须启用全局 lpr 总开关。"
         },
         "min_area": {
             "label": "最小车牌区域",

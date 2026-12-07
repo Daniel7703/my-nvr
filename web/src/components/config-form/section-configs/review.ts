@@ -1,3 +1,4 @@
+import i18n from "@/utils/i18n";
 import type { SectionConfigOverrides } from "./types";
 
 const review: SectionConfigOverrides = {
@@ -67,6 +68,26 @@ const review: SectionConfigOverrides = {
         },
       },
       {
+        key: "fast-triage-no-descriptions-provider",
+        health: (ctx) =>
+          (
+            ctx.formData as {
+              genai?: { fast_triage?: { enabled?: boolean } };
+            }
+          )?.genai?.fast_triage?.enabled === true,
+        field: "genai.fast_triage.enabled",
+        messageKey: "configMessages.review.fastTriageNoDescriptionsProvider",
+        severity: "warning",
+        position: "before",
+        condition: (ctx) => {
+          const providers = ctx.fullConfig.genai;
+          if (!providers || Object.keys(providers).length === 0) return true;
+          return !Object.values(providers).some((agent) =>
+            agent.roles?.includes("descriptions"),
+          );
+        },
+      },
+      {
         key: "genai-image-source-recordings-record-disabled",
         health: true,
         field: "genai.image_source",
@@ -94,19 +115,62 @@ const review: SectionConfigOverrides = {
       "alerts.labels": "/configuration/review/#alerts-and-detections",
       "detections.labels": "/configuration/review/#alerts-and-detections",
       genai: "/configuration/genai/genai_review",
+      "genai.fast_triage":
+        "/configuration/genai/genai_review#fast-behavior-triage",
       "genai.image_source": "/configuration/genai/genai_review#image-source",
       "genai.frame_mode": "/configuration/genai/genai_review#frame-mode",
       "genai.additional_concerns":
         "/configuration/genai/genai_review#additional-concerns",
     },
     restartRequired: [],
-    fieldOrder: ["alerts", "detections", "genai", "genai.enabled"],
+    customValidate: (formData, errors) => {
+      const fastTriage = (
+        formData as {
+          genai?: {
+            fast_triage?: {
+              model_timeout?: unknown;
+              total_budget?: unknown;
+            };
+          };
+        }
+      )?.genai?.fast_triage;
+
+      if (
+        typeof fastTriage?.model_timeout === "number" &&
+        typeof fastTriage?.total_budget === "number" &&
+        fastTriage.total_budget <= fastTriage.model_timeout
+      ) {
+        errors.addError(
+          i18n.t("cameraReview.fastTriage.budgetError", {
+            ns: "views/settings",
+          }),
+        );
+      }
+
+      return errors;
+    },
+    fieldOrder: [
+      "alerts",
+      "detections",
+      "genai",
+      "genai.enabled",
+      "genai.fast_triage",
+      "genai.fast_triage.enabled",
+      "genai.fast_triage.required_zones",
+      "genai.fast_triage.cooldown",
+      "genai.fast_triage.retry_interval",
+      "genai.fast_triage.max_attempts",
+      "genai.fast_triage.model_timeout",
+      "genai.fast_triage.total_budget",
+      "genai.fast_triage.notify",
+    ],
     fieldGroups: {},
     hiddenFields: [
       "enabled_in_config",
       "alerts.enabled_in_config",
       "detections.enabled_in_config",
       "genai.enabled_in_config",
+      "genai.fast_triage.enabled_in_config",
     ],
     advancedFields: [],
     uiSchema: {
@@ -134,6 +198,11 @@ const review: SectionConfigOverrides = {
         },
       },
       genai: {
+        fast_triage: {
+          required_zones: {
+            "ui:widget": "hidden",
+          },
+        },
         additional_concerns: {
           "ui:widget": "ArrayAsTextWidget",
           "ui:options": {

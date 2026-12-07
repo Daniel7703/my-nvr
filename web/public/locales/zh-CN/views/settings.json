@@ -1041,8 +1041,7 @@
       "success": "已保存新摄像头 {{cameraName}}。",
       "failure": "保存摄像头 {{cameraName}} 遇到了错误。",
       "localInvalid": "请先选择一个视频文件。",
-      "localSuccess": "本地视频摄像头 {{cameraName}} 已创建，请重启 Frigate 完成应用。",
-      "previewWarning": "摄像头已保存，但实时预览尚未就绪。请重启 Frigate 完成应用。"
+      "localSuccess": "本地视频摄像头 {{cameraName}} 已创建，请重启 Frigate 完成应用。"
     },
     "testResultLabels": {
       "resolution": "分辨率",
@@ -1252,7 +1251,7 @@
       "localVideoDescription": "创建摄像头前，请确认所选本地视频信息。",
       "localVideoTitle": "本地视频",
       "localVideoDetectResolution": "检测分辨率：{{width}}x{{height}}",
-      "localVideoRestartNotice": "保存后请重启 Frigate 以应用全部摄像头设置。实时预览会通过 go2rtc 循环播放同一个文件。"
+      "localVideoRestartNotice": "保存后请重启 Frigate 以应用全部摄像头设置。实时预览使用内置 jsmpeg 播放器，不会创建 go2rtc 流。"
     }
   },
   "cameraManagement": {
@@ -1467,6 +1466,16 @@
       "toast": {
         "success": "核查分类设置已保存，重启后生效。"
       }
+    },
+    "fastTriage": {
+      "title": "快速行为研判",
+      "desc": "在核查进行期间，对可能的摔倒、打架、翻越围栏或逃票行为进行可选的早期检查。结果仅为可能性，始终需要人工复核。",
+      "limitZones": "仅限特定区域进行快速行为研判",
+      "zoneTip": "当有人出现在 {{cameraName}} 的 {{zone}} 区域时，可触发快速行为研判。",
+      "anyZoneTip": "{{cameraName}} 上的任何人员都可触发快速行为研判。",
+      "retryHelp": "长时间运行的核查会定期再次检查。最大尝试次数包含首次检查；设为 1 可关闭重试。",
+      "budgetHelp": "每次尝试都有包含预览取帧的总预算。总预算必须大于模型超时。",
+      "budgetError": "总预算必须大于模型超时。"
     }
   },
   "saveAllPreview": {
@@ -1837,6 +1846,8 @@
       "resetConfirmIrreversible": "此操作不可撤销。",
       "resetConfirmReview": "重置核查缩略图还会删除核查记录及用户核查状态。",
       "resetConfirmActive": "正在录制或生成的录像和核查记录也会立即删除。",
+      "resetConfirmEvents": "追踪目标记录还会删除浏览页历史、时间线、目标命中、车牌裁剪和向量数据。除非同时选择对应媒体类型，否则录像、核查记录、导出和已注册人脸都会保留。",
+      "resetConfirmFaceAttempts": "近期人脸识别记录只删除识别尝试图，已注册人脸和训练图会保留。",
       "resetConfirm": "重置媒体",
       "inProgress": "同步正在进行中。此页面暂不可用。",
       "status": {
@@ -1865,6 +1876,8 @@
       "previews": "预览",
       "exports": "导出",
       "recordings": "录像",
+      "events": "追踪目标记录",
+      "face_attempts": "近期人脸识别记录",
       "verbose": "详细模式",
       "verboseDesc": "将所有孤立文件的完整清单写入硬盘以供核查。"
     },
@@ -2040,6 +2053,7 @@
       "recordDisabled": "录制已关闭，不会生成核查项。",
       "detectDisabled": "目标检测已关闭。核查项需要检测到的目标来区分警报和检测事件。",
       "allNonAlertDetections": "所有非警报类活动都将被记录为检测事件。",
+      "fastTriageNoDescriptionsProvider": "快速行为研判已开启，但未配置具有“descriptions”功能的生成式 AI 提供商。快速研判结果将不可用。",
       "genaiImageSourceRecordingsRecordDisabled": "图像源设置为“录制”，但录制功能已关闭。Frigate 将回退使用预览图片。",
       "recordRuntimeDisabled": "配置中已开启录制，但此摄像头当前关闭了录制，因此不会生成核查项。请到摄像头的实时监控页面重新开启，或检查是否有正在使用的配置模板把它关闭了。",
       "detectRuntimeDisabled": "配置中已开启目标检测，但此摄像头当前关闭了目标检测。核查项需要检测到的目标来区分警报和检测事件。请到摄像头的实时监控页面重新开启，或检查是否有正在使用的配置模板把它关闭了。",

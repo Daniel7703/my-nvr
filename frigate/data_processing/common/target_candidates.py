@@ -1,12 +1,33 @@
 """Build face and license plate candidates from detector output."""
 
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any
 
 import cv2
 import numpy as np
 
+if TYPE_CHECKING:
+    from frigate.config.camera import CameraConfig
+    from frigate.detectors.detector_config import ModelConfig
+    from frigate.models import Event
+
 FACE_KIND = "face"
 PLATE_KIND = "plate"
+
+PERSON_LABEL = "person"
+LICENSE_PLATE_LABEL = "license_plate"
+
+PERSON_HOST_KIND = "person"
+VEHICLE_HOST_KIND = "vehicle"
+
+HOST_SOURCE_EVENT = "event"
+HOST_SOURCE_ONDEMAND = "ondemand"
+
+MAX_HOSTS_PER_KIND = 6
+MIN_HOST_SIZE = 2
 
 FACE_MAX_DETECTION_HEIGHT = 1080
 PLATE_MAX_DETECTION_SIDE = 960
@@ -39,6 +60,49 @@ SCORE_WEIGHTS = {
 }
 
 
+def runtime_vehicle_labels(attributes_map: Mapping[str, list[str]]) -> set[str]:
+    """Return the object labels that runtime LPR treats as vehicle hosts."""
+    return {
+        label
+        for label, attributes in attributes_map.items()
+        if label != LICENSE_PLATE_LABEL and LICENSE_PLATE_LABEL in attributes
+    }
+
+
+def host_labels_for_kind(
+    kind: str, attributes_map: Mapping[str, list[str]]
+) -> tuple[str, ...]:
+    """Return the labels that can act as a host for a candidate kind."""
+    if kind == FACE_KIND:
+        return (PERSON_LABEL,)
+
+    if kind == PLATE_KIND:
+        return tuple(sorted(runtime_vehicle_labels(attributes_map)))
+
+    return ()
+
+
+def host_detection_enabled(
+    kind: str,
+    camera_config: CameraConfig,
+    model_config: ModelConfig,
+    attributes_map: Mapping[str, list[str]],
+) -> bool:
+    """Return whether the camera actively detects hosts for a candidate kind."""
+    if not camera_config.detect.enabled:
+        return False
+
+    labels = host_labels_for_kind(kind, attributes_map)
+
+    if not labels:
+        return False
+
+    tracked = set(camera_config.objects.track)
+    supported = set(model_config.merged_labelmap.values())
+
+    return any(label in tracked and label in supported for label in labels)
+
+
 @dataclass(frozen=True)
 class TargetCandidate:
     """A detected face or plate region in source image coordinates."""
@@ -50,6 +114,34 @@ class TargetCandidate:
     sharpness: float = 0.0
     exposure: float = 0.0
     score: float = 0.0
+
+    @property
+    def width(self) -> int:
+        return max(self.box[2] - self.box[0], 0)
+
+    @property
+    def height(self) -> int:
+        return max(self.box[3] - self.box[1], 0)
+
+    @property
+    def area(self) -> int:
+        return self.width * self.height
+
+
+@dataclass(frozen=True)
+class TargetHost:
+    """A person or vehicle region that can contain a target candidate."""
+
+    label: str
+    kind: str
+    box: tuple[int, int, int, int]
+    source: str = HOST_SOURCE_EVENT
+    event_id: str | None = None
+    approximate: bool = False
+    confidence: float = 0.0
+    top_score: float = 0.0
+    start_time: float = 0.0
+    detection_index: int = 0
 
     @property
     def width(self) -> int:
@@ -302,3 +394,248 @@ def update_candidate_score(
             candidate.exposure,
         ),
     )
+
+
+def host_kind_for_label(
+    label: str, attributes_map: Mapping[str, list[str]]
+) -> str | None:
+    """Return the host kind for an object label, or None when it cannot host."""
+    if label == PERSON_LABEL:
+        return PERSON_HOST_KIND
+
+    if label in runtime_vehicle_labels(attributes_map):
+        return VEHICLE_HOST_KIND
+
+    return None
+
+
+def event_is_eligible_host(
+    event: Event,
+    kind: str,
+    attributes_map: Mapping[str, list[str]],
+) -> bool:
+    """Return whether an event can act as a host for a candidate kind."""
+    if getattr(event, "false_positive", False):
+        return False
+
+    label = getattr(event, "label", None)
+
+    if not isinstance(label, str):
+        return False
+
+    return label in host_labels_for_kind(kind, attributes_map)
+
+
+def _event_data(event: Event) -> Mapping[str, Any] | None:
+    data = getattr(event, "data", None)
+    return data if isinstance(data, Mapping) else None
+
+
+def _parse_relative_box(
+    data: Mapping[str, Any],
+) -> tuple[float, float, float, float] | None:
+    try:
+        x, y, width, height = (float(value) for value in data.get("box", ()))
+    except (TypeError, ValueError):
+        return None
+
+    if width <= 0 or height <= 0:
+        return None
+
+    return x, y, width, height
+
+
+def _parse_path_points(path_data: Any) -> list[tuple[float, float, float]]:
+    points: list[tuple[float, float, float]] = []
+
+    try:
+        for point in path_data or ():
+            points.append((float(point[0][0]), float(point[0][1]), float(point[1])))
+    except (IndexError, TypeError, ValueError):
+        return []
+
+    return points
+
+
+def _interpolate_path(
+    points: list[tuple[float, float, float]], sample_time: float
+) -> tuple[float, float] | None:
+    if not points:
+        return None
+
+    if any(later[2] < earlier[2] for earlier, later in zip(points, points[1:])):
+        return None
+
+    if sample_time < points[0][2] or sample_time > points[-1][2]:
+        return None
+
+    if len(points) == 1:
+        return (points[0][0], points[0][1]) if sample_time == points[0][2] else None
+
+    for (x1, y1, t1), (x2, y2, t2) in zip(points, points[1:]):
+        if sample_time < t1 or sample_time > t2:
+            continue
+
+        if t2 == t1:
+            return (x2, y2) if sample_time == t2 else None
+
+        ratio = (sample_time - t1) / (t2 - t1)
+        return (x1 + (x2 - x1) * ratio, y1 + (y2 - y1) * ratio)
+
+    return None
+
+
+def _clamp_host_box(
+    box: tuple[float, float, float, float],
+    source_width: int,
+    source_height: int,
+) -> tuple[int, int, int, int] | None:
+    if source_width <= 0 or source_height <= 0:
+        return None
+
+    x1 = min(max(int(round(box[0])), 0), source_width)
+    y1 = min(max(int(round(box[1])), 0), source_height)
+    x2 = min(max(int(round(box[2])), 0), source_width)
+    y2 = min(max(int(round(box[3])), 0), source_height)
+
+    if x2 - x1 < MIN_HOST_SIZE or y2 - y1 < MIN_HOST_SIZE:
+        return None
+
+    return (x1, y1, x2, y2)
+
+
+def build_event_host(
+    event: Event,
+    kind: str,
+    sample_time: float,
+    source_width: int,
+    source_height: int,
+    attributes_map: Mapping[str, list[str]],
+) -> TargetHost | None:
+    """Resolve an event box to source pixels at a sample time.
+
+    Event boxes are relative to the detect stream. The bottom center follows
+    path_data when the path covers the sample time; otherwise the event
+    snapshot box is used and marked approximate. A path endpoint is also
+    marked approximate because there is no segment to interpolate.
+    """
+    if not event_is_eligible_host(event, kind, attributes_map):
+        return None
+
+    data = _event_data(event)
+
+    if data is None:
+        return None
+
+    relative_box = _parse_relative_box(data)
+
+    if relative_box is None:
+        return None
+
+    relative_x, relative_y, relative_width, relative_height = relative_box
+    points = _parse_path_points(data.get("path_data"))
+    position = _interpolate_path(points, sample_time)
+    approximate = position is None
+
+    if position is None:
+        pixel_box = (
+            relative_x * source_width,
+            relative_y * source_height,
+            (relative_x + relative_width) * source_width,
+            (relative_y + relative_height) * source_height,
+        )
+    else:
+        if sample_time in (points[0][2], points[-1][2]):
+            approximate = True
+
+        center_x, bottom_y = position
+        pixel_box = (
+            (center_x - relative_width / 2) * source_width,
+            (bottom_y - relative_height) * source_height,
+            (center_x + relative_width / 2) * source_width,
+            bottom_y * source_height,
+        )
+
+    box = _clamp_host_box(pixel_box, source_width, source_height)
+
+    if box is None:
+        return None
+
+    label = str(event.label)
+    host_kind = host_kind_for_label(label, attributes_map)
+
+    if host_kind is None:
+        return None
+
+    event_id = getattr(event, "id", None)
+
+    return TargetHost(
+        label=label,
+        kind=host_kind,
+        box=box,
+        source=HOST_SOURCE_EVENT,
+        event_id=str(event_id) if event_id is not None else None,
+        approximate=approximate,
+        top_score=float(getattr(event, "top_score", 0.0) or 0.0),
+        start_time=float(getattr(event, "start_time", 0.0) or 0.0),
+    )
+
+
+def _event_host_sort_key(host: TargetHost) -> tuple[float, int, float, str]:
+    return (-host.top_score, -host.area, -host.start_time, host.event_id or "")
+
+
+def _ondemand_host_sort_key(host: TargetHost) -> tuple[float, int, str, int]:
+    return (-host.confidence, -host.area, host.label, host.detection_index)
+
+
+def sort_hosts(hosts: Sequence[TargetHost]) -> list[TargetHost]:
+    """Sort hosts deterministically for their source."""
+    event_hosts = [host for host in hosts if host.source != HOST_SOURCE_ONDEMAND]
+    ondemand_hosts = [host for host in hosts if host.source == HOST_SOURCE_ONDEMAND]
+
+    return sorted(event_hosts, key=_event_host_sort_key) + sorted(
+        ondemand_hosts, key=_ondemand_host_sort_key
+    )
+
+
+def select_hosts(
+    hosts: Sequence[TargetHost],
+    max_hosts: int = MAX_HOSTS_PER_KIND,
+) -> tuple[list[TargetHost], bool]:
+    """Sort hosts and cap them for one candidate kind.
+
+    Returns the retained hosts and whether any hosts were dropped.
+    """
+    ordered = sort_hosts(hosts)
+    limit = max(max_hosts, 0)
+
+    if len(ordered) <= limit:
+        return ordered, False
+
+    return ordered[:limit], True
+
+
+def source_area_to_detect(
+    area: float,
+    source_width: int,
+    source_height: int,
+    detect_width: int,
+    detect_height: int,
+) -> float:
+    """Convert a source pixel area to detect stream pixels.
+
+    The horizontal and vertical scales are applied separately because the
+    source and detect streams can have different aspect ratios. When any
+    dimension is invalid the area is returned unchanged so callers can still
+    apply format and length checks and mark the area as approximate.
+    """
+    if area <= 0:
+        return 0.0
+
+    dimensions = (source_width, source_height, detect_width, detect_height)
+
+    if any(dimension <= 0 for dimension in dimensions):
+        return float(area)
+
+    return float(area) * (detect_width / source_width) * (detect_height / source_height)

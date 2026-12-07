@@ -14,6 +14,7 @@ from frigate.config import CameraConfig, FrigateConfig
 from frigate.config.classification import ObjectClassificationType
 from frigate.config.ui import UnitSystemEnum
 from frigate.data_processing.post.types import ReviewMetadata
+from frigate.genai.types import FastTriageOutput
 from frigate.models import Event
 
 # Base guidance per response field. `observations` is a reasoning scaffold,
@@ -223,6 +224,84 @@ def build_review_description_response_format(concerns: list[str]) -> dict[str, A
             "name": "review_metadata",
             "strict": True,
             "schema": schema,
+        },
+    }
+
+
+FAST_TRIAGE_BEHAVIORS = {
+    "possible_fall": "a person falling down or collapsing",
+    "possible_fight": "two or more people fighting or physically struggling",
+    "possible_climb": "a person climbing over a fence, gate, or barrier",
+    "possible_fare_evasion": (
+        "a person passing a gate, barrier, or fare-controlled area without "
+        "paying or validating a ticket, including tailgating, passing through "
+        "a wide or accessible gate without validation, using another person's "
+        "ticket, or entering without swiping, tapping, or paying"
+    ),
+}
+
+
+def build_fast_behavior_triage_prompt(
+    review_data: dict[str, Any],
+    frame_times: list[float],
+    preferred_language: str | None,
+) -> str:
+    """Build the prompt for early behavior triage on a short preview sequence."""
+    start_time = float(review_data["start_time"])
+    frame_lines = "\n".join(
+        f"- Frame {index + 1}: {max(0.0, timestamp - start_time):.1f} seconds after the review started"
+        for index, timestamp in enumerate(frame_times)
+    )
+    zones = review_data.get("data", {}).get("zones") or []
+    person_count = review_data.get("data", {}).get("person_count", 0)
+    language_line = (
+        f"\nWrite the evidence and summary text in {preferred_language}."
+        if preferred_language
+        else ""
+    )
+
+    return f"""
+Your task is to review a short sequence of chronological images from a security camera and decide whether any of these behaviors possibly occur:
+
+- `possible_fall`: {FAST_TRIAGE_BEHAVIORS["possible_fall"]}
+- `possible_fight`: {FAST_TRIAGE_BEHAVIORS["possible_fight"]}
+- `possible_climb`: {FAST_TRIAGE_BEHAVIORS["possible_climb"]}
+- `possible_fare_evasion`: {FAST_TRIAGE_BEHAVIORS["possible_fare_evasion"]}
+
+Fare evasion boundaries:
+
+- Only assess `possible_fare_evasion` when a gate, fare-controlled area, or ticket validation point is visible. If none is visible, set it to not detected with confidence at most 0.5.
+- Climbing over a gate or barrier still belongs to `possible_climb`. Mark both behaviors only when visible evidence shows the climb was intended to avoid paying.
+
+## Rules
+
+- Judge only from visible evidence in the frames. Do not guess from camera metadata, object counts, or assumptions about the scene.
+- These are early, low-resolution frames. Be conservative: when the evidence is unclear or only suggestive, set `detected` to false.
+- Do not state or imply that a behavior is confirmed, and do not identify any person.
+- `confidence` is a decimal from 0.0 to 1.0. A detected behavior must have a confidence of at least 0.5; an undetected behavior must have a confidence of at most 0.5.
+- `evidence` must be a short, concrete description of what is visible, at most 160 characters. When a behavior is not detected, briefly say what was checked.
+- The `summary` field is one short sentence describing the overall result and must make clear that any possible behavior needs human review.
+- Return only a JSON object matching the provided schema.{language_line}
+
+## Sequence
+
+- Camera: {review_data.get("camera", "unknown")}
+- Review started at {datetime.datetime.fromtimestamp(start_time).strftime("%A, %I:%M %p")}
+- Zones involved: {", ".join(zones) if zones else "None"}
+- People currently tracked: {person_count}
+- Frames are in chronological order:
+{frame_lines}
+"""
+
+
+def build_fast_behavior_triage_response_format() -> dict[str, Any]:
+    """Build the strict structured-output schema for fast behavior triage."""
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "fast_behavior_triage",
+            "strict": True,
+            "schema": FastTriageOutput.model_json_schema(),
         },
     }
 

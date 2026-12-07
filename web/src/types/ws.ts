@@ -154,6 +154,8 @@ export type MediaSyncResults = {
   previews?: MediaSyncStats;
   exports?: MediaSyncStats;
   recordings?: MediaSyncStats;
+  events?: MediaSyncStats;
+  face_attempts?: MediaSyncStats;
   totals: MediaSyncTotals;
 };
 

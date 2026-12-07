@@ -71,6 +71,80 @@ class TestHttpTrackedTargetRecognition(BaseTestHttp):
             b"fake-image", "front_door"
         )
 
+    def test_recognize_plate_forwards_source_dimensions(self):
+        self.app.frigate_config.lpr.enabled = True
+        self.embeddings.recognize_plate.return_value = {
+            "success": True,
+            "plate": "ABC123",
+            "confidence": 0.93,
+        }
+
+        with AuthTestClient(self.app) as client:
+            response = client.post(
+                "/lpr/recognize_plate",
+                files={"file": ("crop.jpg", b"fake-image", "image/jpeg")},
+                params={
+                    "camera": "front_door",
+                    "source_width": 1920,
+                    "source_height": 1080,
+                },
+            )
+
+        assert response.status_code == 200
+        self.embeddings.recognize_plate.assert_called_once_with(
+            b"fake-image",
+            "front_door",
+            source_width=1920,
+            source_height=1080,
+        )
+
+    def test_recognize_plate_ignores_invalid_source_dimensions(self):
+        self.app.frigate_config.lpr.enabled = True
+        self.embeddings.recognize_plate.return_value = {
+            "success": True,
+            "plate": "ABC123",
+            "confidence": 0.93,
+        }
+
+        cases = [
+            ("source_width", 0, "source_height", 1080),
+            ("source_width", -1, "source_height", 1080),
+            ("source_height", 0, "source_width", 1920),
+            ("source_height", 20000, "source_width", 1920),
+        ]
+
+        for invalid_field, invalid_value, valid_field, valid_value in cases:
+            with self.subTest(field=invalid_field, value=invalid_value):
+                self.embeddings.recognize_plate.reset_mock()
+                params = {
+                    "camera": "front_door",
+                    invalid_field: invalid_value,
+                    valid_field: valid_value,
+                }
+
+                with (
+                    self.assertLogs(
+                        "frigate.api.classification", level="WARNING"
+                    ) as logs,
+                    AuthTestClient(self.app) as client,
+                ):
+                    response = client.post(
+                        "/lpr/recognize_plate",
+                        files={"file": ("crop.jpg", b"fake-image", "image/jpeg")},
+                        params=params,
+                    )
+
+                assert response.status_code == 200
+                assert any(
+                    f"Ignoring invalid manual LPR {invalid_field}" in line
+                    for line in logs.output
+                )
+                self.embeddings.recognize_plate.assert_called_once_with(
+                    b"fake-image",
+                    "front_door",
+                    **{valid_field: valid_value},
+                )
+
     def test_recognize_plate_disabled(self):
         self.app.frigate_config.lpr.enabled = False
 

@@ -49,6 +49,13 @@ export default function CameraReviewClassification({
     () => getRequiredZones(fullFormData, "detections.required_zones"),
     [fullFormData],
   );
+  const fastTriageEnabled = Boolean(
+    get(fullFormData, "genai.fast_triage.enabled"),
+  );
+  const fastTriageZones = useMemo(
+    () => getRequiredZones(fullFormData, "genai.fast_triage.required_zones"),
+    [fullFormData],
+  );
 
   // Track whether zones have been modified from baseline for label coloring
   const alertsZonesModified = useMemo(() => {
@@ -69,8 +76,20 @@ export default function CameraReviewClassification({
     return !isEqual(detectionsZones, baseline);
   }, [detectionsZones, baselineFormData]);
 
+  const fastTriageZonesModified = useMemo(() => {
+    if (!baselineFormData) return false;
+    const baseline = getRequiredZones(
+      baselineFormData,
+      "genai.fast_triage.required_zones",
+    );
+    return !isEqual(fastTriageZones, baseline);
+  }, [fastTriageZones, baselineFormData]);
+
   const [selectDetections, setSelectDetections] = useState(
     detectionsZones.length > 0,
+  );
+  const [selectFastTriage, setSelectFastTriage] = useState(
+    fastTriageZones.length > 0,
   );
   const previousCameraRef = useRef(cameraName);
   const isSynced = formContext?.hasChanges === false;
@@ -83,8 +102,9 @@ export default function CameraReviewClassification({
 
     if (cameraChanged || isSynced) {
       setSelectDetections(detectionsZones.length > 0);
+      setSelectFastTriage(fastTriageZones.length > 0);
     }
-  }, [cameraName, detectionsZones.length, isSynced]);
+  }, [cameraName, detectionsZones.length, fastTriageZones.length, isSynced]);
 
   const zones = useMemo(() => {
     if (!cameraConfig) {
@@ -167,6 +187,17 @@ export default function CameraReviewClassification({
         updateFormData("detections.required_zones", []);
       }
       setSelectDetections(isChecked);
+    },
+    [updateFormData],
+  );
+
+  const handleFastTriageToggle = useCallback(
+    (checked: boolean | string) => {
+      const isChecked = checked === true;
+      if (!isChecked) {
+        updateFormData("genai.fast_triage.required_zones", []);
+      }
+      setSelectFastTriage(isChecked);
     },
     [updateFormData],
   );
@@ -392,6 +423,116 @@ export default function CameraReviewClassification({
           </div>
         </div>
       </div>
+
+      {fastTriageEnabled && (
+        <div className="w-full max-w-5xl space-y-3">
+          <div>
+            <Label
+              className={cn(
+                "flex flex-row items-center text-base",
+                fastTriageZonesModified && "text-unsaved",
+              )}
+            >
+              <Trans ns="views/settings">cameraReview.fastTriage.title</Trans>
+            </Label>
+            <div className="text-sm text-muted-foreground">
+              <Trans ns="views/settings">cameraReview.fastTriage.desc</Trans>
+            </div>
+            <div className="mt-2 flex items-center text-primary">
+              <Link
+                to={getLocaleDocUrl(
+                  "configuration/genai/genai_review#fast-behavior-triage",
+                )}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline"
+              >
+                {t("readTheDocumentation", { ns: "common" })}
+                <LuExternalLink className="ml-2 inline-flex size-3" />
+              </Link>
+            </div>
+          </div>
+
+          {zones && zones.length > 0 ? (
+            <>
+              {selectFastTriage && (
+                <div className="max-w-md rounded-lg bg-secondary p-4 md:max-w-full">
+                  {zones.map((zone) => (
+                    <div
+                      key={zone.name}
+                      className="mb-3 flex flex-row items-center space-x-3 space-y-0 last:mb-0"
+                    >
+                      <Checkbox
+                        id={`fast-triage-zone-${zone.name}`}
+                        className="size-5 text-white accent-white data-[state=checked]:bg-selected data-[state=checked]:text-white"
+                        checked={fastTriageZones.includes(zone.name)}
+                        onCheckedChange={() =>
+                          handleZoneToggle(
+                            "genai.fast_triage.required_zones",
+                            zone.name,
+                          )
+                        }
+                      />
+                      <Label
+                        htmlFor={`fast-triage-zone-${zone.name}`}
+                        className={cn(
+                          "font-normal",
+                          !zone.friendly_name && "smart-capitalize",
+                        )}
+                      >
+                        {zone.friendly_name || zone.name}
+                      </Label>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex flex-row items-center gap-2">
+                <Checkbox
+                  id="select-fast-triage-zones"
+                  className="size-5 text-white accent-white data-[state=checked]:bg-selected data-[state=checked]:text-white"
+                  checked={selectFastTriage}
+                  onCheckedChange={handleFastTriageToggle}
+                />
+                <label
+                  htmlFor="select-fast-triage-zones"
+                  className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
+                >
+                  <Trans ns="views/settings">
+                    cameraReview.fastTriage.limitZones
+                  </Trans>
+                </label>
+              </div>
+            </>
+          ) : (
+            <div className="font-normal text-destructive">
+              <Trans ns="views/settings">
+                cameraReview.reviewClassification.noDefinedZones
+              </Trans>
+            </div>
+          )}
+
+          <div className="text-sm">
+            {fastTriageZones.length > 0
+              ? t("cameraReview.fastTriage.zoneTip", {
+                  zone: formatList(
+                    fastTriageZones.map((zone) =>
+                      getZoneName(zone, cameraName),
+                    ),
+                  ),
+                  cameraName: selectCameraName,
+                })
+              : t("cameraReview.fastTriage.anyZoneTip", {
+                  cameraName: selectCameraName,
+                })}
+          </div>
+
+          <div className="space-y-1 text-sm text-muted-foreground">
+            <p>{t("cameraReview.fastTriage.retryHelp")}</p>
+            <p>{t("cameraReview.fastTriage.budgetHelp")}</p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1032,6 +1032,46 @@
         "label": "Enable GenAI descriptions",
         "description": "Enable or disable GenAI-generated descriptions and summaries for review items."
       },
+      "fast_triage": {
+        "label": "Fast behavior triage",
+        "description": "Early behavior checks for falls, fights, climbing, and fare evasion while a review is still active.",
+        "enabled": {
+          "label": "Enable fast behavior triage",
+          "description": "Run an early, bounded GenAI behavior check while a review is still active."
+        },
+        "enabled_in_config": {
+          "label": "Original fast triage state",
+          "description": "Tracks whether fast behavior triage was originally enabled in the static configuration."
+        },
+        "required_zones": {
+          "label": "Fast triage zones",
+          "description": "Zones that a person must enter to trigger fast behavior triage; leave empty to allow any zone."
+        },
+        "cooldown": {
+          "label": "Fast triage cooldown",
+          "description": "Seconds before the same camera can start another fast behavior triage request."
+        },
+        "retry_interval": {
+          "label": "Fast triage retry interval",
+          "description": "Seconds between periodic fast behavior triage attempts for a long-running review."
+        },
+        "max_attempts": {
+          "label": "Fast triage max attempts",
+          "description": "Maximum number of fast behavior triage attempts per review, including the first attempt. Set to 1 to disable retries."
+        },
+        "model_timeout": {
+          "label": "Fast triage model timeout",
+          "description": "Seconds allowed for a single fast behavior triage model request."
+        },
+        "total_budget": {
+          "label": "Fast triage total budget",
+          "description": "Total seconds allowed for one fast behavior triage attempt, including preview frame collection and the model request. Must be greater than the model timeout."
+        },
+        "notify": {
+          "label": "Fast triage review notifications",
+          "description": "Send a notification when fast triage finds a possible behavior that needs review."
+        }
+      },
       "alerts": {
         "label": "Enable GenAI for alerts",
         "description": "Use GenAI to generate descriptions for alert items."
@@ -1308,10 +1348,10 @@
   },
   "face_recognition": {
     "label": "Face recognition",
-    "description": "Settings for face detection and recognition for all cameras; can be overridden per-camera.",
+    "description": "Settings for face detection and recognition. Cameras must explicitly opt in with face_recognition.enabled.",
     "enabled": {
       "label": "Enable face recognition",
-      "description": "Enable or disable face recognition for all cameras; can be overridden per-camera."
+      "description": "Master switch for face recognition. Each camera must also enable face_recognition in its own configuration."
     },
     "model_size": {
       "label": "Model size",
@@ -1352,10 +1392,10 @@
   },
   "lpr": {
     "label": "License Plate Recognition",
-    "description": "License plate recognition settings including detection thresholds, formatting, and known plates.",
+    "description": "License plate recognition settings including detection thresholds, formatting, and known plates. Cameras must explicitly opt in with lpr.enabled.",
     "enabled": {
       "label": "Enable LPR",
-      "description": "Enable or disable license plate recognition for all cameras; can be overridden per-camera."
+      "description": "Master switch for license plate recognition. Each camera must also enable lpr in its own configuration."
     },
     "model_size": {
       "label": "Model size",

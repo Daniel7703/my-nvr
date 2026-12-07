@@ -104,8 +104,10 @@ class OpenAIClient(GenAIClient):
         prompt: str,
         images: list[bytes],
         response_format: dict | None = None,
-        enable_thinking: bool = False,
+        enable_thinking: bool | None = None,
         image_captions: list[str] | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
     ) -> str | None:
         """Submit a request to OpenAI."""
         messages_content: list[dict] = []
@@ -125,6 +127,14 @@ class OpenAIClient(GenAIClient):
                 }
             )
         try:
+            runtime_options = dict(self.genai_config.runtime_options)
+
+            if enable_thinking is not None:
+                extra_body = runtime_options.get("extra_body")
+                extra_body = dict(extra_body) if isinstance(extra_body, dict) else {}
+                extra_body["enable_thinking"] = enable_thinking
+                runtime_options["extra_body"] = extra_body
+
             request_params = {
                 "model": self.genai_config.model,
                 "messages": [
@@ -133,8 +143,8 @@ class OpenAIClient(GenAIClient):
                         "content": messages_content,
                     },
                 ],
-                "timeout": self.timeout,
-                **self.genai_config.runtime_options,
+                "timeout": timeout if timeout is not None else self.timeout,
+                **runtime_options,
             }
             if response_format:
                 # OpenAI strict mode requires additionalProperties: false on the schema
@@ -146,7 +156,12 @@ class OpenAIClient(GenAIClient):
                         schema["additionalProperties"] = False
                 request_params["response_format"] = response_format
 
-            result = self.provider.chat.completions.create(**request_params)
+            provider = (
+                self.provider.with_options(max_retries=max_retries)
+                if max_retries is not None
+                else self.provider
+            )
+            result = provider.chat.completions.create(**request_params)
 
             if (
                 result is not None

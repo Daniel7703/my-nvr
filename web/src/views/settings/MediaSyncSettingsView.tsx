@@ -47,6 +47,8 @@ export default function MediaSyncSettingsView() {
     { id: "previews", label: t("maintenance.sync.previews") },
     { id: "exports", label: t("maintenance.sync.exports") },
     { id: "recordings", label: t("maintenance.sync.recordings") },
+    { id: "events", label: t("maintenance.sync.events") },
+    { id: "face_attempts", label: t("maintenance.sync.face_attempts") },
   ];
 
   // Subscribe to media sync status via WebSocket
@@ -602,6 +604,18 @@ export default function MediaSyncSettingsView() {
             selectedMediaTypes.includes("review_thumbnails")) && (
             <p className="text-sm font-medium text-destructive">
               {t("maintenance.sync.resetConfirmActive")}
+            </p>
+          )}
+          {(selectedMediaTypes.includes("all") ||
+            selectedMediaTypes.includes("events")) && (
+            <p className="text-sm font-medium text-destructive">
+              {t("maintenance.sync.resetConfirmEvents")}
+            </p>
+          )}
+          {(selectedMediaTypes.includes("all") ||
+            selectedMediaTypes.includes("face_attempts")) && (
+            <p className="text-sm font-medium text-destructive">
+              {t("maintenance.sync.resetConfirmFaceAttempts")}
             </p>
           )}
           <AlertDialogFooter>

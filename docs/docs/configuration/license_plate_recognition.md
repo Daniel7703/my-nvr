@@ -45,46 +45,40 @@ License plate recognition works by running AI models locally on your system. The
 
 ## Configuration
 
-License plate recognition is disabled by default and must be enabled before it can be used.
+License plate recognition is disabled by default. It uses a global master switch plus an explicit per-camera opt-in: enabling it globally starts the LPR models, but a camera only runs LPR when that camera also sets `enabled: true`.
 
 <ConfigTabs>
 <TabItem value="ui">
 
-Navigate to <NavPath path="Settings > Enrichments > License plate recognition" />.
-
-- Set **Enable LPR** to on
+1. Navigate to <NavPath path="Settings > Enrichments > License plate recognition" /> and turn on **Enable LPR**.
+2. Navigate to <NavPath path="Settings > Camera configuration > License plate recognition" />, select each camera that should run LPR, and turn on **Enable LPR**.
 
 </TabItem>
 <TabItem value="yaml">
 
 ```yaml
 lpr:
-  enabled: True
-```
+  enabled: true # global master switch
 
-</TabItem>
-</ConfigTabs>
-
-Like other enrichments in Frigate, LPR **must be enabled globally** to use the feature. Disable it for specific cameras at the camera level if you don't want to run LPR on cars on those cameras.
-
-<ConfigTabs>
-<TabItem value="ui">
-
-Navigate to <NavPath path="Settings > Camera configuration > License plate recognition" /> for the desired camera and disable the **Enable LPR** toggle.
-
-</TabItem>
-<TabItem value="yaml">
-
-```yaml {4,5}
 cameras:
-  garage:
-    ...
+  driveway:
+    ffmpeg: ...
     lpr:
-      enabled: False
+      enabled: true # explicit camera opt-in
+  backyard:
+    ffmpeg: ... # no lpr.enabled, so LPR stays off here
 ```
 
 </TabItem>
 </ConfigTabs>
+
+Cameras do not inherit `enabled` from the global setting. A camera that omits `enabled` stays disabled even when the global master switch is on. Tuning fields such as `min_area`, `format`, and `enhancement` still inherit normally.
+
+:::warning Migrating from earlier versions
+
+Earlier versions enabled LPR on every camera when the global switch was on. If you relied on that behavior, add `enabled: true` under `lpr` for each camera that should use LPR.
+
+:::
 
 For non-dedicated LPR cameras, ensure that your camera is configured to detect vehicle objects, and that a vehicle is actually being detected by Frigate. Otherwise, LPR will not run. The object types that can carry a plate are defined by your model's `attributes_map`, so if your model detects other vehicle labels, you can add them there.
 
@@ -150,6 +144,24 @@ lpr:
 
 </TabItem>
 </ConfigTabs>
+
+### Manual plate recognition
+
+The review page and other clients can request recognition for a plate crop with `POST /lpr/recognize_plate`. Send the crop as the multipart `file` field, the camera as the `camera` query parameter, and optionally the full source frame dimensions as `source_width` and `source_height`. Pass the camera so its `format`, `min_plate_length`, and `min_area` overrides apply. If `camera` is omitted, Frigate uses the first configured camera.
+
+Manual recognition applies the same validation as real-time LPR:
+
+- `format` and `min_plate_length` reject malformed or short reads with `reason` set to `format` or `length`.
+- `min_area` is evaluated in detect pixels. When source dimensions are provided, Frigate scales the crop area to the detect resolution before comparing. When they are omitted, it compares the crop area directly and returns `area_approximate: true`.
+- A crop with no readable plate returns `reason: "no_detection"`.
+- A successful manual result has `verification: "manual_unverified"` because the crop was selected by the user, not gated by a tracked vehicle host.
+- Non-positive source dimensions, or values larger than 16384 pixels, are ignored with a warning.
+
+```bash
+curl -X POST "http://frigate:5000/api/lpr/recognize_plate?camera=driveway&source_width=1920&source_height=1080" \
+  -H "Authorization: Bearer <token>" \
+  -F "file=@plate.jpg"
+```
 
 ### Country-specific format validation
 

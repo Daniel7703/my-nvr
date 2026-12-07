@@ -341,6 +341,106 @@ review:
 </TabItem>
 </ConfigTabs>
 
+## Fast Behavior Triage
+
+Fast behavior triage is an optional early check for possible falls, fights, climbing, and fare evasion while a review is still active. It reuses the descriptions model and preview frames, so it does not require a separate model. Fast triage results are only possibilities, and they always need human review. The check does not replace the full summary that is generated when the review ends.
+
+The configuration lives under `review.genai.fast_triage` and is disabled by default:
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `enabled` | `false` | Enable early behavior triage for the camera. |
+| `required_zones` | `[]` | Zones that a person must enter to trigger triage; empty means any zone. |
+| `cooldown` | `60` | Seconds before the same camera can start another request. |
+| `retry_interval` | `60` | Seconds between periodic triage attempts for a long-running review. |
+| `max_attempts` | `5` | Maximum attempts per review, including the first attempt. Set to `1` to disable retries. |
+| `model_timeout` | `10` | Seconds allowed for a single model request. |
+| `total_budget` | `16` | Total seconds allowed for one attempt, including frame collection. Must be greater than `model_timeout`. |
+| `notify` | `false` | Send a notification for alert reviews that need human review. |
+
+```yaml
+review:
+  genai:
+    fast_triage:
+      enabled: true
+      required_zones:
+        - yard
+      cooldown: 60
+      retry_interval: 60
+      max_attempts: 5
+      model_timeout: 10
+      total_budget: 16
+      notify: true
+```
+
+### Trigger Conditions
+
+Fast triage starts only after a review has at least one tracked person. It then runs when either:
+
+- `required_zones` is empty, so any person can trigger the check.
+- The person overlaps one of the configured `required_zones`.
+- At least two person tracks are active at the same time.
+
+The two-person condition is intended to catch interactions such as fights without requiring a zone. It does not measure the distance between people.
+
+Each camera has its own cooldown. The `cooldown` value limits how often a new fast triage request can start for that camera, even when multiple reviews are active.
+
+### Frames and Time Budget
+
+Fast triage reads the most recent 4 to 6 preview frames from the active review, at roughly 180p and about 1 frame per second. It does not read recordings and does not wait for higher-quality frames. This keeps the check fast and inexpensive.
+
+Each attempt has a default 16 second budget, configured with `total_budget`:
+
+- Up to 4 seconds can be spent waiting for preview frames.
+- The model call uses `model_timeout`, which defaults to 10 seconds, and is also limited by the remaining budget.
+- `total_budget` must be greater than `model_timeout`.
+- Results that arrive after the budget expires are discarded.
+
+### Periodic Retries
+
+A long-running review can be evaluated more than once instead of only when it first appears:
+
+- `retry_interval` controls the delay between attempts and defaults to 60 seconds.
+- `max_attempts` controls the total number of attempts per review, including the first, and defaults to 5. Set it to `1` to disable retries.
+- The effective delay is at least the larger of `retry_interval` and `cooldown`.
+- Attempts stop when a behavior needs review, when the maximum is reached, when the review ends, or when no descriptions model is available.
+- Timeouts, failures, skipped attempts, and successful attempts without a behavior are retried.
+- The latest result replaces the previous fast triage result for the same review.
+
+### Results
+
+The result is stored separately from the full review summary in `ReviewSegment.data.fast_triage`. It contains a status and, when the model responds, these behavior fields:
+
+- `possible_fall`
+- `possible_fight`
+- `possible_climb`
+- `possible_fare_evasion`
+
+Each field reports `detected`, a confidence from 0 to 1, and short evidence. The backend computes `needs_review`; the model does not decide whether a review is required.
+
+`possible_fare_evasion` is assessed only when the frames show a gate, barrier, fare-controlled area, or ticket validation point. It covers passing without paying or validating, including tailgating, entering through a wide or accessible gate, using another person's ticket, and entering without swiping, tapping, or paying. If no fare or ticket infrastructure is visible, the field is reported as not detected. Climbing a gate or barrier still belongs to `possible_climb`; both fields may be marked only when the visible evidence also shows intent to avoid paying.
+
+Statuses are:
+
+| Status | Meaning |
+| --- | --- |
+| `success` | The model returned a usable result. |
+| `timeout` | The model or frame collection exceeded the time budget. |
+| `failed` | The request or response could not be processed. |
+| `unavailable` | No GenAI provider with the `descriptions` role is available. |
+| `skipped` | Not enough preview frames were available to run triage. |
+
+### Notifications
+
+Fast triage notifications are opt-in per camera with `notify: true`. A notification is sent only when all of these are true:
+
+- Fast triage completes with a result that needs human review.
+- The review severity is `alert`.
+- The camera has fast triage notifications enabled.
+- The camera notification cooldown allows another notification.
+
+Periodic retries for the same review do not send duplicate notifications. Fast triage does not create a new alert, does not change the review severity, and does not add alert labels. It also does not suppress the normal full summary notification. When `notify` is false, fast triage results are only shown in the UI.
+
 ## Review Reports
 
 Along with individual review item summaries, Generative AI can also produce a single report of review items from all cameras marked "suspicious" over a specified time period (for example, a daily summary of suspicious activity while you're on vacation).

@@ -148,10 +148,8 @@ export type LocalVideoCreateResponse = {
   success: boolean;
   name: string;
   path: string;
-  preview_ready: boolean;
   restart_required: boolean;
   message: string;
-  warning?: string;
 };
 
 export type WizardFormData = {

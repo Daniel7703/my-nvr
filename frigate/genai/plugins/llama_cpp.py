@@ -302,8 +302,10 @@ class LlamaCppClient(GenAIClient):
         prompt: str,
         images: list[bytes],
         response_format: dict | None = None,
-        enable_thinking: bool = False,
+        enable_thinking: bool | None = None,
         image_captions: list[str] | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
     ) -> str | None:
         """Submit a request to llama.cpp server."""
         if self.provider is None:
@@ -345,12 +347,16 @@ class LlamaCppClient(GenAIClient):
                 payload["response_format"] = response_format
 
             if self.supports_toggleable_thinking:
-                payload["chat_template_kwargs"] = {"enable_thinking": enable_thinking}
+                payload["chat_template_kwargs"] = {
+                    "enable_thinking": False
+                    if enable_thinking is None
+                    else enable_thinking
+                }
 
             response = self._post(
                 f"{self.provider}/v1/chat/completions",
                 json=payload,
-                timeout=self.timeout,
+                timeout=timeout if timeout is not None else self.timeout,
             )
             response.raise_for_status()
             result = response.json()

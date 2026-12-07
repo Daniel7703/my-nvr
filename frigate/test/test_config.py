@@ -713,6 +713,50 @@ class TestConfig(unittest.TestCase):
         assert "dog" in frigate_config.cameras["back"].objects.filters
         assert frigate_config.cameras["back"].objects.filters["dog"].threshold == 0.7
 
+    def test_face_and_lpr_enabled_are_not_inherited(self):
+        config = deep_merge(
+            {
+                "face_recognition": {"enabled": True, "min_area": 900},
+                "lpr": {
+                    "enabled": True,
+                    "min_area": 1200,
+                    "enhancement": 3,
+                    "format": "[A-Z]{3}[0-9]{3}",
+                },
+            },
+            self.minimal,
+        )
+
+        frigate_config = FrigateConfig(**config)
+        camera = frigate_config.cameras["back"]
+
+        self.assertFalse(camera.face_recognition.enabled)
+        self.assertFalse(camera.lpr.enabled)
+        self.assertEqual(camera.face_recognition.min_area, 900)
+        # expire_time is camera-level only, so the camera default is kept.
+        self.assertEqual(camera.lpr.expire_time, 3)
+        self.assertEqual(camera.lpr.min_area, 1200)
+        self.assertEqual(camera.lpr.enhancement, 3)
+        self.assertEqual(camera.lpr.format, "[A-Z]{3}[0-9]{3}")
+
+    def test_camera_face_enabled_requires_global_enable(self):
+        config = deep_merge(
+            {"cameras": {"back": {"face_recognition": {"enabled": True}}}},
+            self.minimal,
+        )
+
+        with self.assertRaises(ValidationError):
+            FrigateConfig(**config)
+
+    def test_camera_lpr_enabled_requires_global_enable(self):
+        config = deep_merge(
+            {"cameras": {"back": {"lpr": {"enabled": True}}}},
+            self.minimal,
+        )
+
+        with self.assertRaises(ValidationError):
+            FrigateConfig(**config)
+
     def test_override_object_filters(self):
         config = {
             "mqtt": {"host": "mqtt"},

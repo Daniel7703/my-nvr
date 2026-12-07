@@ -7,6 +7,7 @@ import { useResizeObserver } from "@/hooks/resize-observer";
 import type {
   TrackedTargetCandidate,
   TrackedTargetCandidateFrame,
+  TrackedTargetKind,
 } from "@/types/trackedTarget";
 import {
   findCandidateForSelection,
@@ -34,7 +35,9 @@ type TargetSelectionLayerProps = {
   frameHeight: number;
   candidates: TrackedTargetCandidate[];
   frames?: TrackedTargetCandidateFrame[];
+  activeFrame?: TrackedTargetCandidateFrame | null;
   activeFrameIndex?: number;
+  unavailableTypes?: TrackedTargetKind[];
   anchorTime?: number;
   loading?: boolean;
   error?: string | null;
@@ -187,7 +190,9 @@ export default function TargetSelectionLayer({
   frameHeight,
   candidates,
   frames = [],
+  activeFrame,
   activeFrameIndex = 0,
+  unavailableTypes = [],
   anchorTime,
   loading = false,
   error,
@@ -441,6 +446,55 @@ export default function TargetSelectionLayer({
       : null;
 
   const hasCandidates = candidates.length > 0;
+  const hostStatus = useMemo(() => {
+    const toKinds = (values: string[]): TrackedTargetKind[] =>
+      Array.from(
+        new Set(
+          values.filter(
+            (value): value is TrackedTargetKind =>
+              value === "face" || value === "plate",
+          ),
+        ),
+      );
+
+    const hostErrors = toKinds(Object.keys(activeFrame?.host_errors ?? {}));
+    const detectionErrors = toKinds([
+      ...Object.keys(activeFrame?.detection_errors ?? {}),
+      ...unavailableTypes,
+    ]);
+    const noHosts = toKinds(activeFrame?.no_host_types ?? []);
+
+    const messageKey = (prefix: string, kinds: TrackedTargetKind[]): string => {
+      if (kinds.length === 1) {
+        return `${prefix}_${kinds[0]}`;
+      }
+
+      return `${prefix}_both`;
+    };
+
+    if (hostErrors.length > 0) {
+      return {
+        severity: "host_error",
+        label: t(`capture.${messageKey("host_error", hostErrors)}`),
+      };
+    }
+
+    if (detectionErrors.length > 0) {
+      return {
+        severity: "detection_error",
+        label: t(`capture.${messageKey("detection_error", detectionErrors)}`),
+      };
+    }
+
+    if (noHosts.length > 0) {
+      return {
+        severity: "no_host",
+        label: t(`capture.${messageKey("no_host", noHosts)}`),
+      };
+    }
+
+    return null;
+  }, [activeFrame, t, unavailableTypes]);
   const refinedScreen =
     refined && frameWidth > 0 && frameHeight > 0
       ? screenBox(refined.box, content, frameWidth, frameHeight)
@@ -516,6 +570,19 @@ export default function TargetSelectionLayer({
               : "capture.candidate_plate",
             { score: candidate.confidence.toFixed(2) },
           );
+          const host = candidate.host;
+          const hostKind = host
+            ? host.kind === "person"
+              ? t("capture.host_person")
+              : t("capture.host_vehicle")
+            : "";
+          const hostSource = host
+            ? host.source === "event"
+              ? host.event_id
+                ? t("capture.host_event", { id: host.event_id })
+                : t("capture.host_event_unknown")
+              : t("capture.host_ondemand")
+            : "";
 
           return (
             <button
@@ -540,6 +607,25 @@ export default function TargetSelectionLayer({
               >
                 {label}
               </span>
+              {host && (
+                <span
+                  data-testid="candidate-host"
+                  data-host-source={host.source}
+                  data-host-kind={host.kind}
+                  data-host-approximate={host.approximate ? "true" : "false"}
+                  className="absolute left-0 top-full mt-0.5 flex w-max max-w-56 flex-col rounded-sm bg-background/90 px-1 py-0.5 text-[10px] font-normal leading-tight text-primary shadow-sm"
+                >
+                  <span>
+                    {hostKind} · {host.label}
+                  </span>
+                  <span>{hostSource}</span>
+                  {host.approximate && (
+                    <span data-testid="candidate-host-approximate">
+                      {t("capture.host_approximate")}
+                    </span>
+                  )}
+                </span>
+              )}
             </button>
           );
         })}
@@ -695,7 +781,19 @@ export default function TargetSelectionLayer({
         </div>
       )}
 
-      {!loading && !hasCandidates && !error && !refined && (
+      {!loading && hostStatus && !error && !refined && (
+        <div
+          data-testid="host-status"
+          data-severity={hostStatus.severity}
+          className={`pointer-events-none absolute left-1/2 max-w-[90%] -translate-x-1/2 rounded bg-background/85 px-3 py-1 text-center text-sm text-muted-foreground ${
+            frames.length > 1 ? "bottom-40" : "bottom-28"
+          }`}
+        >
+          {hostStatus.label}
+        </div>
+      )}
+
+      {!loading && !hasCandidates && !error && !refined && !hostStatus && (
         <div className="pointer-events-none absolute bottom-28 left-1/2 max-w-[90%] -translate-x-1/2 rounded bg-background/85 px-3 py-1 text-center text-sm text-muted-foreground">
           {t("capture.candidates_none")}
         </div>

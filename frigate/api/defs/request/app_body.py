@@ -70,7 +70,7 @@ class MediaSyncBody(BaseModel):
     )
     media_types: list[str] = Field(
         default=["all"],
-        description="Types of media to sync: 'all', 'event_snapshots', 'event_thumbnails', 'review_thumbnails', 'previews', 'exports', 'recordings'",
+        description="Types of media to sync: 'all', 'event_snapshots', 'event_thumbnails', 'review_thumbnails', 'previews', 'exports', 'recordings', 'events', 'face_attempts'",
     )
     force: bool = Field(
         default=False, description="If True, bypass safety threshold checks"

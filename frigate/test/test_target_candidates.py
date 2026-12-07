@@ -1,6 +1,7 @@
 """Tests for face and license plate target candidate construction."""
 
 import unittest
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -11,21 +12,34 @@ from frigate.data_processing.common.license_plate.mixin import (
 )
 from frigate.data_processing.common.target_candidates import (
     FACE_KIND,
+    HOST_SOURCE_EVENT,
+    HOST_SOURCE_ONDEMAND,
+    LICENSE_PLATE_LABEL,
+    PERSON_HOST_KIND,
     PLATE_KIND,
+    VEHICLE_HOST_KIND,
     TargetCandidate,
+    TargetHost,
     build_candidate,
+    build_event_host,
     build_face_candidates,
     build_plate_candidates,
     candidate_score,
     expand_box,
     exposure_score,
+    host_detection_enabled,
+    host_kind_for_label,
     map_box_to_source,
     normalized_box,
     polygon_to_box,
     resize_for_detection,
+    runtime_vehicle_labels,
+    select_hosts,
     selection_padding,
     sharpness_score,
     sort_candidates,
+    sort_hosts,
+    source_area_to_detect,
 )
 
 
@@ -70,6 +84,58 @@ class TestDetectionScaling(unittest.TestCase):
             map_box_to_source((-10, -10, 5000, 5000), 1.0, 640, 480),
             (0, 0, 640, 480),
         )
+
+
+class TestAreaScaling(unittest.TestCase):
+    def test_same_size_is_unchanged(self):
+        self.assertEqual(
+            source_area_to_detect(20000, 1000, 500, 1000, 500),
+            20000.0,
+        )
+
+    def test_upscaled_detect_area(self):
+        self.assertEqual(
+            source_area_to_detect(20000, 1000, 500, 2000, 1000),
+            80000.0,
+        )
+
+    def test_downscaled_detect_area(self):
+        self.assertAlmostEqual(
+            source_area_to_detect(80000, 4000, 2000, 1000, 500),
+            5000.0,
+        )
+
+    def test_aspect_ratio_change_applies_both_axes(self):
+        self.assertAlmostEqual(
+            source_area_to_detect(32400, 1920, 1080, 640, 640),
+            6400.0,
+        )
+
+    def test_invalid_dimensions_return_source_area(self):
+        for dimensions in (
+            (0, 500, 1000, 500),
+            (1000, 0, 1000, 500),
+            (1000, 500, 0, 500),
+            (1000, 500, 1000, 0),
+            (-1000, 500, 1000, 500),
+        ):
+            with self.subTest(dimensions=dimensions):
+                self.assertEqual(
+                    source_area_to_detect(20000, *dimensions),
+                    20000.0,
+                )
+
+    def test_zero_or_negative_area_is_zero(self):
+        self.assertEqual(source_area_to_detect(0, 1000, 500, 1000, 500), 0.0)
+        self.assertEqual(source_area_to_detect(-5, 1000, 500, 1000, 500), 0.0)
+
+    def test_area_boundary_against_min_area(self):
+        at_limit = source_area_to_detect(1800, 1920, 1080, 640, 360)
+        below_limit = source_area_to_detect(1799, 1920, 1080, 640, 360)
+
+        self.assertEqual(at_limit, 200.0)
+        self.assertGreaterEqual(at_limit, 200)
+        self.assertLess(below_limit, 200)
 
 
 class TestCandidateBuilding(unittest.TestCase):
@@ -203,6 +269,467 @@ class TestSelectionExpansion(unittest.TestCase):
             normalized_box((100, 50, 300, 250), 400, 500),
             (0.25, 0.1, 0.75, 0.5),
         )
+
+
+class TestHostDetectionEnabled(unittest.TestCase):
+    def setUp(self):
+        self.attributes_map = {
+            "car": ["license_plate"],
+            "truck": ["license_plate"],
+            "person": [],
+        }
+
+    def _camera(self, enabled=True, tracked=("person",)):
+        return SimpleNamespace(
+            detect=SimpleNamespace(enabled=enabled),
+            objects=SimpleNamespace(track=list(tracked)),
+        )
+
+    def _model(self, *labels):
+        return SimpleNamespace(merged_labelmap=dict(enumerate(labels)))
+
+    def test_face_enabled_when_person_is_tracked_and_supported(self):
+        self.assertTrue(
+            host_detection_enabled(
+                FACE_KIND,
+                self._camera(tracked=("person",)),
+                self._model("person", "car"),
+                self.attributes_map,
+            )
+        )
+
+    def test_face_disabled_when_camera_detection_is_disabled(self):
+        self.assertFalse(
+            host_detection_enabled(
+                FACE_KIND,
+                self._camera(enabled=False, tracked=("person",)),
+                self._model("person"),
+                self.attributes_map,
+            )
+        )
+
+    def test_face_disabled_when_person_is_not_tracked(self):
+        self.assertFalse(
+            host_detection_enabled(
+                FACE_KIND,
+                self._camera(tracked=("car",)),
+                self._model("person", "car"),
+                self.attributes_map,
+            )
+        )
+
+    def test_face_disabled_when_model_does_not_support_person(self):
+        self.assertFalse(
+            host_detection_enabled(
+                FACE_KIND,
+                self._camera(tracked=("person",)),
+                self._model("car"),
+                self.attributes_map,
+            )
+        )
+
+    def test_vehicle_enabled_with_a_tracked_supported_vehicle_label(self):
+        self.assertTrue(
+            host_detection_enabled(
+                PLATE_KIND,
+                self._camera(tracked=("car",)),
+                self._model("person", "car"),
+                self.attributes_map,
+            )
+        )
+
+    def test_vehicle_disabled_when_no_vehicle_label_is_tracked(self):
+        self.assertFalse(
+            host_detection_enabled(
+                PLATE_KIND,
+                self._camera(tracked=("person",)),
+                self._model("person", "car"),
+                self.attributes_map,
+            )
+        )
+
+    def test_vehicle_disabled_when_tracked_label_is_not_supported(self):
+        self.assertFalse(
+            host_detection_enabled(
+                PLATE_KIND,
+                self._camera(tracked=("car",)),
+                self._model("person"),
+                self.attributes_map,
+            )
+        )
+
+    def test_standalone_plate_label_is_not_a_vehicle_label(self):
+        attributes_map = {"license_plate": ["license_plate"]}
+
+        self.assertFalse(
+            host_detection_enabled(
+                PLATE_KIND,
+                self._camera(tracked=("license_plate",)),
+                self._model("license_plate"),
+                attributes_map,
+            )
+        )
+
+    def test_kind_decisions_are_independent(self):
+        person_only = self._camera(tracked=("person",))
+        car_only = self._camera(tracked=("car",))
+        model = self._model("person", "car")
+
+        self.assertTrue(
+            host_detection_enabled(FACE_KIND, person_only, model, self.attributes_map)
+        )
+        self.assertFalse(
+            host_detection_enabled(PLATE_KIND, person_only, model, self.attributes_map)
+        )
+        self.assertFalse(
+            host_detection_enabled(FACE_KIND, car_only, model, self.attributes_map)
+        )
+        self.assertTrue(
+            host_detection_enabled(PLATE_KIND, car_only, model, self.attributes_map)
+        )
+
+
+class TestEventHostResolution(unittest.TestCase):
+    def setUp(self):
+        self.attributes_map = {
+            "person": [],
+            "car": ["license_plate"],
+            "truck": ["license_plate"],
+            "license_plate": ["license_plate"],
+            "dog": [],
+        }
+
+    def _event(
+        self,
+        label="person",
+        box=(0.2, 0.2, 0.2, 0.4),
+        path_data=None,
+        false_positive=False,
+        event_id="evt-1",
+        top_score=0.8,
+        start_time=100.0,
+    ):
+        return SimpleNamespace(
+            id=event_id,
+            label=label,
+            false_positive=false_positive,
+            top_score=top_score,
+            start_time=start_time,
+            data={"box": list(box), "path_data": path_data or []},
+        )
+
+    def test_derives_runtime_vehicle_labels_and_host_kinds(self):
+        self.assertEqual(runtime_vehicle_labels(self.attributes_map), {"car", "truck"})
+        self.assertEqual(
+            host_kind_for_label("person", self.attributes_map), PERSON_HOST_KIND
+        )
+        self.assertEqual(
+            host_kind_for_label("car", self.attributes_map), VEHICLE_HOST_KIND
+        )
+        self.assertIsNone(host_kind_for_label(LICENSE_PLATE_LABEL, self.attributes_map))
+        self.assertIsNone(host_kind_for_label("dog", self.attributes_map))
+
+    def test_interpolates_event_box_at_sample_time(self):
+        event = self._event(
+            path_data=[
+                ((0.3, 0.6), 10.0),
+                ((0.5, 0.6), 20.0),
+            ]
+        )
+
+        host = build_event_host(
+            event,
+            FACE_KIND,
+            sample_time=15.0,
+            source_width=1000,
+            source_height=500,
+            attributes_map=self.attributes_map,
+        )
+
+        self.assertIsNotNone(host)
+        self.assertEqual(host.box, (300, 100, 500, 300))
+        self.assertFalse(host.approximate)
+        self.assertEqual(host.source, HOST_SOURCE_EVENT)
+        self.assertEqual(host.event_id, "evt-1")
+        self.assertEqual(host.label, "person")
+        self.assertEqual(host.kind, PERSON_HOST_KIND)
+        self.assertEqual(host.top_score, 0.8)
+        self.assertEqual(host.start_time, 100.0)
+
+    def test_snapshot_box_used_without_path(self):
+        host = build_event_host(
+            self._event(),
+            FACE_KIND,
+            sample_time=15.0,
+            source_width=1000,
+            source_height=500,
+            attributes_map=self.attributes_map,
+        )
+
+        self.assertIsNotNone(host)
+        self.assertEqual(host.box, (200, 100, 400, 300))
+        self.assertTrue(host.approximate)
+
+    def test_snapshot_box_used_when_sample_time_is_outside_path(self):
+        event = self._event(
+            path_data=[
+                ((0.3, 0.6), 10.0),
+                ((0.5, 0.6), 20.0),
+            ]
+        )
+
+        host = build_event_host(
+            event,
+            FACE_KIND,
+            sample_time=30.0,
+            source_width=1000,
+            source_height=500,
+            attributes_map=self.attributes_map,
+        )
+
+        self.assertIsNotNone(host)
+        self.assertEqual(host.box, (200, 100, 400, 300))
+        self.assertTrue(host.approximate)
+
+    def test_path_endpoint_is_marked_approximate(self):
+        event = self._event(
+            path_data=[
+                ((0.3, 0.6), 10.0),
+                ((0.5, 0.6), 20.0),
+            ]
+        )
+
+        host = build_event_host(
+            event,
+            FACE_KIND,
+            sample_time=10.0,
+            source_width=1000,
+            source_height=500,
+            attributes_map=self.attributes_map,
+        )
+
+        self.assertIsNotNone(host)
+        self.assertEqual(host.box, (200, 100, 400, 300))
+        self.assertTrue(host.approximate)
+
+    def test_malformed_path_falls_back_to_snapshot(self):
+        event = self._event(path_data=[((0.3,), 10.0)])
+
+        host = build_event_host(
+            event,
+            FACE_KIND,
+            sample_time=15.0,
+            source_width=1000,
+            source_height=500,
+            attributes_map=self.attributes_map,
+        )
+
+        self.assertIsNotNone(host)
+        self.assertEqual(host.box, (200, 100, 400, 300))
+        self.assertTrue(host.approximate)
+
+    def test_false_positive_event_is_not_a_host(self):
+        self.assertIsNone(
+            build_event_host(
+                self._event(false_positive=True),
+                FACE_KIND,
+                sample_time=15.0,
+                source_width=1000,
+                source_height=500,
+                attributes_map=self.attributes_map,
+            )
+        )
+
+    def test_wrong_label_is_not_a_host(self):
+        self.assertIsNone(
+            build_event_host(
+                self._event(label="car"),
+                FACE_KIND,
+                sample_time=15.0,
+                source_width=1000,
+                source_height=500,
+                attributes_map=self.attributes_map,
+            )
+        )
+        self.assertIsNone(
+            build_event_host(
+                self._event(label=LICENSE_PLATE_LABEL),
+                PLATE_KIND,
+                sample_time=15.0,
+                source_width=1000,
+                source_height=500,
+                attributes_map=self.attributes_map,
+            )
+        )
+
+    def test_vehicle_event_resolves_to_a_vehicle_host(self):
+        host = build_event_host(
+            self._event(label="car"),
+            PLATE_KIND,
+            sample_time=15.0,
+            source_width=1000,
+            source_height=500,
+            attributes_map=self.attributes_map,
+        )
+
+        self.assertIsNotNone(host)
+        self.assertEqual(host.kind, VEHICLE_HOST_KIND)
+        self.assertEqual(host.label, "car")
+
+    def test_host_box_is_clamped_to_the_frame(self):
+        host = build_event_host(
+            self._event(box=(-0.1, -0.1, 0.6, 0.6)),
+            FACE_KIND,
+            sample_time=15.0,
+            source_width=1000,
+            source_height=500,
+            attributes_map=self.attributes_map,
+        )
+
+        self.assertIsNotNone(host)
+        self.assertEqual(host.box, (0, 0, 500, 250))
+
+    def test_small_host_is_skipped(self):
+        self.assertIsNone(
+            build_event_host(
+                self._event(box=(0.1, 0.1, 0.001, 0.5)),
+                FACE_KIND,
+                sample_time=15.0,
+                source_width=1000,
+                source_height=500,
+                attributes_map=self.attributes_map,
+            )
+        )
+
+
+class TestHostSelection(unittest.TestCase):
+    def _host(
+        self,
+        *,
+        label: str = "person",
+        box: tuple[int, int, int, int] = (0, 0, 10, 10),
+        source: str = HOST_SOURCE_EVENT,
+        event_id: str | None = None,
+        top_score: float = 0.0,
+        start_time: float = 0.0,
+        confidence: float = 0.0,
+        detection_index: int = 0,
+    ) -> TargetHost:
+        return TargetHost(
+            label=label,
+            kind=PERSON_HOST_KIND,
+            box=box,
+            source=source,
+            event_id=event_id,
+            top_score=top_score,
+            start_time=start_time,
+            confidence=confidence,
+            detection_index=detection_index,
+        )
+
+    def test_event_hosts_sort_by_score_area_time_and_id(self):
+        hosts = [
+            self._host(event_id="d", top_score=0.8, start_time=10.0),
+            self._host(event_id="a", top_score=0.9, start_time=1.0),
+            self._host(event_id="c", top_score=0.8, start_time=20.0),
+            self._host(
+                event_id="b",
+                top_score=0.8,
+                start_time=1.0,
+                box=(0, 0, 20, 20),
+            ),
+            self._host(event_id="e", top_score=0.8, start_time=10.0),
+        ]
+
+        ordered = sort_hosts(hosts)
+
+        self.assertEqual([host.event_id for host in ordered], ["a", "b", "c", "d", "e"])
+
+    def test_ondemand_hosts_sort_by_confidence_area_label_and_index(self):
+        hosts = [
+            self._host(
+                label="car",
+                source=HOST_SOURCE_ONDEMAND,
+                confidence=0.9,
+                detection_index=5,
+            ),
+            self._host(
+                label="car",
+                source=HOST_SOURCE_ONDEMAND,
+                confidence=0.8,
+                detection_index=2,
+                box=(0, 0, 20, 20),
+            ),
+            self._host(
+                label="truck",
+                source=HOST_SOURCE_ONDEMAND,
+                confidence=0.8,
+                detection_index=0,
+            ),
+            self._host(
+                label="car",
+                source=HOST_SOURCE_ONDEMAND,
+                confidence=0.8,
+                detection_index=3,
+            ),
+            self._host(
+                label="car",
+                source=HOST_SOURCE_ONDEMAND,
+                confidence=0.8,
+                detection_index=1,
+            ),
+        ]
+
+        ordered = sort_hosts(hosts)
+
+        self.assertEqual(
+            [(host.label, host.detection_index) for host in ordered],
+            [("car", 5), ("car", 2), ("car", 1), ("car", 3), ("truck", 0)],
+        )
+
+    def test_select_hosts_caps_event_hosts_to_six(self):
+        hosts = [
+            self._host(
+                event_id=str(index),
+                top_score=1.0 - index * 0.1,
+            )
+            for index in range(8)
+        ]
+
+        selected, truncated = select_hosts(hosts)
+
+        self.assertTrue(truncated)
+        self.assertEqual(
+            [host.event_id for host in selected], ["0", "1", "2", "3", "4", "5"]
+        )
+
+    def test_select_hosts_caps_ondemand_hosts_to_six(self):
+        hosts = [
+            self._host(
+                source=HOST_SOURCE_ONDEMAND,
+                confidence=1.0 - index * 0.1,
+                detection_index=index,
+            )
+            for index in range(8)
+        ]
+
+        selected, truncated = select_hosts(hosts)
+
+        self.assertTrue(truncated)
+        self.assertEqual(
+            [host.detection_index for host in selected], [0, 1, 2, 3, 4, 5]
+        )
+
+    def test_select_hosts_under_the_cap_is_not_truncated(self):
+        hosts = [self._host(event_id=str(index)) for index in range(3)]
+
+        selected, truncated = select_hosts(hosts)
+
+        self.assertFalse(truncated)
+        self.assertEqual(len(selected), 3)
+
+    def test_select_hosts_handles_an_empty_list(self):
+        self.assertEqual(select_hosts([]), ([], False))
 
 
 class TestPlatePolygonFiltering(unittest.TestCase):

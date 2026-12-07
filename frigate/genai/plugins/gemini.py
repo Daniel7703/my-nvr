@@ -141,8 +141,10 @@ class GeminiClient(GenAIClient):
         prompt: str,
         images: list[bytes],
         response_format: dict | None = None,
-        enable_thinking: bool = False,
+        enable_thinking: bool | None = None,
         image_captions: list[str] | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
     ) -> str | None:
         """Submit a request to Gemini."""
         contents: list[Any] = [
@@ -156,6 +158,12 @@ class GeminiClient(GenAIClient):
             # Merge runtime_options into generation_config if provided
             generation_config_dict: dict[str, Any] = {"candidate_count": 1}
             generation_config_dict.update(self.genai_config.runtime_options)
+
+            if timeout is not None:
+                generation_config_dict["http_options"] = types.HttpOptions(
+                    timeout=int(timeout * 1000),
+                    retry_options=types.HttpRetryOptions(attempts=1),
+                )
 
             if response_format and response_format.get("type") == "json_schema":
                 generation_config_dict["response_mime_type"] = "application/json"

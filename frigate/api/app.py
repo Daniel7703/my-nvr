@@ -1360,7 +1360,11 @@ def restart():
     references, skipping orphan detection and the 50% safety threshold. Reset mode
     requires `dry_run`, `force`, and `verbose` to be explicitly false; any true
     value returns 422. Recordings and review records are deleted even while active,
-    and recording reset clears `Event.has_clip`; only exports still in progress are
+    and recording reset clears `Event.has_clip` while keeping event rows. The
+    `events` type deletes all event rows, Browse history, timelines, tracked target
+    hits, event snapshots, thumbnails, plate crops, and embeddings. The
+    `face_attempts` type deletes only recent recognition attempt images and keeps
+    registered faces and training images. Only exports still in progress are
     skipped.
 
     Returns 202 with job details when queued, 409 if a job is already running, or
@@ -1401,12 +1405,14 @@ def sync_media(body: MediaSyncBody = Body(...)):
     or /media/sync/status/{job_id} to check status. Reset mode permanently deletes the
     selected media files and their database references instead of only orphaned files.
     Active recordings and review records are deleted too, and recording reset clears
-    event clip references. Only in-progress exports are skipped.
+    event clip references. Reset also supports deleting event records and recent face
+    recognition attempts. Only in-progress exports are skipped.
 
     Args:
         body: MediaSyncBody with dry_run, reset, and media_types fields.
               media_types can include: 'all', 'event_snapshots', 'event_thumbnails',
-              'review_thumbnails', 'previews', 'exports', 'recordings'.
+              'review_thumbnails', 'previews', 'exports', 'recordings', 'events',
+              'face_attempts'.
 
     Returns:
         202 Accepted with job_id, 409 Conflict if a job is already running, or 422

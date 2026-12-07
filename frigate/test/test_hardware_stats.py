@@ -47,19 +47,25 @@ class HardwareStatsTestCase(unittest.TestCase):
         hardware._is_amd_vaapi.cache_clear()
         self.addCleanup(hardware._is_amd_vaapi.cache_clear)
 
-    def make_config(self, hwaccel_args: str = "", **overrides) -> FrigateConfig:
+    def make_config(
+        self,
+        hwaccel_args: str = "",
+        camera_overrides: dict | None = None,
+        **overrides,
+    ) -> FrigateConfig:
+        camera = {
+            "ffmpeg": {
+                "hwaccel_args": hwaccel_args,
+                "inputs": [{"path": "rtsp://10.0.0.1:554/video", "roles": ["detect"]}],
+            },
+        }
+
+        if camera_overrides:
+            camera.update(camera_overrides)
+
         config = {
             "mqtt": {"host": "mqtt"},
-            "cameras": {
-                "back": {
-                    "ffmpeg": {
-                        "hwaccel_args": hwaccel_args,
-                        "inputs": [
-                            {"path": "rtsp://10.0.0.1:554/video", "roles": ["detect"]}
-                        ],
-                    },
-                },
-            },
+            "cameras": {"back": camera},
             **overrides,
         }
 
@@ -239,12 +245,26 @@ class TestScanEnrichments(HardwareStatsTestCase):
         self.assertEqual(self.scan(config, ("onnx:nvidia",)), set())
 
     def test_face_recognition_defaults_to_gpu(self):
-        config = self.make_config(face_recognition={"enabled": True})
+        config = self.make_config(
+            face_recognition={"enabled": True},
+            camera_overrides={"face_recognition": {"enabled": True}},
+        )
         self.assertEqual(self.scan(config, ("onnx:amd",)), {"amd_gpu"})
 
+    def test_face_recognition_without_camera_opt_in_demands_nothing(self):
+        config = self.make_config(face_recognition={"enabled": True})
+        self.assertEqual(self.scan(config, ("onnx:amd",)), set())
+
     def test_lpr_defaults_to_auto(self):
-        config = self.make_config(lpr={"enabled": True})
+        config = self.make_config(
+            lpr={"enabled": True},
+            camera_overrides={"lpr": {"enabled": True}},
+        )
         self.assertEqual(self.scan(config, ("openvino:GPU",)), {"intel_gpu"})
+
+    def test_lpr_without_camera_opt_in_demands_nothing(self):
+        config = self.make_config(lpr={"enabled": True})
+        self.assertEqual(self.scan(config, ("openvino:GPU",)), set())
 
     def test_no_gpu_present_means_no_demand(self):
         config = self.make_config(

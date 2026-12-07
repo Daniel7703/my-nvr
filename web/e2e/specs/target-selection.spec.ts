@@ -50,6 +50,24 @@ const PLATE_CANDIDATE = {
   crop_height: 76,
 };
 
+const FACE_EVENT_HOST = {
+  event_id: "person-event-1",
+  label: "person",
+  kind: "person",
+  source: "event",
+  box: [80, 80, 340, 380],
+  approximate: false,
+};
+
+const PLATE_ONDEMAND_HOST = {
+  event_id: null,
+  label: "car",
+  kind: "vehicle",
+  source: "ondemand",
+  box: [560, 360, 840, 500],
+  approximate: true,
+};
+
 const WARNING_FACE_CANDIDATE = {
   kind: "face",
   box: [40, 100, 80, 140],
@@ -99,6 +117,8 @@ type SelectionOptions = {
   candidates?: Record<string, unknown>[];
   frames?: Record<string, unknown>[];
   candidateStatus?: number;
+  unavailableTypes?: string[];
+  snapshotBody?: Buffer;
 };
 
 async function installSelectionMocks(
@@ -205,7 +225,7 @@ async function installSelectionMocks(
           height: 720,
           stream_type: streamType,
           types: ["face", "plate"],
-          unavailable_types: [],
+          unavailable_types: options.unavailableTypes ?? [],
           frames,
         },
       });
@@ -215,7 +235,7 @@ async function installSelectionMocks(
   await page.route("**/api/front_door/recordings/*/snapshot.jpg**", (route) =>
     route.fulfill({
       contentType: "image/png",
-      body: PLACEHOLDER_PNG,
+      body: options.snapshotBody ?? PLACEHOLDER_PNG,
     }),
   );
 
@@ -308,20 +328,19 @@ async function dragSourceBox(
   page: Page,
   box: [number, number, number, number],
 ) {
-  const layer = page.getByTestId("target-selection-layer");
-  const layout = await layer.boundingBox();
+  const frame = page.getByTestId("frozen-frame");
+  const layout = await frame.boundingBox();
 
   if (!layout) {
-    throw new Error("Selection layer has no layout box");
+    throw new Error("Frozen frame has no layout box");
   }
 
-  const scale = Math.min(layout.width / 1280, layout.height / 720);
-  const left = layout.x + (layout.width - 1280 * scale) / 2;
-  const top = layout.y + (layout.height - 720 * scale) / 2;
-  const startX = left + box[0] * scale;
-  const startY = top + box[1] * scale;
-  const endX = left + box[2] * scale;
-  const endY = top + box[3] * scale;
+  const scaleX = layout.width / 1280;
+  const scaleY = layout.height / 720;
+  const startX = layout.x + box[0] * scaleX;
+  const startY = layout.y + box[1] * scaleY;
+  const endX = layout.x + box[2] * scaleX;
+  const endY = layout.y + box[3] * scaleY;
 
   await page.mouse.move(startX, startY);
   await page.mouse.down();
@@ -386,7 +405,13 @@ test.describe("tracked target selection @high", () => {
         width: 1280,
         height: 720,
         score: 0.95,
-        candidates: [FACE_CANDIDATE],
+        candidates: [{ ...FACE_CANDIDATE, host: FACE_EVENT_HOST }],
+        hosts: [FACE_EVENT_HOST],
+        host_sources: { face: "event" },
+        host_errors: {},
+        no_host_types: [],
+        hosts_truncated: false,
+        detection_errors: {},
       },
       {
         frame_time: COVERAGE_START + 0.4,
@@ -394,7 +419,13 @@ test.describe("tracked target selection @high", () => {
         width: 1280,
         height: 720,
         score: 0.72,
-        candidates: [PLATE_CANDIDATE],
+        candidates: [{ ...PLATE_CANDIDATE, host: PLATE_ONDEMAND_HOST }],
+        hosts: [PLATE_ONDEMAND_HOST],
+        host_sources: { plate: "ondemand" },
+        host_errors: {},
+        no_host_types: [],
+        hosts_truncated: false,
+        detection_errors: {},
       },
     ];
     await openSelection(frigateApp, { frames });
@@ -404,6 +435,14 @@ test.describe("tracked target selection @high", () => {
     await expect(frameButtons).toHaveCount(2);
     await expect(frameButtons.nth(0)).toHaveAttribute("data-active", "true");
     await expect(page.getByRole("button", { name: /Face 0.91/ })).toBeVisible();
+
+    const eventHost = page.getByTestId("candidate-host");
+    await expect(eventHost).toHaveCount(1);
+    await expect(eventHost).toHaveAttribute("data-host-source", "event");
+    await expect(eventHost).toHaveAttribute("data-host-kind", "person");
+    await expect(eventHost).toContainText("Person host · person");
+    await expect(eventHost).toContainText("Event person-event-1");
+    await expect(page.getByTestId("candidate-host-approximate")).toHaveCount(0);
 
     await Promise.all([
       page.waitForResponse((response) =>
@@ -416,6 +455,30 @@ test.describe("tracked target selection @high", () => {
     await expect(
       page.getByRole("button", { name: /Plate 0.87/ }),
     ).toBeVisible();
+
+    const ondemandHost = page.getByTestId("candidate-host");
+    await expect(ondemandHost).toHaveCount(1);
+    await expect(ondemandHost).toHaveAttribute("data-host-source", "ondemand");
+    await expect(ondemandHost).toHaveAttribute("data-host-kind", "vehicle");
+    await expect(ondemandHost).toContainText("Vehicle host · car");
+    await expect(ondemandHost).toContainText("On-demand detection");
+    await expect(page.getByTestId("candidate-host-approximate")).toBeVisible();
+  });
+
+  test("accepts a legacy candidate response without host metadata", async ({
+    frigateApp,
+  }) => {
+    await openSelection(frigateApp);
+    const page = frigateApp.page;
+
+    await expect(page.getByTestId("frozen-frame")).toBeVisible();
+    await expect(page.getByTestId("target-candidate")).toHaveCount(2);
+    await expect(page.getByTestId("candidate-host")).toHaveCount(0);
+    await expect(page.getByTestId("host-status")).toHaveCount(0);
+
+    await page.getByRole("button", { name: /Face 0.91/ }).click();
+    await confirmSelection(page);
+    await expect(page.getByRole("dialog")).toBeVisible();
   });
 
   test("blocks registration when every sampled frame is blurry", async ({
@@ -655,7 +718,9 @@ test.describe("tracked target selection @high", () => {
   });
 
   test("opens the plate flow from a detected plate", async ({ frigateApp }) => {
-    await openSelection(frigateApp);
+    await openSelection(frigateApp, {
+      candidates: [{ ...PLATE_CANDIDATE, host: PLATE_ONDEMAND_HOST }],
+    });
     const page = frigateApp.page;
     const faceRequests: string[] = [];
     page.on("request", (request) => {
@@ -678,8 +743,100 @@ test.describe("tracked target selection @high", () => {
     await expect(dialog).toBeVisible();
     await expect(dialog.getByLabel("Plate number")).toBeVisible();
     await expect(dialog.getByLabel("Matching")).toBeVisible();
-    await plateRequest;
+
+    const request = await plateRequest;
+    const url = new URL(request.url());
+    expect(url.searchParams.get("source_width")).toBe("1280");
+    expect(url.searchParams.get("source_height")).toBe("720");
+
+    const verification = dialog.getByTestId("plate-host-verification");
+    await expect(verification).toHaveAttribute("data-host-verified", "true");
+    await expect(verification).toHaveText("Vehicle host confirmed.");
     expect(faceRequests).toHaveLength(0);
+  });
+
+  test("marks a manually selected plate target as an unverified host", async ({
+    frigateApp,
+  }) => {
+    await openSelection(frigateApp, {
+      candidates: [{ ...PLATE_CANDIDATE, host: PLATE_ONDEMAND_HOST }],
+      snapshotBody: FACE_SAMPLE_PNG,
+    });
+    const page = frigateApp.page;
+
+    const plateRequest = page.waitForRequest((request) =>
+      request.url().includes("/lpr/recognize_plate"),
+    );
+
+    await page.getByRole("button", { name: "Select manually" }).click();
+    await dragSourceBox(page, [50, 50, 400, 300]);
+    await expect(page.getByTestId("refined-selection")).toHaveAttribute(
+      "data-box",
+      "49,50,400,300",
+    );
+    await confirmSelection(page);
+
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await dialog.getByTestId("capture-kind-plate").click();
+
+    const request = await plateRequest;
+    const url = new URL(request.url());
+    expect(url.searchParams.get("source_width")).toBe("1280");
+    expect(url.searchParams.get("source_height")).toBe("720");
+
+    const verification = dialog.getByTestId("plate-host-verification");
+    await expect(verification).toHaveAttribute("data-host-verified", "false");
+    await expect(verification).toHaveText("Vehicle host not verified.");
+
+    await dialog.getByLabel("Plate number").fill("ABC1234");
+    const targetRequest = page.waitForRequest(
+      (request) =>
+        request.method() === "POST" &&
+        request.url().includes("/api/tracked_targets"),
+    );
+    await dialog.getByRole("button", { name: "Add target" }).click();
+
+    const created = await targetRequest;
+    const body = created.postDataJSON() as {
+      kind?: string;
+      plate_pattern?: string;
+    };
+    expect(body.kind).toBe("plate");
+    expect(body.plate_pattern).toBe("ABC1234");
+  });
+
+  test("shows why a manually selected plate was rejected", async ({
+    frigateApp,
+  }) => {
+    await openSelection(frigateApp, { snapshotBody: FACE_SAMPLE_PNG });
+    const page = frigateApp.page;
+
+    await page.route("**/api/lpr/recognize_plate**", (route) =>
+      route.fulfill({
+        status: 400,
+        json: {
+          success: false,
+          message: "The license plate is too small.",
+          reason: "too_small",
+          verification: null,
+          area: 200,
+          min_area: 1000,
+          area_approximate: false,
+        },
+      }),
+    );
+
+    await page.getByRole("button", { name: "Select manually" }).click();
+    await dragSourceBox(page, [50, 50, 400, 300]);
+    await confirmSelection(page);
+
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await dialog.getByTestId("capture-kind-plate").click();
+    await expect(
+      dialog.getByText("The license plate is too small."),
+    ).toBeVisible();
   });
 
   test("treats an unknown face as unmatched and blocks the reserved name", async ({
@@ -938,6 +1095,138 @@ test.describe("tracked target selection @high", () => {
     await expect(page.getByTestId("refined-selection")).toBeVisible();
     await confirmSelection(page);
 
+    await expect(page.getByRole("dialog")).toBeVisible();
+  });
+
+  test("shows no-host status and keeps manual selection available", async ({
+    frigateApp,
+  }) => {
+    await openSelection(frigateApp, {
+      frames: [
+        {
+          frame_time: COVERAGE_START,
+          stream_type: "main",
+          width: 1280,
+          height: 720,
+          score: 0,
+          candidates: [],
+          hosts: [],
+          host_sources: { face: "event" },
+          host_errors: {},
+          no_host_types: ["face"],
+          hosts_truncated: false,
+          detection_errors: {},
+        },
+      ],
+    });
+    const page = frigateApp.page;
+
+    const status = page.getByTestId("host-status");
+    await expect(status).toHaveAttribute("data-severity", "no_host");
+    await expect(status).toContainText("No person detected");
+    await expect(
+      page.getByText(
+        "No faces or license plates found here. Drag to select the area manually.",
+      ),
+    ).toHaveCount(0);
+
+    await dragSelection(page);
+    await expect(page.getByTestId("refined-selection")).toBeVisible();
+    await confirmSelection(page);
+    await expect(page.getByRole("dialog")).toBeVisible();
+  });
+
+  test("shows on-demand host failure separately from no host", async ({
+    frigateApp,
+  }) => {
+    await openSelection(frigateApp, {
+      frames: [
+        {
+          frame_time: COVERAGE_START,
+          stream_type: "main",
+          width: 1280,
+          height: 720,
+          score: 0,
+          candidates: [],
+          hosts: [],
+          host_sources: { face: "ondemand" },
+          host_errors: { face: "timeout" },
+          no_host_types: [],
+          hosts_truncated: false,
+          detection_errors: {},
+        },
+      ],
+    });
+    const page = frigateApp.page;
+
+    const status = page.getByTestId("host-status");
+    await expect(status).toHaveAttribute("data-severity", "host_error");
+    await expect(status).toContainText("Person detection failed");
+    await expect(status).not.toContainText("No person detected");
+  });
+
+  test("shows face and plate detection failures", async ({ frigateApp }) => {
+    await openSelection(frigateApp, {
+      unavailableTypes: ["face"],
+      frames: [
+        {
+          frame_time: COVERAGE_START,
+          stream_type: "main",
+          width: 1280,
+          height: 720,
+          score: 0,
+          candidates: [],
+          hosts: [],
+          host_sources: {},
+          host_errors: {},
+          no_host_types: [],
+          hosts_truncated: false,
+          detection_errors: { plate: "plate_detection_failed" },
+        },
+      ],
+    });
+    const page = frigateApp.page;
+
+    const status = page.getByTestId("host-status");
+    await expect(status).toHaveAttribute("data-severity", "detection_error");
+    await expect(status).toContainText(
+      "Face and license plate detection failed",
+    );
+  });
+
+  test("prioritizes host failure over detection and no-host states", async ({
+    frigateApp,
+  }) => {
+    await openSelection(frigateApp, {
+      unavailableTypes: ["plate"],
+      frames: [
+        {
+          frame_time: COVERAGE_START,
+          stream_type: "main",
+          width: 1280,
+          height: 720,
+          score: 0,
+          candidates: [],
+          hosts: [],
+          host_sources: { face: "event", plate: "ondemand" },
+          host_errors: { plate: "failed" },
+          no_host_types: ["face"],
+          hosts_truncated: false,
+          detection_errors: { face: "face_detection_failed" },
+        },
+      ],
+    });
+    const page = frigateApp.page;
+
+    const status = page.getByTestId("host-status");
+    await expect(status).toHaveAttribute("data-severity", "host_error");
+    await expect(status).toContainText("Vehicle detection failed");
+    await expect(status).not.toContainText("No person detected");
+    await expect(status).not.toContainText("Face detection failed");
+
+    await dragSelection(page);
+    await expect(page.getByTestId("refined-selection")).toBeVisible();
+    await confirmSelection(page);
     await expect(page.getByRole("dialog")).toBeVisible();
   });
 

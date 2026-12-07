@@ -51,25 +51,40 @@ The `large` model is optimized for accuracy, an integrated or discrete GPU / NPU
 
 ## Configuration
 
-Face recognition is disabled by default and must be enabled before it can be used. Face recognition is a global configuration setting.
+Face recognition is disabled by default. It uses a global master switch plus an explicit per-camera opt-in: enabling it globally starts the face recognition models, but a camera only runs face recognition when that camera also sets `enabled: true`.
 
 <ConfigTabs>
 <TabItem value="ui">
 
-Navigate to <NavPath path="Settings > Enrichments > Face recognition" />.
-
-- Set **Enable face recognition** to on
+1. Navigate to <NavPath path="Settings > Enrichments > Face recognition" /> and turn on **Enable face recognition**.
+2. Navigate to <NavPath path="Settings > Camera configuration > Face recognition" />, select each camera that should recognize faces, and turn on **Enable face recognition**.
 
 </TabItem>
 <TabItem value="yaml">
 
 ```yaml
 face_recognition:
-  enabled: true
+  enabled: true # global master switch
+
+cameras:
+  front_door:
+    ffmpeg: ...
+    face_recognition:
+      enabled: true # explicit camera opt-in
+  backyard:
+    ffmpeg: ... # no face_recognition.enabled, so face recognition stays off here
 ```
 
 </TabItem>
 </ConfigTabs>
+
+Cameras do not inherit `enabled` from the global setting. A camera that omits `enabled` stays disabled even when the global master switch is on. Tuning fields such as `min_area` still inherit normally.
+
+:::warning Migrating from earlier versions
+
+Earlier versions enabled face recognition on every camera when the global switch was on. If you relied on that behavior, add `enabled: true` under `face_recognition` for each camera that should use face recognition.
+
+:::
 
 Like the other real-time processors in Frigate, face recognition runs on the camera stream defined by the `detect` role in your config. To ensure optimal performance, select a suitable resolution for this stream in your camera's firmware that fits your specific scene and requirements.
 

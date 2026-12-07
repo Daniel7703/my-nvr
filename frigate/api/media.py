@@ -54,11 +54,30 @@ from frigate.data_processing.common.target_candidates import (
     DEFAULT_TARGET_FRAMES,
     DEFAULT_TARGET_WINDOW,
     FACE_KIND,
+    HOST_SOURCE_EVENT,
+    HOST_SOURCE_ONDEMAND,
+    MAX_HOSTS_PER_KIND,
     MAX_TARGET_FRAMES,
     MAX_TARGET_WINDOW,
+    PERSON_HOST_KIND,
     PLATE_KIND,
+    VEHICLE_HOST_KIND,
+    TargetHost,
+    build_event_host,
+    event_is_eligible_host,
+    host_detection_enabled,
+    host_kind_for_label,
+    host_labels_for_kind,
+    select_hosts,
 )
 from frigate.models import Event, Previews, Recordings, Regions, ReviewSegment
+from frigate.object_detection.lifecycle import UnknownModelError
+from frigate.object_detection.ondemand import (
+    DEFAULT_ONDEMAND_TIMEOUT,
+    OnDemandDetectionError,
+    OnDemandDetectionTimeout,
+    detect_hosts_on_demand,
+)
 from frigate.output.preview import get_most_recent_preview_frame
 from frigate.track.object_processing import TrackedObjectProcessor
 from frigate.util.ffmpeg import terminate_ffmpeg_stream
@@ -642,12 +661,462 @@ def _candidate_response_frames(
                 "height": result.get("height", frame.height),
                 "score": result.get("score", 0.0),
                 "candidates": result.get("candidates", []),
+                "hosts": result.get("hosts", []),
+                "host_sources": result.get("host_sources", {}),
+                "host_errors": result.get("host_errors", {}),
+                "no_host_types": result.get("no_host_types", []),
+                "hosts_truncated": result.get("hosts_truncated", False),
+                "hosts_skipped": result.get("hosts_skipped", 0),
+                "detection_errors": result.get("detection_errors", {}),
                 **({"error": result["error"]} if result.get("error") else {}),
             }
         )
 
     frames.sort(key=lambda item: (-item["score"], item["frame_time"]))
     return frames
+
+
+@dataclass
+class OnDemandHostResult:
+    """Hosts resolved from a bounded on-demand detection pass."""
+
+    hosts: dict[str, list[TargetHost]]
+    host_sources: dict[str, str]
+    host_errors: dict[str, str]
+    hosts_truncated: bool = False
+
+
+@dataclass
+class HostEventQueryResult:
+    """Host events and source metadata for enabled target detections."""
+
+    events: list[Event]
+    enabled_types: list[str]
+    host_sources: dict[str, str]
+    host_errors: dict[str, str]
+
+
+ONDEMAND_START_TIMEOUT = 2.0
+ONDEMAND_STATE_POLL_INTERVAL = 0.1
+
+
+def _query_host_events(
+    config: FrigateConfig,
+    camera_name: str,
+    requested_types: list[str],
+    sample_times: list[float],
+) -> HostEventQueryResult:
+    """Query one bounded set of host events for enabled candidate kinds."""
+    camera_config = config.cameras[camera_name]
+    model_config = config.model_for_camera(camera_name)
+    attributes_map = config.all_attributes_map
+    enabled_types = [
+        kind
+        for kind in requested_types
+        if host_detection_enabled(kind, camera_config, model_config, attributes_map)
+    ]
+
+    if not enabled_types or not sample_times:
+        return HostEventQueryResult(
+            events=[],
+            enabled_types=enabled_types,
+            host_sources={},
+            host_errors={},
+        )
+
+    labels: list[str] = []
+
+    for kind in enabled_types:
+        for label in host_labels_for_kind(kind, attributes_map):
+            if label not in labels:
+                labels.append(label)
+
+    if not labels:
+        return HostEventQueryResult(
+            events=[],
+            enabled_types=enabled_types,
+            host_sources={kind: HOST_SOURCE_EVENT for kind in enabled_types},
+            host_errors={kind: "failed" for kind in enabled_types},
+        )
+
+    start_time = min(sample_times)
+    end_time = max(sample_times)
+
+    try:
+        events = list(
+            Event.select()
+            .where(
+                (Event.camera == camera_name)
+                & (Event.label.in_(labels))
+                & (Event.start_time <= end_time)
+                & ((Event.end_time.is_null(True)) | (Event.end_time >= start_time))
+                & (
+                    (Event.false_positive.is_null(True))
+                    | (Event.false_positive == False)
+                )
+            )
+            .order_by(Event.start_time.asc())
+        )
+    except Exception:
+        logger.exception(
+            "Failed to query host events camera=%s types=%s",
+            camera_name,
+            enabled_types,
+        )
+        return HostEventQueryResult(
+            events=[],
+            enabled_types=enabled_types,
+            host_sources={kind: HOST_SOURCE_EVENT for kind in enabled_types},
+            host_errors={kind: "failed" for kind in enabled_types},
+        )
+
+    return HostEventQueryResult(
+        events=events,
+        enabled_types=enabled_types,
+        host_sources={kind: HOST_SOURCE_EVENT for kind in enabled_types},
+        host_errors={},
+    )
+
+
+def _host_payload(host: TargetHost) -> dict[str, Any]:
+    """Serialize a host for the embeddings request payload."""
+    return {
+        "event_id": host.event_id,
+        "label": host.label,
+        "kind": host.kind,
+        "source": host.source,
+        "box": list(host.box),
+        "approximate": host.approximate,
+    }
+
+
+def _event_hosts_for_frame(
+    host_events: HostEventQueryResult,
+    frame_time: float,
+    source_width: int,
+    source_height: int,
+    attributes_map: dict[str, list[str]],
+) -> dict[str, list[TargetHost]]:
+    """Resolve eligible event hosts for one sampled frame."""
+    hosts_by_kind: dict[str, list[TargetHost]] = {
+        kind: [] for kind in host_events.enabled_types
+    }
+
+    for event in host_events.events:
+        if event.start_time > frame_time:
+            continue
+
+        if event.end_time is not None and event.end_time < frame_time:
+            continue
+
+        for kind in host_events.enabled_types:
+            if not event_is_eligible_host(event, kind, attributes_map):
+                continue
+
+            host = build_event_host(
+                event,
+                kind,
+                frame_time,
+                source_width,
+                source_height,
+                attributes_map,
+            )
+
+            if host is not None:
+                hosts_by_kind[kind].append(host)
+
+    return hosts_by_kind
+
+
+def _apply_host_frame_metadata(
+    frame_request: dict[str, Any],
+    host_events: HostEventQueryResult,
+    ondemand_hosts: OnDemandHostResult,
+    requested_types: list[str],
+    frame_time: float,
+    source_width: int,
+    source_height: int,
+    is_reference: bool,
+    attributes_map: dict[str, list[str]],
+) -> list[str]:
+    """Attach resolved host metadata to one frame request.
+
+    Event hosts are resolved at each frame time. On-demand hosts are detected
+    on the reference frame only; other frames reuse those boxes and mark them
+    approximate because the host may have moved.
+    """
+    host_sources = dict(ondemand_hosts.host_sources)
+    host_sources.update(host_events.host_sources)
+    host_errors = dict(ondemand_hosts.host_errors)
+    host_errors.update(host_events.host_errors)
+    event_hosts = _event_hosts_for_frame(
+        host_events,
+        frame_time,
+        source_width,
+        source_height,
+        attributes_map,
+    )
+    hosts: list[dict[str, Any]] = []
+    no_host_types: list[str] = []
+    hosts_truncated = ondemand_hosts.hosts_truncated
+
+    for kind in requested_types:
+        if kind in host_events.enabled_types:
+            kind_hosts, truncated = select_hosts(
+                event_hosts.get(kind, []), MAX_HOSTS_PER_KIND
+            )
+        else:
+            kind_hosts, truncated = select_hosts(
+                ondemand_hosts.hosts.get(kind, []), MAX_HOSTS_PER_KIND
+            )
+
+        hosts_truncated = hosts_truncated or truncated
+
+        if kind not in host_errors and not kind_hosts:
+            no_host_types.append(kind)
+
+        for host in kind_hosts:
+            payload = _host_payload(host)
+
+            if kind not in host_events.enabled_types and not is_reference:
+                payload["approximate"] = True
+
+            hosts.append(payload)
+
+    frame_request["hosts"] = hosts
+    frame_request["host_sources"] = host_sources
+    frame_request["host_errors"] = host_errors
+    frame_request["no_host_types"] = no_host_types
+    frame_request["hosts_truncated"] = hosts_truncated
+    return no_host_types
+
+
+def _wait_for_model_running(
+    model_lifecycle: Any,
+    scene: str,
+    start_timeout: float,
+) -> str | None:
+    """Wait briefly for a starting model and return a host error if unusable."""
+    if model_lifecycle is None:
+        return "unavailable"
+
+    try:
+        state = model_lifecycle.get_state(scene)
+    except UnknownModelError:
+        return "unavailable"
+
+    if state == "running":
+        return None
+
+    if state != "starting":
+        return "unavailable"
+
+    deadline = time.monotonic() + max(start_timeout, 0.0)
+
+    while time.monotonic() < deadline:
+        time.sleep(ONDEMAND_STATE_POLL_INTERVAL)
+
+        try:
+            state = model_lifecycle.get_state(scene)
+        except UnknownModelError:
+            return "unavailable"
+
+        if state == "running":
+            return None
+
+        if state != "starting":
+            return "unavailable"
+
+    return "unavailable"
+
+
+def _detect_ondemand_hosts(
+    config: FrigateConfig,
+    camera_name: str,
+    reference_frame: RecordingFrame,
+    requested_types: list[str],
+    model_lifecycle: Any,
+    start_timeout: float = ONDEMAND_START_TIMEOUT,
+    detection_timeout: float = DEFAULT_ONDEMAND_TIMEOUT,
+) -> OnDemandHostResult:
+    """Detect person and vehicle hosts on the reference frame when needed.
+
+    Only candidate kinds whose target detection is not enabled fall back to
+    this path. When both kinds fall back, their labels share one detection
+    pass so the existing detector process is used once.
+    """
+    started = time.perf_counter()
+    camera_config = config.cameras[camera_name]
+    model_config = config.model_for_camera(camera_name)
+    attributes_map = config.all_attributes_map
+    fallback_types = [
+        kind
+        for kind in requested_types
+        if not host_detection_enabled(kind, camera_config, model_config, attributes_map)
+    ]
+    result = OnDemandHostResult(hosts={}, host_sources={}, host_errors={})
+
+    if not fallback_types:
+        return result
+
+    labels: list[str] = []
+
+    for kind in fallback_types:
+        for label in host_labels_for_kind(kind, attributes_map):
+            if label not in labels:
+                labels.append(label)
+
+    if not labels:
+        for kind in fallback_types:
+            result.host_errors[kind] = "unavailable"
+
+        logger.warning(
+            "No host labels available for on-demand detection camera=%s types=%s",
+            camera_name,
+            fallback_types,
+        )
+        return result
+
+    host_error = _wait_for_model_running(
+        model_lifecycle, model_config.scene, start_timeout
+    )
+
+    if host_error is not None:
+        for kind in fallback_types:
+            result.host_errors[kind] = host_error
+
+        logger.debug(
+            "On-demand host detection unavailable camera=%s scene=%s error=%s",
+            camera_name,
+            model_config.scene,
+            host_error,
+        )
+        return result
+
+    detection_queue = getattr(model_lifecycle, "detection_queues", {}).get(
+        model_config.scene
+    )
+
+    if detection_queue is None:
+        for kind in fallback_types:
+            result.host_errors[kind] = "unavailable"
+
+        logger.warning(
+            "No detection queue for on-demand host detection camera=%s scene=%s",
+            camera_name,
+            model_config.scene,
+        )
+        return result
+
+    image = cv2.imdecode(
+        np.frombuffer(reference_frame.data, dtype=np.uint8), cv2.IMREAD_COLOR
+    )
+
+    if image is None:
+        for kind in fallback_types:
+            result.host_errors[kind] = "failed"
+
+        logger.warning(
+            "Unable to decode reference frame for on-demand host detection camera=%s",
+            camera_name,
+        )
+        return result
+
+    try:
+        detections = detect_hosts_on_demand(
+            detection_queue,
+            model_config,
+            image,
+            labels,
+            camera_config.objects.filters,
+            camera_config.detect.width,
+            camera_config.detect.height,
+            timeout=detection_timeout,
+        )
+    except OnDemandDetectionTimeout:
+        for kind in fallback_types:
+            result.host_errors[kind] = "timeout"
+
+        logger.warning(
+            "On-demand host detection timed out camera=%s scene=%s timeout=%.2fs",
+            camera_name,
+            model_config.scene,
+            detection_timeout,
+        )
+        return result
+    except OnDemandDetectionError as err:
+        for kind in fallback_types:
+            result.host_errors[kind] = "failed"
+
+        logger.warning(
+            "On-demand host detection failed camera=%s scene=%s error=%s",
+            camera_name,
+            model_config.scene,
+            err,
+        )
+        return result
+    except Exception:
+        for kind in fallback_types:
+            result.host_errors[kind] = "failed"
+
+        logger.exception(
+            "Unexpected on-demand host detection failure camera=%s scene=%s",
+            camera_name,
+            model_config.scene,
+        )
+        return result
+
+    hosts_by_kind: dict[str, list[TargetHost]] = {kind: [] for kind in fallback_types}
+    host_kind_to_candidate_kind = {
+        PERSON_HOST_KIND: FACE_KIND,
+        VEHICLE_HOST_KIND: PLATE_KIND,
+    }
+
+    for detection in detections:
+        host_kind = host_kind_for_label(detection.label, attributes_map)
+
+        if host_kind is None:
+            continue
+
+        candidate_kind = host_kind_to_candidate_kind.get(host_kind)
+
+        if candidate_kind not in hosts_by_kind:
+            continue
+
+        hosts_by_kind[candidate_kind].append(
+            TargetHost(
+                label=detection.label,
+                kind=host_kind,
+                box=detection.box,
+                source=HOST_SOURCE_ONDEMAND,
+                event_id=None,
+                approximate=False,
+                confidence=detection.confidence,
+                detection_index=detection.detection_index,
+            )
+        )
+
+    hosts_truncated = False
+
+    for kind in fallback_types:
+        result.hosts[kind], truncated = select_hosts(
+            hosts_by_kind[kind], MAX_HOSTS_PER_KIND
+        )
+        result.host_sources[kind] = HOST_SOURCE_ONDEMAND
+        hosts_truncated = hosts_truncated or truncated
+
+    result.hosts_truncated = hosts_truncated
+
+    logger.debug(
+        "On-demand host detection camera=%s scene=%s labels=%s hosts=%s "
+        "elapsed_ms=%.1f",
+        camera_name,
+        model_config.scene,
+        labels,
+        {kind: len(hosts) for kind, hosts in result.hosts.items()},
+        (time.perf_counter() - started) * 1000,
+    )
+    return result
 
 
 @router.get(
@@ -735,16 +1204,67 @@ async def get_recording_target_candidates(
             status_code=404,
         )
 
+    reference_index = next(
+        (
+            index
+            for index, (sample_time, _) in enumerate(extracted)
+            if abs(sample_time - frame_time) < 1e-6
+        ),
+        0,
+    )
+    reference = extracted[reference_index][1]
+    sample_times = [sample_time for sample_time, _ in extracted]
+    host_events = await asyncio.to_thread(
+        _query_host_events,
+        config,
+        camera_name,
+        requested_types,
+        sample_times,
+    )
+    ondemand_hosts = await asyncio.to_thread(
+        _detect_ondemand_hosts,
+        config,
+        camera_name,
+        reference,
+        requested_types,
+        request.app.model_lifecycle,
+    )
+
+    frame_requests = []
+    reference_no_host_types: list[str] = []
+    detect_config = config.cameras[camera_name].detect
+
+    for index, (sample_time, frame) in enumerate(extracted):
+        frame_request = {
+            "frame_time": sample_time,
+            "stream_type": frame.stream_type,
+            "image": frame.data,
+            "camera": camera_name,
+            "source_width": frame.width,
+            "source_height": frame.height,
+            "detect_width": detect_config.width,
+            "detect_height": detect_config.height,
+        }
+        no_host_types = _apply_host_frame_metadata(
+            frame_request,
+            host_events,
+            ondemand_hosts,
+            requested_types,
+            sample_time,
+            frame.width,
+            frame.height,
+            index == reference_index,
+            config.all_attributes_map,
+        )
+
+        if index == reference_index:
+            reference_no_host_types = no_host_types
+
+        frame_requests.append(frame_request)
+
     detected = await asyncio.to_thread(
         context.detect_targets,
-        [
-            {
-                "frame_time": sample_time,
-                "stream_type": frame.stream_type,
-                "image": frame.data,
-            }
-            for sample_time, frame in extracted
-        ],
+        frame_requests,
         requested_types,
     )
 
@@ -759,14 +1279,6 @@ async def get_recording_target_candidates(
         )
 
     frames = _candidate_response_frames(extracted, detected)
-    reference = next(
-        (
-            frame
-            for sample_time, frame in extracted
-            if abs(sample_time - frame_time) < 1e-6
-        ),
-        extracted[0][1],
-    )
 
     logger.debug(
         "target candidate sampling camera=%s window=%.2f max_frames=%d "
@@ -787,6 +1299,7 @@ async def get_recording_target_candidates(
             "stream_type": reference.stream_type,
             "types": requested_types,
             "unavailable_types": detected.get("unavailable_types", []),
+            "no_host_types": reference_no_host_types,
             "frames": frames,
         }
     )

@@ -1,0 +1,40 @@
+{
+  "title": "Fast behavior triage",
+  "chip": {
+    "needsReview": "Possible behavior",
+    "noBehavior": "No suspicious behavior"
+  },
+  "status": {
+    "success": "Completed",
+    "timeout": "Timed out",
+    "failed": "Failed",
+    "unavailable": "Unavailable",
+    "skipped": "Skipped"
+  },
+  "statusDescription": {
+    "success": "Fast triage completed.",
+    "timeout": "Fast triage did not finish in time. The review is unchanged.",
+    "failed": "Fast triage could not complete. The review is unchanged.",
+    "unavailable": "Fast triage is enabled but no descriptions model is available.",
+    "skipped": "Fast triage was skipped because there were not enough preview frames."
+  },
+  "possible": "Possible behavior, needs human review.",
+  "noBehavior": "No suspicious behavior was found. This is not a confirmation that nothing happened.",
+  "behavior": {
+    "fall": "Possible fall",
+    "fight": "Possible fight",
+    "climb": "Possible climb",
+    "fareEvasion": "Possible fare evasion",
+    "detected": "Possible",
+    "notDetected": "Not detected"
+  },
+  "reason": {
+    "noDescriptionsModel": "No descriptions model is configured for this camera.",
+    "insufficientFrames": "Not enough preview frames were available within the wait window.",
+    "deadlineExceeded": "The fast triage time budget was exhausted before the model could respond.",
+    "modelError": "The model request failed.",
+    "invalidResponse": "The model response did not match the required format."
+  },
+  "scopeNote": "This is an early hint, not a confirmed event. It does not change alert severity, and the full summary still runs when the review ends.",
+  "metadata": "{{frames}} preview frames analyzed."
+}

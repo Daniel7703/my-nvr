@@ -5,9 +5,12 @@ import unittest
 from frigate.activity_contexts import ACTIVITY_CONTEXTS
 from frigate.config.camera.review import ReviewResponseStyleEnum
 from frigate.genai.prompts import (
+    FAST_TRIAGE_BEHAVIORS,
     REVIEW_DESCRIPTION_FIELD_GUIDELINES,
     REVIEW_RESPONSE_STYLES,
     build_activity_prompt_polish_prompt,
+    build_fast_behavior_triage_prompt,
+    build_fast_behavior_triage_response_format,
     build_object_prompt_polish_prompt,
     build_review_description_prompt,
     build_review_description_response_format,
@@ -257,6 +260,95 @@ class TestObjectPromptPolishPrompt(unittest.TestCase):
         prompt = build_object_prompt_polish_prompt()
         self.assertNotIn("threat level", prompt)
         self.assertNotIn("activity context", prompt)
+
+
+class TestFastBehaviorTriagePrompt(unittest.TestCase):
+    def _prompt(self, preferred_language: str | None = None) -> str:
+        return build_fast_behavior_triage_prompt(
+            {
+                "id": "review-id",
+                "camera": "Front Door",
+                "start_time": 1796367000.0,
+                "data": {
+                    "zones": ["yard"],
+                    "person_count": 2,
+                    "person_zones": ["yard"],
+                },
+            },
+            [1796367001.0, 1796367002.5, 1796367004.0],
+            preferred_language,
+        )
+
+    def test_names_all_four_behaviors(self):
+        prompt = self._prompt()
+
+        for behavior in FAST_TRIAGE_BEHAVIORS:
+            self.assertIn(f"`{behavior}`", prompt)
+
+    def test_explains_fare_evasion_boundaries(self):
+        prompt = self._prompt()
+
+        self.assertIn("fare-controlled area", prompt)
+        self.assertIn("tailgating", prompt)
+        self.assertIn("wide or accessible gate", prompt)
+        self.assertIn("using another person's ticket", prompt)
+        self.assertIn("without swiping, tapping, or paying", prompt)
+        self.assertIn("set it to not detected", prompt)
+        self.assertIn("still belongs to `possible_climb`", prompt)
+        self.assertIn("intended to avoid paying", prompt)
+
+    def test_states_chronological_frames_and_offsets(self):
+        prompt = self._prompt()
+
+        self.assertIn("chronological order", prompt)
+        self.assertIn("Frame 1: 1.0 seconds after the review started", prompt)
+        self.assertIn("Frame 2: 2.5 seconds after the review started", prompt)
+        self.assertIn("Frame 3: 4.0 seconds after the review started", prompt)
+
+    def test_requires_human_review_and_forbids_confirmation(self):
+        prompt = self._prompt()
+
+        self.assertIn("needs human review", prompt)
+        self.assertIn("not state or imply that a behavior is confirmed", prompt)
+        self.assertIn("do not identify any person", prompt)
+
+    def test_detected_confidence_thresholds_are_explicit(self):
+        prompt = self._prompt()
+
+        self.assertIn("at least 0.5", prompt)
+        self.assertIn("at most 0.5", prompt)
+
+    def test_states_requested_language(self):
+        prompt = self._prompt("Chinese (Simplified)")
+
+        self.assertIn("Chinese (Simplified)", prompt)
+
+    def test_omits_language_sentence_when_unknown(self):
+        self.assertNotIn("Write the evidence and summary text in", self._prompt())
+
+
+class TestFastBehaviorTriageResponseFormat(unittest.TestCase):
+    def test_uses_strict_schema_for_the_triage_output(self):
+        response_format = build_fast_behavior_triage_response_format()
+
+        self.assertEqual(response_format["type"], "json_schema")
+        self.assertTrue(response_format["json_schema"]["strict"])
+        self.assertEqual(response_format["json_schema"]["name"], "fast_behavior_triage")
+
+    def test_requires_all_four_behaviors(self):
+        schema = build_fast_behavior_triage_response_format()["json_schema"]["schema"]
+
+        self.assertEqual(
+            set(schema["properties"]),
+            {
+                "possible_fall",
+                "possible_fight",
+                "possible_climb",
+                "possible_fare_evasion",
+                "summary",
+            },
+        )
+        self.assertEqual(set(schema["properties"]), set(schema["required"]))
 
 
 if __name__ == "__main__":

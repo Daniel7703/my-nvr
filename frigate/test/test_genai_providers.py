@@ -22,7 +22,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import requests
 
 from frigate.config import GenAIConfig, GenAIProviderEnum
-from frigate.genai import PROVIDERS, load_providers
+from frigate.genai import (
+    OBJECT_DESCRIPTION_MAX_RETRIES,
+    OBJECT_DESCRIPTION_TIMEOUT,
+    PROVIDERS,
+    load_providers,
+)
 
 load_providers()
 
@@ -198,6 +203,152 @@ class TestOpenAIProvider(unittest.TestCase):
         async_client = _FakeAsyncOpenAI(create)
         client._init_async_provider = MagicMock(return_value=async_client)
         return client, async_client
+
+    def test_send_applies_per_request_timeout(self):
+        client = self._client()
+        client.provider = MagicMock()
+        client.provider.chat.completions.create.return_value = SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content='{"ok": true}'))]
+        )
+
+        result = client._send("prompt", [b"a"], timeout=3.5)
+
+        self.assertEqual(result, '{"ok": true}')
+        self.assertEqual(
+            client.provider.chat.completions.create.call_args.kwargs["timeout"],
+            3.5,
+        )
+
+    def test_send_merges_enable_thinking_into_extra_body(self):
+        client = _make_client(
+            "openai",
+            model="gpt-4o",
+            api_key="k",
+            base_url="http://localhost:9999/v1",
+            runtime_options={"extra_body": {"foo": "bar"}},
+        )
+        client.provider = MagicMock()
+        client.provider.chat.completions.create.return_value = SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content='{"ok": true}'))]
+        )
+
+        result = client._send("prompt", [b"a"], enable_thinking=False)
+
+        self.assertEqual(result, '{"ok": true}')
+        self.assertEqual(
+            client.provider.chat.completions.create.call_args.kwargs["extra_body"],
+            {"foo": "bar", "enable_thinking": False},
+        )
+
+    def test_send_disables_sdk_retries_when_requested(self):
+        client = self._client()
+        client.provider = MagicMock()
+        retry_provider = client.provider.with_options.return_value
+        retry_provider.chat.completions.create.return_value = SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content='{"ok": true}'))]
+        )
+
+        result = client._send("prompt", [b"a"], max_retries=0)
+
+        self.assertEqual(result, '{"ok": true}')
+        client.provider.with_options.assert_called_once_with(max_retries=0)
+        retry_provider.chat.completions.create.assert_called_once()
+        client.provider.chat.completions.create.assert_not_called()
+
+    def test_send_leaves_runtime_options_when_thinking_not_explicit(self):
+        client = _make_client(
+            "openai",
+            model="gpt-4o",
+            api_key="k",
+            base_url="http://localhost:9999/v1",
+            runtime_options={"extra_body": {"foo": "bar"}},
+        )
+        client.provider = MagicMock()
+        client.provider.chat.completions.create.return_value = SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content='{"ok": true}'))]
+        )
+
+        client._send("prompt", [b"a"])
+
+        self.assertEqual(
+            client.provider.chat.completions.create.call_args.kwargs["extra_body"],
+            {"foo": "bar"},
+        )
+
+    def test_generate_fast_behavior_triage_passes_request_controls(self):
+        client = self._client()
+        review_data = {"start_time": 1.0, "camera": "front", "data": {}}
+
+        with patch.object(client, "_send", return_value=None) as send:
+            result = client.generate_fast_behavior_triage(
+                review_data,
+                [b"a"],
+                [1.0],
+                timeout=12.0,
+            )
+
+        self.assertIsNone(result)
+        self.assertFalse(send.call_args.kwargs["enable_thinking"])
+        self.assertEqual(send.call_args.kwargs["timeout"], 12.0)
+        self.assertEqual(send.call_args.kwargs["max_retries"], 0)
+
+    def test_generate_object_description_passes_bounded_request_controls(self):
+        client = self._client()
+
+        with (
+            patch(
+                "frigate.genai.build_object_description_prompt",
+                return_value="prompt",
+            ),
+            patch.object(client, "_send", return_value="description") as send,
+        ):
+            result = client.generate_object_description(
+                MagicMock(),
+                [b"a"],
+                MagicMock(),
+            )
+
+        self.assertEqual(result, "description")
+        self.assertEqual(
+            send.call_args.kwargs["timeout"],
+            OBJECT_DESCRIPTION_TIMEOUT,
+        )
+        self.assertEqual(
+            send.call_args.kwargs["max_retries"],
+            OBJECT_DESCRIPTION_MAX_RETRIES,
+        )
+
+    def test_generate_review_description_keeps_request_defaults(self):
+        client = self._client()
+        review_data = {
+            "id": "review",
+            "camera": "front",
+            "start_time": 1.0,
+        }
+
+        with (
+            patch(
+                "frigate.genai.build_review_description_prompt",
+                return_value="prompt",
+            ),
+            patch(
+                "frigate.genai.build_review_description_response_format",
+                return_value=None,
+            ),
+            patch.object(client, "_send", return_value=None) as send,
+        ):
+            result = client.generate_review_description(
+                review_data,
+                [b"a"],
+                [],
+                None,
+                False,
+                "",
+            )
+
+        self.assertIsNone(result)
+        self.assertNotIn("timeout", send.call_args.kwargs)
+        self.assertNotIn("max_retries", send.call_args.kwargs)
 
     def test_async_client_uses_configured_options(self):
         from openai import AsyncOpenAI
@@ -428,6 +579,20 @@ class TestGeminiProvider(unittest.TestCase):
     def _client(self):
         return _make_client("gemini", model="gemini-2.5-flash", api_key="k")
 
+    def test_send_applies_per_request_timeout(self):
+        client = self._client()
+        client.provider = MagicMock()
+        client.provider.models.generate_content.return_value = SimpleNamespace(
+            text='{"ok": true}'
+        )
+
+        result = client._send("prompt", [b"a"], timeout=3.5)
+
+        self.assertEqual(result, '{"ok": true}')
+        config = client.provider.models.generate_content.call_args.kwargs["config"]
+        self.assertEqual(config.http_options.timeout, 3500)
+        self.assertEqual(config.http_options.retry_options.attempts, 1)
+
     def _patch_stream(self, client, chunks):
         client.provider = MagicMock()
         client.provider.aio.models.generate_content_stream = AsyncMock(
@@ -557,6 +722,25 @@ class TestGeminiImageTokens(unittest.TestCase):
 class TestOllamaProvider(unittest.TestCase):
     def _client(self):
         return _make_client("ollama", model="llama3", base_url="http://localhost:9999")
+
+    def test_send_uses_temporary_client_for_per_request_timeout(self):
+        client = self._client()
+        temporary = MagicMock()
+        temporary.chat.return_value = {
+            "message": {"content": '{"ok": true}'},
+            "done": True,
+        }
+
+        with patch(
+            "frigate.genai.plugins.ollama.ApiClient",
+            return_value=temporary,
+        ) as api_client:
+            result = client._send("prompt", [b"a"], timeout=3.5)
+
+        self.assertEqual(result, '{"ok": true}')
+        self.assertEqual(api_client.call_args.kwargs["timeout"], 3.5)
+        temporary.chat.assert_called_once()
+        temporary._client.close.assert_called_once()
 
     def _run_with_response(self, client, response, messages):
         # Ollama uses a non-streaming call when tools are present, via an
@@ -865,6 +1049,19 @@ class _FakeAsyncClient:
 class TestLlamaCppProvider(unittest.TestCase):
     def _client(self):
         return _make_client("llamacpp", model="m", base_url="http://localhost:9999")
+
+    def test_send_applies_per_request_timeout(self):
+        client = self._client()
+        response = MagicMock()
+        response.json.return_value = {
+            "choices": [{"message": {"content": '{"ok": true}'}}]
+        }
+
+        with patch.object(client, "_post", return_value=response) as post:
+            result = client._send("prompt", [b"a"], timeout=3.5)
+
+        self.assertEqual(result, '{"ok": true}')
+        self.assertEqual(post.call_args.kwargs["timeout"], 3.5)
 
     def _run_with_lines(self, client, lines, messages):
         with patch(

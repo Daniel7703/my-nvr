@@ -11,6 +11,34 @@ export interface ReviewSegment {
 
 export type ReviewSeverity = "alert" | "detection" | "significant_motion";
 
+export type FastTriageStatus =
+  "success" | "timeout" | "failed" | "unavailable" | "skipped";
+
+export type FastBehaviorFinding = {
+  detected: boolean;
+  confidence: number;
+  evidence: string;
+};
+
+export type FastTriageBehaviors = {
+  possible_fall: FastBehaviorFinding;
+  possible_fight: FastBehaviorFinding;
+  possible_climb: FastBehaviorFinding;
+  possible_fare_evasion?: FastBehaviorFinding;
+};
+
+export type FastTriageResult = {
+  status: FastTriageStatus;
+  source: "preview";
+  generated_at: number;
+  elapsed_ms: number;
+  frames: number;
+  needs_review: boolean;
+  behaviors?: FastTriageBehaviors;
+  summary?: string;
+  reason?: string | null;
+};
+
 export type ReviewData = {
   audio: string[];
   detections: string[];
@@ -18,6 +46,8 @@ export type ReviewData = {
   sub_labels?: string[];
   significant_motion_areas: number[];
   zones: string[];
+  person_count?: number;
+  person_zones?: string[];
   metadata?: {
     title: string;
     scene: string;
@@ -25,6 +55,7 @@ export type ReviewData = {
     potential_threat_level?: number;
     other_concerns?: string[];
   };
+  fast_triage?: FastTriageResult;
 };
 
 export type SegmentedReviewData =

@@ -241,8 +241,10 @@ class OllamaClient(GenAIClient):
         prompt: str,
         images: list[bytes],
         response_format: dict | None = None,
-        enable_thinking: bool = False,
+        enable_thinking: bool | None = None,
         image_captions: list[str] | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
     ) -> str | None:
         """Submit a request to Ollama through the chat API, the same path the
         tool-calling chat uses, with image placeholders keeping any captions
@@ -262,7 +264,10 @@ class OllamaClient(GenAIClient):
             message["images"] = message_images
 
         request_params = self._build_request_params(
-            [message], None, None, enable_thinking=enable_thinking
+            [message],
+            None,
+            None,
+            enable_thinking=False if enable_thinking is None else enable_thinking,
         )
 
         if response_format and response_format.get("type") == "json_schema":
@@ -280,8 +285,21 @@ class OllamaClient(GenAIClient):
             request_params.get("think"),
         )
 
+        client = self.provider
+        close_client = False
+
+        if timeout is not None:
+            # The Ollama client applies its timeout when it is constructed, so
+            # a shorter per-request budget needs a dedicated client.
+            client = ApiClient(
+                host=self.genai_config.base_url,
+                timeout=timeout,
+                headers=self._auth_headers(),
+            )
+            close_client = True
+
         try:
-            response = self.provider.chat(**request_params)
+            response = client.chat(**request_params)
         except (
             TimeoutException,
             ResponseError,
@@ -290,6 +308,9 @@ class OllamaClient(GenAIClient):
         ) as e:
             logger.warning("Ollama returned an error: %s", str(e))
             return None
+        finally:
+            if close_client:
+                client._client.close()
 
         logger.debug(
             "Ollama chat response: done=%s, done_reason=%s, eval_count=%s, "

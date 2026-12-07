@@ -1,6 +1,6 @@
 from enum import Enum
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from ..base import FrigateBaseModel
 
@@ -8,6 +8,7 @@ __all__ = [
     "ReviewConfig",
     "DetectionsConfig",
     "AlertsConfig",
+    "FastTriageConfig",
     "ActivityContextEnum",
     "ImageSourceEnum",
     "ReviewFrameModeEnum",
@@ -136,11 +137,107 @@ class DetectionsConfig(FrigateBaseModel):
         return v
 
 
+class FastTriageConfig(FrigateBaseModel):
+    """Early behavior triage for review items."""
+
+    enabled: bool = Field(
+        default=False,
+        title="Enable fast behavior triage",
+        description="Run an early, bounded GenAI behavior check while a review is still active.",
+    )
+    enabled_in_config: bool | None = Field(
+        default=None,
+        title="Original fast triage state",
+        description="Tracks whether fast behavior triage was originally enabled in the static configuration.",
+    )
+    required_zones: str | list[str] = Field(
+        default_factory=list,
+        title="Fast triage zones",
+        description="Zones that a person must enter to trigger fast behavior triage; leave empty to allow any zone.",
+    )
+    cooldown: int = Field(
+        default=60,
+        ge=0,
+        le=3600,
+        title="Fast triage cooldown",
+        description="Seconds before the same camera can start another fast behavior triage request.",
+    )
+    retry_interval: int = Field(
+        default=60,
+        ge=10,
+        le=3600,
+        title="Fast triage retry interval",
+        description="Seconds between periodic fast behavior triage attempts for a long-running review.",
+    )
+    max_attempts: int = Field(
+        default=5,
+        ge=1,
+        le=20,
+        title="Fast triage max attempts",
+        description="Maximum number of fast behavior triage attempts per review, including the first attempt. Set to 1 to disable retries.",
+    )
+    model_timeout: int = Field(
+        default=10,
+        ge=1,
+        le=60,
+        title="Fast triage model timeout",
+        description="Seconds allowed for a single fast behavior triage model request.",
+    )
+    total_budget: int = Field(
+        default=16,
+        ge=5,
+        le=120,
+        title="Fast triage total budget",
+        description="Total seconds allowed for one fast behavior triage attempt, including preview frame collection and the model request. Must be greater than the model timeout.",
+    )
+    notify: bool = Field(
+        default=False,
+        title="Fast triage review notifications",
+        description="Send a notification when fast triage finds a possible behavior that needs review.",
+    )
+
+    @field_validator("required_zones", mode="before")
+    @classmethod
+    def validate_required_zones(cls, v):
+        if isinstance(v, str):
+            zones = [zone.strip() for zone in v.split(",") if zone.strip()]
+            if not zones:
+                raise ValueError("required_zones must contain a non-empty zone")
+
+            return zones
+
+        if isinstance(v, list):
+            zones = []
+            for zone in v:
+                if not isinstance(zone, str) or not zone.strip():
+                    raise ValueError(
+                        "required_zones must contain only non-empty strings"
+                    )
+
+                zones.append(zone.strip())
+
+            return zones
+
+        return v
+
+    @model_validator(mode="after")
+    def validate_total_budget(self):
+        if self.total_budget <= self.model_timeout:
+            raise ValueError("total_budget must be greater than model_timeout")
+
+        return self
+
+
 class GenAIReviewConfig(FrigateBaseModel):
     enabled: bool = Field(
         default=False,
         title="Enable GenAI descriptions",
         description="Enable or disable GenAI-generated descriptions and summaries for review items.",
+    )
+    fast_triage: FastTriageConfig = Field(
+        default_factory=FastTriageConfig,
+        title="Fast behavior triage",
+        description="Early behavior checks for falls, fights, climbing, and fare evasion while a review is still active.",
     )
     alerts: bool = Field(
         default=True,

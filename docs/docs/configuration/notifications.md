@@ -98,6 +98,8 @@ Each registration is attached to the Frigate user account you are signed in as, 
 
 Currently notifications are only supported for review alerts. More notifications will be supported in the future.
 
+Fast behavior triage can also send a notification when `review.genai.fast_triage.notify` is enabled for a camera. It only sends for review alerts whose fast triage result needs human review, reuses the existing notification channels and cooldowns, and does not create a new alert, change the review severity, or replace the normal full summary notification. Periodic retries for the same review do not send duplicate notifications. See [Fast Behavior Triage](/configuration/genai/genai_review#fast-behavior-triage) for details.
+
 :::note
 
 Currently, only Chrome supports images in notifications. Safari and Firefox will only show a title and message in the notification.

@@ -218,12 +218,6 @@ export default function CameraWizardDialog({
               { position: "top-center" },
             );
 
-            if (response.preview_ready === false) {
-              toast.warning(t("cameraWizard.save.previewWarning"), {
-                position: "top-center",
-              });
-            }
-
             updateConfig();
             onClose();
           })

@@ -34,6 +34,10 @@ import { MdAutoAwesome } from "react-icons/md";
 import { isPWA } from "@/utils/isPWA";
 import { isInIframe } from "@/utils/isIFrame";
 import { GenAISummaryDialog } from "../overlay/chip/GenAISummaryChip";
+import {
+  FastTriageChip,
+  FastTriageDialog,
+} from "../overlay/chip/FastTriageChip";
 import { Separator } from "../ui/separator";
 
 type DetailStreamProps = {
@@ -547,6 +551,20 @@ function ReviewGroup({
                       {review.data.metadata.title}
                     </span>
                   </GenAISummaryDialog>
+                </div>
+              )}
+              {review.data.fast_triage && (
+                <div className="mb-1 flex min-w-0 items-center">
+                  <FastTriageDialog
+                    review={review}
+                    onOpen={(open) => {
+                      if (open) {
+                        onSeek(review.start_time, false);
+                      }
+                    }}
+                  >
+                    <FastTriageChip review={review} />
+                  </FastTriageDialog>
                 </div>
               )}
               <div className="flex flex-row items-center gap-1.5">

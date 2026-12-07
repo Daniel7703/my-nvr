@@ -1563,7 +1563,10 @@ def get_histogram(
 
 
 def create_thumbnail(
-    yuv_frame: np.ndarray, box: tuple[int, int, int, int], height=500
+    yuv_frame: np.ndarray,
+    box: tuple[int, int, int, int],
+    height: int = 500,
+    quality: int = 100,
 ) -> bytes | None:
     """Return jpg thumbnail of a region of the frame."""
     frame = cv2.cvtColor(yuv_frame, cv2.COLOR_YUV2BGR_I420)
@@ -1573,7 +1576,9 @@ def create_thumbnail(
     frame = frame[region[1] : region[3], region[0] : region[2]]
     width = int(height * frame.shape[1] / frame.shape[0])
     frame = cv2.resize(frame, dsize=(width, height), interpolation=cv2.INTER_AREA)
-    ret, jpg = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 100])
+    ret, jpg = cv2.imencode(
+        ".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), max(1, min(100, quality))]
+    )
 
     if ret:
         return jpg.tobytes()

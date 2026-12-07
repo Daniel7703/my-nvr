@@ -7,10 +7,15 @@ import math
 import os
 import shutil
 import threading
+import time
+from concurrent.futures import CancelledError
+from concurrent.futures import TimeoutError as FutureTimeoutError
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
 import cv2
+from cv2.typing import MatLike
 from peewee import DoesNotExist
 from playhouse.shortcuts import model_to_dict
 from titlecase import titlecase
@@ -18,6 +23,7 @@ from titlecase import titlecase
 from frigate.activity_contexts import ACTIVITY_CONTEXTS, resolve_activity_context
 from frigate.comms.embeddings_updater import EmbeddingsRequestEnum
 from frigate.comms.inter_process import InterProcessRequestor
+from frigate.comms.review_updater import FastTriageDataPublisher
 from frigate.config import FrigateConfig
 from frigate.config.camera import CameraConfig
 from frigate.config.camera.review import (
@@ -31,6 +37,11 @@ from frigate.const import (
     CLIPS_DIR,
     STREAM_TYPE_MAIN,
     UPDATE_REVIEW_DESCRIPTION,
+    UPDATE_REVIEW_FAST_TRIAGE,
+)
+from frigate.data_processing.post.task_executor import (
+    BoundedDescriptionExecutor,
+    DaemonTaskExecutor,
 )
 from frigate.data_processing.types import PostProcessDataEnum
 from frigate.genai import GenAIClient
@@ -43,6 +54,14 @@ from frigate.util.recording_coverage import recording_overlap
 
 from ..post.api import PostProcessorApi
 from ..types import DataProcessorMetrics
+from .fast_triage import (
+    FAST_TRIAGE_FRAME_POLL,
+    FAST_TRIAGE_FRAME_WAIT,
+    FAST_TRIAGE_MAX_FRAMES,
+    FAST_TRIAGE_MIN_FRAMES,
+    list_recent_preview_frames,
+    should_start_fast_triage,
+)
 from .review_annotations import build_frame_captions, describe_classification_change
 
 logger = logging.getLogger(__name__)
@@ -52,6 +71,25 @@ MIN_RECORDING_DURATION = 10
 MAX_IMAGE_TOKENS = 24000
 MAX_FRAMES_PER_SECOND = 1
 MAX_ANNOTATED_FRAMES = 28
+DESCRIPTION_MAX_IMAGE_HEIGHT = 320
+DESCRIPTION_JPEG_QUALITY = 85
+
+
+def _limit_image_height(
+    image: MatLike, max_height: int = DESCRIPTION_MAX_IMAGE_HEIGHT
+) -> MatLike:
+    """Downscale an image when it exceeds the description height bound."""
+    height, width = image.shape[:2]
+
+    if height <= max_height:
+        return image
+
+    scale = max_height / height
+    return cv2.resize(
+        image,
+        (max(1, int(width * scale)), max_height),
+        interpolation=cv2.INTER_AREA,
+    )
 
 
 class ReviewDescriptionProcessor(PostProcessorApi):
@@ -73,12 +111,32 @@ class ReviewDescriptionProcessor(PostProcessorApi):
         # one review's ffmpeg extraction at a time, as on the maintainer loop
         self._frame_extraction_lock = threading.Lock()
 
+        # early behavior triage state
+        self._fast_triage_lock = threading.Lock()
+        self._fast_triage_inflight: dict[str, tuple[str, int]] = {}
+        self._fast_triage_attempts: dict[str, int] = {}
+        self._fast_triage_scheduled: dict[str, threading.Timer] = {}
+        self._fast_triage_review_data: dict[str, dict[str, Any]] = {}
+        self._fast_triage_stopped: set[str] = set()
+        self._fast_triage_last_start: dict[str, float] = {}
+        self._fast_triage_tokens: dict[str, int] = {}
+        self._fast_triage_sequence = 0
+        self._fast_triage_shutdown = False
+        self._fast_triage_executor = DaemonTaskExecutor("fast_triage", max_workers=2)
+        self.fast_triage_publisher = FastTriageDataPublisher()
+        self._description_executor = BoundedDescriptionExecutor(
+            "review_description",
+            max_workers=1,
+            max_pending=8,
+        )
+        self._description_shutdown = False
+
     def calculate_frame_count(
         self,
         camera: str,
         duration: float,
         image_source: ImageSourceEnum = ImageSourceEnum.preview,
-        height: int = 480,
+        height: int = DESCRIPTION_MAX_IMAGE_HEIGHT,
         frame_mode: ReviewFrameModeEnum = ReviewFrameModeEnum.frames,
     ) -> int:
         """Calculate optimal number of frames based on event duration, context size,
@@ -154,13 +212,15 @@ class ReviewDescriptionProcessor(PostProcessorApi):
         if data_type != PostProcessDataEnum.review:
             return
 
-        if self.genai_manager.description_client is None:
-            return
-
         camera = data["after"]["camera"]
         camera_config = self.config.cameras.get(camera)
 
         if camera_config is None:
+            return
+
+        self._maybe_start_fast_triage(data, camera_config)
+
+        if self.genai_manager.description_client is None:
             return
 
         if not camera_config.review.genai.enabled:
@@ -184,16 +244,568 @@ class ReviewDescriptionProcessor(PostProcessorApi):
             ):
                 return
 
-            threading.Thread(
-                target=self._describe_finished_review,
-                name=f"review_description_{id}",
-                daemon=True,
-                args=(
+            self._description_executor.submit(
+                str(id),
+                partial(
+                    self._describe_finished_review,
                     camera_config,
                     final_data,
                     camera_config.review.genai.image_source,
                 ),
-            ).start()
+            )
+
+    def _maybe_start_fast_triage(
+        self, data: dict[str, Any], camera_config: CameraConfig
+    ) -> None:
+        """Observe review updates and schedule fast triage attempts."""
+        if self._fast_triage_is_shutdown():
+            return
+
+        fast_config = camera_config.review.genai.fast_triage
+        review_data = data.get("after") or {}
+        review_id = review_data.get("id")
+
+        if not review_id:
+            return
+
+        if data.get("type") == "end":
+            self._stop_fast_triage(review_id)
+            return
+
+        if not fast_config.enabled:
+            with self._fast_triage_lock:
+                has_state = (
+                    review_id in self._fast_triage_attempts
+                    or review_id in self._fast_triage_scheduled
+                )
+
+            if has_state:
+                self._stop_fast_triage(review_id)
+
+            return
+
+        if data.get("type") not in ("new", "update"):
+            return
+
+        camera = review_data.get("camera")
+
+        if not camera:
+            return
+
+        with self._fast_triage_lock:
+            if review_id not in self._fast_triage_stopped:
+                self._fast_triage_review_data[review_id] = review_data
+
+            attempts = self._fast_triage_attempts.get(review_id, 0)
+
+            if (
+                review_id in self._fast_triage_stopped
+                or attempts >= fast_config.max_attempts
+                or review_id in self._fast_triage_scheduled
+            ):
+                return
+
+        if not should_start_fast_triage(
+            review_data.get("data") or {}, fast_config.required_zones
+        ):
+            return
+
+        with self._fast_triage_lock:
+            if (
+                review_id in self._fast_triage_stopped
+                or review_id in self._fast_triage_scheduled
+            ):
+                return
+
+            if camera in self._fast_triage_inflight:
+                if self._fast_triage_inflight[camera][0] == review_id:
+                    return
+
+                self._schedule_fast_triage_locked(review_id, FAST_TRIAGE_FRAME_POLL)
+                return
+
+            last_start = self._fast_triage_last_start.get(camera)
+
+            if last_start is not None:
+                delay = fast_config.cooldown - (time.monotonic() - last_start)
+
+                if delay > 0:
+                    self._schedule_fast_triage_locked(review_id, delay)
+                    return
+
+            self._start_fast_triage_attempt_locked(
+                review_id, camera_config, review_data, time.monotonic()
+            )
+
+    def _start_fast_triage_attempt_locked(
+        self,
+        review_id: str,
+        camera_config: CameraConfig,
+        review_data: dict[str, Any],
+        started: float,
+    ) -> None:
+        """Start one fast triage attempt. Caller must hold the state lock."""
+        if self._fast_triage_shutdown:
+            return
+
+        camera = review_data["camera"]
+        self._fast_triage_attempts[review_id] = (
+            self._fast_triage_attempts.get(review_id, 0) + 1
+        )
+        self._fast_triage_last_start[camera] = started
+        self._fast_triage_sequence += 1
+        token = self._fast_triage_sequence
+        self._fast_triage_inflight[camera] = (review_id, token)
+        self._fast_triage_tokens[review_id] = token
+
+        threading.Thread(
+            target=self._run_fast_triage,
+            name=f"fast_triage_{review_id}",
+            daemon=True,
+            args=(camera_config, review_data, token, started),
+        ).start()
+
+    def _schedule_fast_triage(self, review_id: str, delay: float) -> None:
+        with self._fast_triage_lock:
+            self._schedule_fast_triage_locked(review_id, delay)
+
+    def _schedule_fast_triage_locked(self, review_id: str, delay: float) -> None:
+        if self._fast_triage_shutdown:
+            return
+
+        if (
+            review_id in self._fast_triage_stopped
+            or review_id in self._fast_triage_scheduled
+        ):
+            return
+
+        timer = threading.Timer(
+            max(delay, 0.0), self._on_fast_triage_timer, args=(review_id,)
+        )
+        timer.daemon = True
+        self._fast_triage_scheduled[review_id] = timer
+        timer.start()
+
+    def _on_fast_triage_timer(self, review_id: str) -> None:
+        with self._fast_triage_lock:
+            self._fast_triage_scheduled.pop(review_id, None)
+
+            if self._fast_triage_shutdown or review_id in self._fast_triage_stopped:
+                return
+
+            review_data = self._fast_triage_review_data.get(review_id)
+            attempts = self._fast_triage_attempts.get(review_id, 0)
+
+        if review_data is None:
+            return
+
+        camera = review_data.get("camera")
+
+        if not isinstance(camera, str):
+            self._stop_fast_triage(review_id)
+            return
+
+        camera_config = self.config.cameras.get(camera)
+
+        if camera_config is None:
+            self._stop_fast_triage(review_id)
+            return
+
+        fast_config = camera_config.review.genai.fast_triage
+
+        if not fast_config.enabled or attempts >= fast_config.max_attempts:
+            self._stop_fast_triage(review_id)
+            return
+
+        if not should_start_fast_triage(
+            review_data.get("data") or {}, fast_config.required_zones
+        ):
+            return
+
+        with self._fast_triage_lock:
+            if (
+                review_id in self._fast_triage_stopped
+                or review_id in self._fast_triage_scheduled
+            ):
+                return
+
+            if camera in self._fast_triage_inflight:
+                if self._fast_triage_inflight[camera][0] == review_id:
+                    return
+
+                self._schedule_fast_triage_locked(review_id, FAST_TRIAGE_FRAME_POLL)
+                return
+
+            last_start = self._fast_triage_last_start.get(camera)
+
+            if last_start is not None:
+                delay = max(fast_config.retry_interval, fast_config.cooldown) - (
+                    time.monotonic() - last_start
+                )
+
+                if delay > 0:
+                    self._schedule_fast_triage_locked(review_id, delay)
+                    return
+
+            self._start_fast_triage_attempt_locked(
+                review_id, camera_config, review_data, time.monotonic()
+            )
+
+    def _stop_fast_triage(self, review_id: str) -> None:
+        """Stop scheduling attempts for a review, allowing an active worker to finish."""
+        with self._fast_triage_lock:
+            self._fast_triage_stopped.add(review_id)
+            timer = self._fast_triage_scheduled.pop(review_id, None)
+
+            if timer is not None:
+                timer.cancel()
+
+            has_inflight = any(
+                entry_review == review_id
+                for entry_review, _ in self._fast_triage_inflight.values()
+            )
+
+            if not has_inflight:
+                self._fast_triage_tokens.pop(review_id, None)
+
+            self._fast_triage_attempts.pop(review_id, None)
+            self._fast_triage_review_data.pop(review_id, None)
+
+    def _run_fast_triage(
+        self,
+        camera_config: CameraConfig,
+        review_data: dict[str, Any],
+        token: int,
+        started: float,
+    ) -> None:
+        """Coordinate frame collection and the bounded model request."""
+        camera = camera_config.name
+        assert camera is not None
+        review_id = review_data["id"]
+        fast_config = camera_config.review.genai.fast_triage
+        deadline = started + fast_config.total_budget
+        client = self.genai_manager.description_client
+        paths: list[tuple[str, float]] = []
+
+        if self._fast_triage_is_shutdown():
+            self._release_fast_triage(camera, review_id, token)
+            return
+
+        if client is None:
+            self._finish_fast_triage(
+                review_id,
+                camera,
+                token,
+                "unavailable",
+                0,
+                started,
+                reason="no_descriptions_model",
+            )
+            self._release_fast_triage(camera, review_id, token)
+            return
+
+        while True:
+            if self._fast_triage_is_shutdown():
+                self._release_fast_triage(camera, review_id, token)
+                return
+
+            paths = list_recent_preview_frames(
+                camera,
+                float(review_data["start_time"]),
+                FAST_TRIAGE_MAX_FRAMES,
+            )
+
+            if len(paths) >= FAST_TRIAGE_MIN_FRAMES:
+                break
+
+            if time.monotonic() >= started + FAST_TRIAGE_FRAME_WAIT:
+                break
+
+            time.sleep(FAST_TRIAGE_FRAME_POLL)
+
+        if len(paths) < FAST_TRIAGE_MIN_FRAMES:
+            self._finish_fast_triage(
+                review_id,
+                camera,
+                token,
+                "skipped",
+                len(paths),
+                started,
+                reason="insufficient_frames",
+            )
+            self._release_fast_triage(camera, review_id, token)
+            return
+
+        frames = self._load_fast_triage_frames(
+            paths,
+            review_id,
+            camera_config.review.genai.debug_save_thumbnails,
+        )
+
+        if len(frames) < FAST_TRIAGE_MIN_FRAMES:
+            self._finish_fast_triage(
+                review_id,
+                camera,
+                token,
+                "skipped",
+                len(frames),
+                started,
+                reason="insufficient_frames",
+            )
+            self._release_fast_triage(camera, review_id, token)
+            return
+
+        remaining = min(fast_config.model_timeout, deadline - time.monotonic())
+
+        if remaining <= 0:
+            self._finish_fast_triage(
+                review_id,
+                camera,
+                token,
+                "timeout",
+                len(frames),
+                started,
+                reason="deadline_exceeded",
+            )
+            self._release_fast_triage(camera, review_id, token)
+            return
+
+        if self._fast_triage_is_shutdown():
+            self._release_fast_triage(camera, review_id, token)
+            return
+
+        future = self._fast_triage_executor.submit(
+            client.generate_fast_behavior_triage,
+            review_data,
+            [frame for frame, _ in frames],
+            [timestamp for _, timestamp in frames],
+            camera_config.review.genai.preferred_language,
+            remaining,
+            camera_config.review.genai.debug_save_thumbnails,
+        )
+        future.add_done_callback(
+            lambda _: self._release_fast_triage(camera, review_id, token)
+        )
+
+        try:
+            output = future.result(timeout=remaining)
+        except FutureTimeoutError:
+            # The provider may not be cancellable. Keep the camera in-flight
+            # until the worker really exits so a second request cannot start.
+            self._finish_fast_triage(
+                review_id,
+                camera,
+                token,
+                "timeout",
+                len(frames),
+                started,
+                reason="deadline_exceeded",
+            )
+            return
+        except (CancelledError, RuntimeError):
+            if self._fast_triage_is_shutdown():
+                self._release_fast_triage(camera, review_id, token)
+                return
+
+            logger.exception("Fast behavior triage failed for review %s", review_id)
+            self._finish_fast_triage(
+                review_id,
+                camera,
+                token,
+                "failed",
+                len(frames),
+                started,
+                reason="model_error",
+            )
+            self._release_fast_triage(camera, review_id, token)
+            return
+        except Exception:
+            if self._fast_triage_is_shutdown():
+                self._release_fast_triage(camera, review_id, token)
+                return
+
+            logger.exception("Fast behavior triage failed for review %s", review_id)
+            self._finish_fast_triage(
+                review_id,
+                camera,
+                token,
+                "failed",
+                len(frames),
+                started,
+                reason="model_error",
+            )
+            self._release_fast_triage(camera, review_id, token)
+            return
+
+        if self._fast_triage_is_shutdown():
+            self._release_fast_triage(camera, review_id, token)
+            return
+
+        if time.monotonic() > deadline:
+            self._finish_fast_triage(
+                review_id,
+                camera,
+                token,
+                "timeout",
+                len(frames),
+                started,
+                reason="deadline_exceeded",
+            )
+            self._release_fast_triage(camera, review_id, token)
+            return
+
+        if output is None:
+            self._finish_fast_triage(
+                review_id,
+                camera,
+                token,
+                "failed",
+                len(frames),
+                started,
+                reason="invalid_response",
+            )
+            self._release_fast_triage(camera, review_id, token)
+            return
+
+        behaviors = output.model_dump(exclude={"summary"})
+        needs_review = any(finding["detected"] for finding in behaviors.values())
+        self._finish_fast_triage(
+            review_id,
+            camera,
+            token,
+            "success",
+            len(frames),
+            started,
+            behaviors=behaviors,
+            needs_review=needs_review,
+            summary=output.summary,
+        )
+        self._release_fast_triage(camera, review_id, token)
+
+    def _load_fast_triage_frames(
+        self,
+        paths: list[tuple[str, float]],
+        review_id: str,
+        save_debug: bool,
+    ) -> list[tuple[bytes, float]]:
+        """Read and encode selected preview frames as JPEG bytes."""
+        frames: list[tuple[bytes, float]] = []
+
+        for idx, (thumb_path, timestamp) in enumerate(paths):
+            thumb_data: MatLike | None = cv2.imread(thumb_path)
+
+            if thumb_data is None:
+                logger.warning(
+                    "Could not read fast triage preview frame at %s, skipping",
+                    thumb_path,
+                )
+                continue
+
+            ret, jpg = cv2.imencode(
+                ".jpg",
+                _limit_image_height(thumb_data),
+                [int(cv2.IMWRITE_JPEG_QUALITY), DESCRIPTION_JPEG_QUALITY],
+            )
+
+            if not ret:
+                continue
+
+            frames.append((jpg.tobytes(), timestamp))
+
+            if save_debug:
+                Path(os.path.join(CLIPS_DIR, "genai-requests", review_id)).mkdir(
+                    parents=True, exist_ok=True
+                )
+                shutil.copy(
+                    thumb_path,
+                    os.path.join(CLIPS_DIR, f"genai-requests/{review_id}/{idx}.webp"),
+                )
+
+        return frames
+
+    def _finish_fast_triage(
+        self,
+        review_id: str,
+        camera: str,
+        token: int,
+        status: str,
+        frame_count: int,
+        started: float,
+        behaviors: dict[str, Any] | None = None,
+        needs_review: bool = False,
+        summary: str | None = None,
+        reason: str | None = None,
+    ) -> None:
+        """Validate the current request and publish its final result."""
+        with self._fast_triage_lock:
+            if self._fast_triage_tokens.get(review_id) != token:
+                return
+
+            self._fast_triage_tokens.pop(review_id, None)
+            stopped = review_id in self._fast_triage_stopped
+            attempts = self._fast_triage_attempts.get(review_id, 0)
+
+        result: dict[str, Any] = {
+            "status": status,
+            "source": "preview",
+            "generated_at": time.time(),
+            "elapsed_ms": int((time.monotonic() - started) * 1000),
+            "frames": frame_count,
+            "needs_review": needs_review,
+            "summary": summary,
+            "reason": reason,
+        }
+
+        if behaviors is not None:
+            result["behaviors"] = behaviors
+
+        payload = {
+            "id": review_id,
+            "camera": camera,
+            "fast_triage": result,
+        }
+        self.requestor.send_data(UPDATE_REVIEW_FAST_TRIAGE, payload)
+        self.fast_triage_publisher.publish(
+            {
+                "review_id": review_id,
+                "camera": camera,
+                "fast_triage": result,
+            }
+        )
+
+        if stopped or needs_review or status == "unavailable":
+            self._stop_fast_triage(review_id)
+            return
+
+        camera_config = self.config.cameras.get(camera)
+
+        if camera_config is None:
+            self._stop_fast_triage(review_id)
+            return
+
+        fast_config = camera_config.review.genai.fast_triage
+
+        if not fast_config.enabled or attempts >= fast_config.max_attempts:
+            self._stop_fast_triage(review_id)
+            return
+
+        with self._fast_triage_lock:
+            last_start = self._fast_triage_last_start.get(camera, time.monotonic())
+
+        delay = max(fast_config.retry_interval, fast_config.cooldown) - (
+            time.monotonic() - last_start
+        )
+        self._schedule_fast_triage(review_id, max(delay, 0.0))
+
+    def _release_fast_triage(self, camera: str, review_id: str, token: int) -> None:
+        """Release a camera once no worker can still be using it."""
+        with self._fast_triage_lock:
+            if self._fast_triage_inflight.get(camera) == (review_id, token):
+                self._fast_triage_inflight.pop(camera, None)
+
+    def _fast_triage_is_shutdown(self) -> bool:
+        with self._fast_triage_lock:
+            return self._fast_triage_shutdown
 
     def _describe_finished_review(
         self,
@@ -222,7 +834,7 @@ class ReviewDescriptionProcessor(PostProcessorApi):
                     camera,
                     final_data["start_time"] - buffer_extension,
                     final_data["end_time"] + buffer_extension,
-                    height=480,  # Use 480p for good balance between quality and token usage
+                    height=DESCRIPTION_MAX_IMAGE_HEIGHT,
                     frame_mode=genai_config.frame_mode,
                 )
 
@@ -257,13 +869,11 @@ class ReviewDescriptionProcessor(PostProcessorApi):
             logger.debug("Found GenAI Review description request for %s", review_id)
 
             # frame extraction shells out to ffmpeg once per frame, so run the
-            # whole thing off the maintainer loop and answer the caller now
-            threading.Thread(
-                target=self.regenerate_description,
-                name=f"regenerate_review_description_{review_id}",
-                daemon=True,
-                args=(review_id,),
-            ).start()
+            # whole thing on the review description executor and answer now
+            self._description_executor.submit(
+                str(review_id),
+                partial(self.regenerate_description, review_id),
+            )
             return "started"
         elif topic == EmbeddingsRequestEnum.summarize_review.value:
             start_ts = request_data["start_ts"]
@@ -461,7 +1071,20 @@ class ReviewDescriptionProcessor(PostProcessorApi):
         frames: list[tuple[bytes, float]],
         named_objects: list[tuple[str, str]] | None = None,
     ) -> None:
-        """Kick off description generation for a review item in the background."""
+        """Run description generation for a review item on the current worker.
+
+        Callers run this from the review description executor so frame data stays
+        local to the worker instead of being queued as a separate job.
+        """
+        client = self.genai_manager.description_client
+
+        if client is None:
+            logger.debug(
+                "Skipping review description for %s: no GenAI client",
+                final_data["id"],
+            )
+            return
+
         thumbs = [frame for frame, _ in frames]
         captions: list[str] = []
 
@@ -482,22 +1105,19 @@ class ReviewDescriptionProcessor(PostProcessorApi):
                 )
 
         self.review_desc_dps.update()
-        threading.Thread(
-            target=run_analysis,
-            args=(
-                self.requestor,
-                self.genai_manager.description_client,
-                self.review_desc_speed,
-                camera_config,
-                final_data,
-                thumbs,
-                captions,
-                camera_config.review.genai,
-                sorted(self.config.all_labels),
-                self.config.all_attributes,
-                named_objects,
-            ),
-        ).start()
+        run_analysis(
+            self.requestor,
+            client,
+            self.review_desc_speed,
+            camera_config,
+            final_data,
+            thumbs,
+            captions,
+            camera_config.review.genai,
+            sorted(self.config.all_labels),
+            self.config.all_attributes,
+            named_objects,
+        )
 
     def save_debug_recording_frames(
         self, review_id: str, frames: list[tuple[bytes, float]]
@@ -584,7 +1204,7 @@ class ReviewDescriptionProcessor(PostProcessorApi):
         camera: str,
         start_time: float,
         end_time: float,
-        height: int = 480,
+        height: int = DESCRIPTION_MAX_IMAGE_HEIGHT,
         frame_mode: ReviewFrameModeEnum = ReviewFrameModeEnum.frames,
     ) -> list[tuple[bytes, float]]:
         """Get frames from recordings paired with the time each was captured."""
@@ -692,7 +1312,9 @@ class ReviewDescriptionProcessor(PostProcessorApi):
                 continue
 
             ret, jpg = cv2.imencode(
-                ".jpg", thumb_data, [int(cv2.IMWRITE_JPEG_QUALITY), 100]
+                ".jpg",
+                _limit_image_height(thumb_data),
+                [int(cv2.IMWRITE_JPEG_QUALITY), DESCRIPTION_JPEG_QUALITY],
             )
             if ret:
                 thumbs.append((jpg.tobytes(), timestamp))
@@ -707,6 +1329,30 @@ class ReviewDescriptionProcessor(PostProcessorApi):
                 )
 
         return thumbs
+
+    def shutdown(self) -> None:
+        """Stop review work, cancel fast triage timers, and release executors."""
+        with self._fast_triage_lock:
+            if self._description_shutdown:
+                return
+
+            self._description_shutdown = True
+            self._fast_triage_shutdown = True
+            timers = list(self._fast_triage_scheduled.values())
+            self._fast_triage_scheduled.clear()
+
+        # Cancel callbacks outside the lock. A callback may still be waiting to
+        # acquire it, and the executor shutdown below may run done callbacks.
+        for timer in timers:
+            timer.cancel()
+
+        fast_triage_executor = getattr(self, "_fast_triage_executor", None)
+        if fast_triage_executor is not None:
+            fast_triage_executor.shutdown(wait=True, timeout=5)
+
+        executor = getattr(self, "_description_executor", None)
+        if executor is not None:
+            executor.shutdown(wait=True, timeout=5)
 
 
 def get_recording_buffer_extension(duration: float) -> float:

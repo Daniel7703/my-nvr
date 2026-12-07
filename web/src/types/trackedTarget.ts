@@ -1,5 +1,16 @@
 export type TrackedTargetKind = "face" | "plate";
 export type TrackedTargetMatchMode = "exact" | "fuzzy";
+export type TrackedTargetHostKind = "person" | "vehicle";
+export type TrackedTargetHostSource = "event" | "ondemand";
+
+export type TrackedTargetHost = {
+  event_id?: string | null;
+  label: string;
+  kind: TrackedTargetHostKind;
+  source: TrackedTargetHostSource;
+  box: [number, number, number, number];
+  approximate: boolean;
+};
 
 export type TrackedTargetCandidate = {
   kind: TrackedTargetKind;
@@ -13,6 +24,8 @@ export type TrackedTargetCandidate = {
   crop_width: number;
   crop_height: number;
   crop?: string | null;
+  host?: TrackedTargetHost | null;
+  verification?: string | null;
 };
 
 export type TrackedTargetCandidateFrame = {
@@ -23,6 +36,13 @@ export type TrackedTargetCandidateFrame = {
   score: number;
   candidates: TrackedTargetCandidate[];
   error?: string;
+  hosts?: TrackedTargetHost[];
+  host_sources?: Partial<Record<TrackedTargetKind, TrackedTargetHostSource>>;
+  host_errors?: Partial<Record<TrackedTargetKind, string>>;
+  no_host_types?: TrackedTargetKind[];
+  hosts_truncated?: boolean;
+  hosts_skipped?: number;
+  detection_errors?: Partial<Record<TrackedTargetKind, string>>;
 };
 
 export type TrackedTargetCandidatesResponse = {
@@ -33,6 +53,7 @@ export type TrackedTargetCandidatesResponse = {
   stream_type: string;
   types: TrackedTargetKind[];
   unavailable_types: TrackedTargetKind[];
+  no_host_types?: TrackedTargetKind[];
   frames: TrackedTargetCandidateFrame[];
 };
 

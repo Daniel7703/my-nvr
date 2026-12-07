@@ -442,10 +442,11 @@ class TestConfigSetWildcardPropagation(BaseTestHttp):
     def test_global_lpr_save_fans_out_resolved_camera_configs(self, mock_find_config):
         """A global LPR save must also publish the per-camera values.
 
-        LPR enabled and enhancement are folded into each camera at parse time,
-        and camera workers read the camera copies. Sending only the global
-        object leaves those workers on the old enable state until restart, so
-        the settings page and the camera LPR page disagree.
+        LPR tuning fields are folded into each camera at parse time, and camera
+        workers read the camera copies. Sending only the global object leaves
+        those workers on the old values until restart, so the settings page and
+        the camera LPR page disagree. Enabled is an explicit per-camera opt-in
+        and is never inherited from the global switch.
         """
         self.minimal_config["lpr"] = {"enabled": False}
         self.minimal_config["cameras"]["back_yard"]["lpr"] = {"enabled": False}
@@ -459,7 +460,7 @@ class TestConfigSetWildcardPropagation(BaseTestHttp):
                 resp = client.put(
                     "/config/set",
                     json={
-                        "config_data": {"lpr": {"enabled": True}},
+                        "config_data": {"lpr": {"enabled": True, "enhancement": 3}},
                         "update_topic": "config/lpr",
                         "requires_restart": 0,
                     },
@@ -471,6 +472,7 @@ class TestConfigSetWildcardPropagation(BaseTestHttp):
                 topic, settings = mock_publisher.publisher.publish.call_args[0]
                 self.assertEqual(topic, "config/lpr")
                 self.assertTrue(settings.enabled)
+                self.assertEqual(settings.enhancement, 3)
 
                 published = {
                     call[0][0].camera: call[0][1]
@@ -481,8 +483,12 @@ class TestConfigSetWildcardPropagation(BaseTestHttp):
                 for call in mock_publisher.publish_update.call_args_list:
                     self.assertEqual(call[0][0].update_type, CameraConfigUpdateEnum.lpr)
 
-                self.assertTrue(published["front_door"].enabled)
+                # No camera opted in, so the global switch must not enable them.
+                self.assertFalse(published["front_door"].enabled)
                 self.assertFalse(published["back_yard"].enabled)
+                # Tuning fields still propagate to the camera copies.
+                self.assertEqual(published["front_door"].enhancement, 3)
+                self.assertEqual(published["back_yard"].enhancement, 3)
         finally:
             os.unlink(config_path)
 

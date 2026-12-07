@@ -8,6 +8,10 @@ from numpy import ndarray
 from frigate.detectors.detector_config import InputTensorEnum, ModelConfig
 from frigate.util.image import UntrackedSharedMemory
 
+ONDEMAND_CONNECTION_PREFIX = "ondemand-"
+
+SHARED_OUTPUT_SHAPE = (20, 6)
+
 
 def create_detection_input_shm(
     camera: str, models: list[ModelConfig]

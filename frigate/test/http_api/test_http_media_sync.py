@@ -11,6 +11,14 @@ class TestHttpMediaSync(BaseTestHttp):
 
     def setUp(self):
         super().setUp([])
+        # The default detector model reads /labelmap.txt, which only exists in
+        # the container image; these tests never touch detection.
+        labels = patch(
+            "frigate.detectors.detector_config.load_labels",
+            return_value={0: "person"},
+        )
+        labels.start()
+        self.addCleanup(labels.stop)
         self.app = super().create_app()
         clear_current_job("media_sync")
 
@@ -44,7 +52,12 @@ class TestHttpMediaSync(BaseTestHttp):
                     "dry_run": False,
                     "force": False,
                     "verbose": False,
-                    "media_types": ["event_snapshots", "event_thumbnails"],
+                    "media_types": [
+                        "event_snapshots",
+                        "event_thumbnails",
+                        "events",
+                        "face_attempts",
+                    ],
                 },
             )
 
@@ -57,7 +70,12 @@ class TestHttpMediaSync(BaseTestHttp):
         assert job["id"] == job_id
         assert job["reset"] is True
         assert job["dry_run"] is False
-        assert job["media_types"] == ["event_snapshots", "event_thumbnails"]
+        assert job["media_types"] == [
+            "event_snapshots",
+            "event_thumbnails",
+            "events",
+            "face_attempts",
+        ]
 
     def test_reset_requires_admin_role(self):
         client = AuthTestClient(self.app)

@@ -84,6 +84,7 @@ test.describe("Camera wizard local video @medium @mobile", () => {
   }) => {
     const createBodies: unknown[] = [];
     let configSetCalls = 0;
+    let go2rtcStreamCalls = 0;
 
     await installLocalVideoRoutes(
       frigateApp.page,
@@ -91,7 +92,6 @@ test.describe("Camera wizard local video @medium @mobile", () => {
         success: true,
         name: "local_demo",
         path: "/media/frigate/demo.mp4",
-        preview_ready: true,
         restart_required: true,
         message: "Camera created. Restart Frigate to apply all changes.",
       },
@@ -99,6 +99,14 @@ test.describe("Camera wizard local video @medium @mobile", () => {
     );
     await frigateApp.page.route("**/api/config/set", (route) => {
       configSetCalls += 1;
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ success: true }),
+      });
+    });
+    await frigateApp.page.route("**/api/go2rtc/streams/local_demo", (route) => {
+      go2rtcStreamCalls += 1;
       return route.fulfill({
         status: 200,
         contentType: "application/json",
@@ -136,33 +144,11 @@ test.describe("Camera wizard local video @medium @mobile", () => {
       path: "/media/frigate/demo.mp4",
     });
     expect(configSetCalls).toBe(0);
+    expect(go2rtcStreamCalls).toBe(0);
     await expect(frigateApp.page.getByText(/created/i)).toBeVisible();
-  });
-
-  test("warns when the camera is saved but preview is not ready", async ({
-    frigateApp,
-  }) => {
-    await installLocalVideoRoutes(frigateApp.page, {
-      success: true,
-      name: "local_demo",
-      path: "/media/frigate/demo.mp4",
-      preview_ready: false,
-      restart_required: true,
-      message: "Camera created. Restart Frigate to apply all changes.",
-      warning:
-        "The camera was saved, but live preview is not ready yet. Restart Frigate to finish applying the change.",
-    });
-
-    const dialog = await openWizard(frigateApp.page);
-    await dialog.getByPlaceholder(/front_door/i).fill("local_demo");
-    await dialog.getByRole("radio", { name: /Local video/i }).click();
-    await dialog.getByTestId("local-video-file-demo.mp4").click();
-    await dialog.getByRole("button", { name: /^Continue$/i }).click();
-    await dialog.getByRole("button", { name: /Save New Camera/i }).click();
-
     await expect(
       frigateApp.page.getByText(/live preview is not ready/i),
-    ).toBeVisible();
+    ).toHaveCount(0);
   });
 
   test("keeps the wizard open when creation fails", async ({ frigateApp }) => {
@@ -221,7 +207,6 @@ test.describe("Camera wizard local video @medium @mobile", () => {
       success: true,
       name: "local_demo",
       path: "/media/frigate/demo.mp4",
-      preview_ready: true,
       restart_required: true,
       message: "Camera created. Restart Frigate to apply all changes.",
     });

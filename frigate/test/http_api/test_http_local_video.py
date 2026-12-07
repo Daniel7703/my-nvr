@@ -10,7 +10,6 @@ from unittest.mock import patch
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
-from frigate.api.local_video import LocalVideoGo2rtcSource
 from frigate.test.http_api.base_http_test import AuthTestClient, BaseTestHttp
 
 
@@ -171,11 +170,6 @@ class TestHttpLocalVideo(BaseTestHttp):
 
     def test_create_succeeds_for_admin(self):
         metadata = {"video": {"width": 1280, "height": 720, "fps": 5.0}}
-        source = LocalVideoGo2rtcSource(
-            f"ffmpeg:{self.media_root / 'demo.mp4'}",
-            None,
-            False,
-        )
 
         with (
             patch(
@@ -185,64 +179,12 @@ class TestHttpLocalVideo(BaseTestHttp):
             patch(
                 "frigate.api.local_video.probe_local_video",
                 return_value=metadata,
-            ),
-            patch(
-                "frigate.api.local_video.prepare_go2rtc_source",
-                return_value=source,
-            ),
-            patch(
-                "frigate.api.local_video.apply_config_set",
-                return_value=JSONResponse(status_code=200, content={"success": True}),
-            ),
-            patch(
-                "frigate.api.camera.go2rtc_add_stream",
-                return_value=JSONResponse(status_code=200, content={"success": True}),
-            ),
-        ):
-            with AuthTestClient(self.app) as client:
-                response = client.post(
-                    "/local_videos/cameras",
-                    json={
-                        "name": "local_demo",
-                        "path": str(self.media_root / "demo.mp4"),
-                    },
-                )
-
-        self.assertEqual(response.status_code, 200)
-        payload = response.json()
-        self.assertTrue(payload["success"])
-        self.assertTrue(payload["preview_ready"])
-        self.assertTrue(payload["restart_required"])
-
-    def test_create_reports_preview_warning_when_go2rtc_fails(self):
-        metadata = {"video": {"width": 1280, "height": 720, "fps": 5.0}}
-        source = LocalVideoGo2rtcSource(
-            f"ffmpeg:{self.media_root / 'demo.mp4'}",
-            None,
-            False,
-        )
-
-        with (
-            patch(
-                "frigate.api.local_video.validate_local_video_path",
-                return_value=(self.media_root / "demo.mp4").resolve(),
-            ),
-            patch(
-                "frigate.api.local_video.probe_local_video",
-                return_value=metadata,
-            ),
-            patch(
-                "frigate.api.local_video.prepare_go2rtc_source",
-                return_value=source,
             ),
             patch(
                 "frigate.api.local_video.apply_config_set",
                 return_value=JSONResponse(status_code=200, content={"success": True}),
             ) as apply_config,
-            patch(
-                "frigate.api.camera.go2rtc_add_stream",
-                return_value=JSONResponse(status_code=500, content={"success": False}),
-            ),
+            patch("frigate.api.camera.go2rtc_add_stream") as go2rtc_add_stream,
         ):
             with AuthTestClient(self.app) as client:
                 response = client.post(
@@ -256,13 +198,15 @@ class TestHttpLocalVideo(BaseTestHttp):
         self.assertEqual(response.status_code, 200)
         payload = response.json()
         self.assertTrue(payload["success"])
-        self.assertFalse(payload["preview_ready"])
+        self.assertNotIn("preview_ready", payload)
+        self.assertNotIn("warning", payload)
         self.assertTrue(payload["restart_required"])
-        self.assertIn("live preview is not ready", payload["warning"])
+        go2rtc_add_stream.assert_not_called()
         apply_config.assert_called_once()
-        config_body = apply_config.call_args.args[1]
-        self.assertIn("local_demo", config_body.config_data["cameras"])
-        self.assertIn("local_demo", config_body.config_data["go2rtc"]["streams"])
+        config_data = apply_config.call_args.args[1].config_data
+        self.assertEqual(set(config_data), {"cameras"})
+        self.assertNotIn("go2rtc", config_data)
+        self.assertIn("local_demo", config_data["cameras"])
 
 
 if __name__ == "__main__":

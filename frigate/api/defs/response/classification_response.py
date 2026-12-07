@@ -81,3 +81,22 @@ class LicensePlateRecognitionResponse(BaseModel):
     message: str | None = Field(
         default=None, description="Error message when recognition fails"
     )
+    reason: str | None = Field(
+        default=None,
+        description="Machine readable rejection reason when recognition fails",
+    )
+    verification: str | None = Field(
+        default=None,
+        description="Verification status of the accepted manual plate",
+    )
+    area: int | None = Field(
+        default=None,
+        description="Plate area in detect pixels when source size is known",
+    )
+    min_area: int | None = Field(
+        default=None, description="Configured minimum plate area for the camera"
+    )
+    area_approximate: bool = Field(
+        default=False,
+        description="Whether the area is approximate because source dimensions were not provided",
+    )

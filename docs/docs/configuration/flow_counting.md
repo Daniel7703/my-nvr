@@ -110,7 +110,7 @@ A flow count is a count of **tracked objects crossing a line**, not a count of u
 - **Detected labels only**: objects that the detector does not find are never counted. Make sure the labels on the line are tracked for that camera.
 - **Cooldown trade-off**: a short cooldown follows genuine back-and-forth movement more closely but can count jitter; a long cooldown is cleaner but can miss a real return crossing.
 
-For qualitative context around the same scene, pair flow counting with an activity scene such as `plaza` or `road_traffic` in [GenAI review](/configuration/genai/review_summaries).
+For qualitative context around the same scene, pair flow counting with an activity scene such as `plaza` or `road_traffic` in [GenAI review](/configuration/genai/genai_review).
 
 ## Retention
 

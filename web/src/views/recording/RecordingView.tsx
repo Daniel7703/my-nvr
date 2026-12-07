@@ -25,9 +25,9 @@ import { DEFAULT_DRAWER_FEATURES, ExportMode } from "@/types/filter";
 import { FrigateConfig } from "@/types/frigateConfig";
 import { Preview } from "@/types/preview";
 import {
-  TrackedTargetCandidate,
   TrackedTargetCandidateFrame,
   TrackedTargetCandidatesResponse,
+  TrackedTargetHost,
   TrackedTargetKind,
 } from "@/types/trackedTarget";
 import {
@@ -271,9 +271,6 @@ export function RecordingView({
   const [selectionFrame, setSelectionFrame] = useState<SelectionFrame | null>(
     null,
   );
-  const [selectionCandidates, setSelectionCandidates] = useState<
-    TrackedTargetCandidate[]
-  >([]);
   const [selectionLoading, setSelectionLoading] = useState(false);
   const [selectionError, setSelectionError] = useState<string | null>(null);
   const selectionImageRef = useRef<HTMLImageElement | null>(null);
@@ -283,6 +280,9 @@ export function RecordingView({
   const [captureFile, setCaptureFile] = useState<File | null>(null);
   const [capturePreview, setCapturePreview] = useState<string | null>(null);
   const [captureKind, setCaptureKind] = useState<TrackedTargetKind | null>(
+    null,
+  );
+  const [captureHost, setCaptureHost] = useState<TrackedTargetHost | null>(
     null,
   );
   const [captureQuality, setCaptureQuality] =
@@ -297,6 +297,11 @@ export function RecordingView({
     null,
   );
   const [framesInsufficient, setFramesInsufficient] = useState(false);
+  const [selectionUnavailableTypes, setSelectionUnavailableTypes] = useState<
+    TrackedTargetKind[]
+  >([]);
+  const activeSelectionFrame = selectionFrames[activeFrameIndex] ?? null;
+  const selectionCandidates = activeSelectionFrame?.candidates ?? [];
 
   const faceMinArea =
     config?.cameras[mainCamera ?? ""]?.face_recognition?.min_area ??
@@ -317,8 +322,9 @@ export function RecordingView({
 
     selectionImageRef.current = null;
     setSelectionFrame(null);
-    setSelectionCandidates([]);
     setSelectionFrames([]);
+    setSelectionUnavailableTypes([]);
+    setCaptureHost(null);
     setActiveFrameIndex(0);
     setSelectionPauseTime(null);
     setFramesInsufficient(false);
@@ -362,9 +368,10 @@ export function RecordingView({
 
     const requestId = selectionRequestRef.current + 1;
     selectionRequestRef.current = requestId;
-    setSelectionCandidates([]);
     setSelectionFrames([]);
+    setSelectionUnavailableTypes([]);
     setActiveFrameIndex(0);
+    setCaptureHost(null);
     setFramesInsufficient(false);
     setSelectionError(null);
     setSelectionLoading(true);
@@ -447,13 +454,11 @@ export function RecordingView({
 
       const data = response.data;
       const frames = data.frames ?? [];
-      const frame = frames[0];
-      const candidates = frame?.candidates ?? [];
       const unavailable = data.unavailable_types ?? [];
 
       setSelectionFrames(frames);
+      setSelectionUnavailableTypes(unavailable);
       setActiveFrameIndex(0);
-      setSelectionCandidates(candidates);
 
       const allFramesBelowGate =
         frames.length > 0 &&
@@ -479,10 +484,6 @@ export function RecordingView({
       if (allFramesBelowGate) {
         setSelectionError(
           t("capture.frames_insufficient", { ns: "views/trackedTargets" }),
-        );
-      } else if (candidates.length === 0 && unavailable.length > 0) {
-        setSelectionError(
-          t("capture.candidates_failed", { ns: "views/trackedTargets" }),
         );
       }
 
@@ -573,6 +574,7 @@ export function RecordingView({
 
       const candidate = selection.candidate;
       const kind = candidate?.kind ?? null;
+      setCaptureHost(candidate?.host ?? null);
       const box = expandSelectionBox(
         selection.box,
         kind ? selectionPadding(kind) : MANUAL_SELECTION_PADDING,
@@ -624,7 +626,6 @@ export function RecordingView({
 
       const requestId = selectionRequestRef.current;
       setActiveFrameIndex(index);
-      setSelectionCandidates(frame.candidates);
       setSelectionError(null);
       setSelectionLoading(true);
 
@@ -718,6 +719,7 @@ export function RecordingView({
       if (!open) {
         setCaptureFile(null);
         setCaptureKind(null);
+        setCaptureHost(null);
         setCaptureQuality(null);
         setCaptureFramesInsufficient(false);
         setCapturePreview((current) => {
@@ -1630,7 +1632,9 @@ export function RecordingView({
                     frameHeight={selectionFrame?.height ?? 0}
                     candidates={selectionCandidates}
                     frames={selectionFrames}
+                    activeFrame={activeSelectionFrame}
                     activeFrameIndex={activeFrameIndex}
+                    unavailableTypes={selectionUnavailableTypes}
                     anchorTime={selectionPauseTime ?? undefined}
                     loading={selectionLoading}
                     error={selectionError}
@@ -1653,6 +1657,9 @@ export function RecordingView({
                   framesInsufficient={captureFramesInsufficient}
                   faceMinArea={faceMinArea}
                   plateMinArea={plateMinArea}
+                  sourceWidth={selectionFrame?.width}
+                  sourceHeight={selectionFrame?.height}
+                  candidateHost={captureHost}
                   onCreated={() => setCaptureOpen(false)}
                 />
               </div>

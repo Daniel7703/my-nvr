@@ -238,14 +238,26 @@ class EmbeddingsContext:
         )
 
     def recognize_plate(
-        self, image_data: bytes, camera: str | None = None
+        self,
+        image_data: bytes,
+        camera: str | None = None,
+        source_width: int | None = None,
+        source_height: int | None = None,
     ) -> dict[str, Any]:
+        payload = {
+            "image": base64.b64encode(image_data).decode("ASCII"),
+            "camera": camera,
+        }
+
+        if source_width is not None:
+            payload["source_width"] = source_width
+
+        if source_height is not None:
+            payload["source_height"] = source_height
+
         return self.requestor.send_data(
             EmbeddingsRequestEnum.recognize_plate.value,
-            {
-                "image": base64.b64encode(image_data).decode("ASCII"),
-                "camera": camera,
-            },
+            payload,
         )
 
     def detect_targets(
@@ -262,18 +274,34 @@ class EmbeddingsContext:
             The detector response, or None when detection timed out, was busy,
             or the embeddings process is unavailable.
         """
-        payload = {
-            "types": types,
-            "frames": [
-                {
-                    "index": index,
-                    "frame_time": frame["frame_time"],
-                    "stream_type": frame.get("stream_type"),
-                    "image": base64.b64encode(frame["image"]).decode("ASCII"),
-                }
-                for index, frame in enumerate(frames)
-            ],
-        }
+        frame_payloads = []
+
+        for index, frame in enumerate(frames):
+            frame_payload = {
+                "index": index,
+                "frame_time": frame["frame_time"],
+                "stream_type": frame.get("stream_type"),
+                "image": base64.b64encode(frame["image"]).decode("ASCII"),
+            }
+
+            for key in (
+                "camera",
+                "source_width",
+                "source_height",
+                "detect_width",
+                "detect_height",
+                "hosts",
+                "host_sources",
+                "host_errors",
+                "no_host_types",
+                "hosts_truncated",
+            ):
+                if key in frame:
+                    frame_payload[key] = frame[key]
+
+            frame_payloads.append(frame_payload)
+
+        payload = {"types": types, "frames": frame_payloads}
         result = self.requestor.send_data(
             EmbeddingsRequestEnum.detect_targets.value,
             payload,

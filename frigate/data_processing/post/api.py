@@ -63,3 +63,12 @@ class PostProcessorApi(ABC):
             payload: The updated configuration object.
         """
         pass
+
+    def shutdown(self) -> None:
+        """Release resources held by the processor.
+
+        Called once when the embeddings maintainer exits. Processors that
+        own threads or executors should override this method. Default is a
+        no-op.
+        """
+        pass

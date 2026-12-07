@@ -11,6 +11,7 @@ from unittest.mock import patch
 from fastapi.responses import JSONResponse
 
 from frigate.api import local_video
+from frigate.config import FrigateConfig
 
 
 class TestLocalVideoPaths(unittest.TestCase):
@@ -241,7 +242,7 @@ class TestLocalVideoPaths(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertEqual(local_video.calculate_detect_fps(source), expected)
 
-    def test_builds_looping_camera_and_go2rtc_config(self):
+    def test_builds_looping_camera_config_without_go2rtc(self):
         path = self.create_video("demo.mp4")
         metadata = {
             "video": {
@@ -257,10 +258,10 @@ class TestLocalVideoPaths(unittest.TestCase):
             "local_demo",
             path,
             metadata,
-            "ffmpeg:/media/frigate/demo.mp4",
             friendly_name="Local Demo",
         )
 
+        self.assertEqual(set(config), {"cameras"})
         camera = config["cameras"]["local_demo"]
         self.assertTrue(camera["enabled"])
         self.assertEqual(camera["friendly_name"], "Local Demo")
@@ -276,156 +277,42 @@ class TestLocalVideoPaths(unittest.TestCase):
         )
         self.assertEqual(camera["detect"], {"width": 1280, "height": 720, "fps": 10})
         self.assertEqual(camera["live"]["streams"], {"Stream 1": "local_demo"})
-        self.assertEqual(
-            config["go2rtc"]["streams"],
-            {"local_demo": ["ffmpeg:/media/frigate/demo.mp4"]},
-        )
 
-    def test_uses_direct_go2rtc_source_for_safe_name(self):
+    def test_config_loads_without_matching_go2rtc_stream(self):
         path = self.create_video("demo.mp4")
-
-        source = local_video.prepare_go2rtc_source(path)
-
-        self.assertEqual(source.source, f"ffmpeg:{path}")
-        self.assertIsNone(source.alias_path)
-        self.assertFalse(source.created_alias)
-
-    def test_creates_deterministic_alias_for_unsafe_name(self):
-        path = self.create_video("my demo #1.mp4")
-
-        first = local_video.prepare_go2rtc_source(path)
-        second = local_video.prepare_go2rtc_source(path)
-
-        self.assertTrue(first.created_alias)
-        self.assertFalse(second.created_alias)
-        self.assertEqual(first.source, second.source)
-        self.assertIsNotNone(first.alias_path)
-        self.assertEqual(first.alias_path.resolve(), path.resolve())
-        self.assertNotIn(" ", first.source)
-        self.assertNotIn("#", first.source)
-        self.assertTrue(
-            first.alias_path.is_relative_to(
-                self.media_root / ".frigate-local-video-links"
-            )
+        metadata = {
+            "video": {
+                "codec": "h264",
+                "width": 1920,
+                "height": 1080,
+                "fps": 25.0,
+                "duration": 10.0,
+            }
+        }
+        camera_config = local_video.build_camera_config(
+            "local_demo",
+            path,
+            metadata,
         )
 
-    @unittest.skipIf(os.geteuid() == 0, "root can write mode 0555 directories")
-    def test_alias_fails_when_media_root_is_read_only(self):
-        path = self.create_video("my demo.mp4")
-        self.media_root.chmod(0o555)
-        self.addCleanup(self.media_root.chmod, 0o755)
-
-        with self.assertRaises(local_video.LocalVideoError) as context:
-            local_video.prepare_go2rtc_source(path)
-
-        self.assertEqual(context.exception.code, "alias_unavailable")
-
-    def test_remove_created_alias_is_idempotent(self):
-        path = self.create_video("my demo.mp4")
-        source = local_video.prepare_go2rtc_source(path)
-
-        local_video.remove_created_alias(source)
-        local_video.remove_created_alias(source)
-
-        self.assertFalse(source.alias_path.exists())
-
-    def test_removes_new_alias_when_config_write_fails(self):
-        path = self.create_video("my demo.mp4")
-        source = local_video.prepare_go2rtc_source(path)
-        request = SimpleNamespace(
-            app=SimpleNamespace(
-                frigate_config=SimpleNamespace(
-                    cameras={},
-                    ffmpeg=object(),
-                    go2rtc=SimpleNamespace(model_dump=lambda: {"streams": {}}),
-                )
-            )
-        )
-        body = local_video.LocalVideoCameraBody(name="local_demo", path=str(path))
-
-        with (
-            patch.object(
-                local_video,
-                "validate_local_video_path",
-                return_value=path,
-            ),
-            patch.object(
-                local_video,
-                "probe_local_video",
-                return_value={"video": {"width": 1280, "height": 720, "fps": 5}},
-            ),
-            patch.object(
-                local_video,
-                "prepare_go2rtc_source",
-                return_value=source,
-            ),
-            patch.object(
-                local_video,
-                "apply_config_set",
-                return_value=JSONResponse(
-                    status_code=500,
-                    content={"success": False, "message": "write failed"},
-                ),
-            ),
+        with patch(
+            "frigate.detectors.detector_config.load_labels",
+            return_value={0: "person"},
         ):
-            response = local_video.create_local_video_camera(request, body)
-
-        self.assertEqual(response.status_code, 500)
-        self.assertFalse(source.alias_path.exists())
-        self.assertTrue(path.exists())
-
-    def test_keeps_alias_and_source_when_creation_succeeds(self):
-        path = self.create_video("my demo.mp4")
-        original = path.read_bytes()
-        source = local_video.prepare_go2rtc_source(path)
-        request = SimpleNamespace(
-            app=SimpleNamespace(
-                frigate_config=SimpleNamespace(
-                    cameras={},
-                    ffmpeg=object(),
-                    go2rtc=SimpleNamespace(model_dump=lambda: {"streams": {}}),
-                )
+            config = FrigateConfig(
+                mqtt={"host": "mqtt"},
+                cameras=camera_config["cameras"],
             )
+
+        self.assertIn("local_demo", config.cameras)
+        self.assertEqual(
+            config.cameras["local_demo"].live.streams,
+            {"Stream 1": "local_demo"},
         )
-        body = local_video.LocalVideoCameraBody(name="local_demo", path=str(path))
-
-        with (
-            patch.object(
-                local_video,
-                "validate_local_video_path",
-                return_value=path,
-            ),
-            patch.object(
-                local_video,
-                "probe_local_video",
-                return_value={"video": {"width": 1280, "height": 720, "fps": 5}},
-            ),
-            patch.object(
-                local_video,
-                "prepare_go2rtc_source",
-                return_value=source,
-            ),
-            patch.object(
-                local_video,
-                "apply_config_set",
-                return_value=JSONResponse(status_code=200, content={"success": True}),
-            ),
-            patch.object(
-                local_video.camera_api,
-                "go2rtc_add_stream",
-                return_value=JSONResponse(status_code=200, content={"success": True}),
-            ),
-        ):
-            response = local_video.create_local_video_camera(request, body)
-
-        self.assertTrue(response["success"])
-        self.assertTrue(source.alias_path.exists())
-        self.assertTrue(path.exists())
-        self.assertEqual(path.read_bytes(), original)
-
-        local_video.remove_created_alias(source)
-        self.assertTrue(path.exists())
-        self.assertEqual(path.read_bytes(), original)
+        self.assertNotIn(
+            "local_demo",
+            config.go2rtc.model_dump().get("streams", {}),
+        )
 
     def test_probe_invalid_json_returns_error(self):
         path = self.create_video("garbage.mp4")
@@ -453,16 +340,7 @@ class TestCreateLocalVideoCamera(unittest.TestCase):
                 "duration": 10.0,
             }
         }
-        self.source = local_video.LocalVideoGo2rtcSource(
-            "ffmpeg:/media/frigate/demo.mp4",
-            None,
-            False,
-        )
-        self.config = SimpleNamespace(
-            cameras={},
-            ffmpeg=object(),
-            go2rtc=SimpleNamespace(model_dump=lambda: {"streams": {}}),
-        )
+        self.config = SimpleNamespace(cameras={}, ffmpeg=object())
         self.request = SimpleNamespace(app=SimpleNamespace(frigate_config=self.config))
 
     def body(self, name: str = "local_demo") -> local_video.LocalVideoCameraBody:
@@ -472,7 +350,7 @@ class TestCreateLocalVideoCamera(unittest.TestCase):
             friendly_name="Local Demo",
         )
 
-    def test_creates_camera_and_persists_config_with_runtime_add(self):
+    def test_creates_camera_and_persists_config_without_go2rtc(self):
         with (
             patch.object(
                 local_video,
@@ -486,24 +364,15 @@ class TestCreateLocalVideoCamera(unittest.TestCase):
             ),
             patch.object(
                 local_video,
-                "prepare_go2rtc_source",
-                return_value=self.source,
-            ),
-            patch.object(
-                local_video,
                 "apply_config_set",
                 return_value=JSONResponse(status_code=200, content={"success": True}),
             ) as apply_config,
-            patch.object(
-                local_video.camera_api,
-                "go2rtc_add_stream",
-                return_value=JSONResponse(status_code=200, content={"success": True}),
-            ),
         ):
             response = local_video.create_local_video_camera(self.request, self.body())
 
         self.assertEqual(response["name"], "local_demo")
-        self.assertTrue(response["preview_ready"])
+        self.assertNotIn("preview_ready", response)
+        self.assertNotIn("warning", response)
         self.assertTrue(response["restart_required"])
         config_body = apply_config.call_args.args[1]
         self.assertEqual(config_body.requires_restart, 1)
@@ -511,11 +380,19 @@ class TestCreateLocalVideoCamera(unittest.TestCase):
             config_body.update_topic,
             "config/cameras/local_demo/add",
         )
+        self.assertEqual(set(config_body.config_data), {"cameras"})
+        self.assertNotIn("go2rtc", config_body.config_data)
         camera = config_body.config_data["cameras"]["local_demo"]
         self.assertEqual(camera["friendly_name"], "Local Demo")
         self.assertEqual(camera["detect"], {"width": 1280, "height": 720, "fps": 10})
 
-    def test_saves_config_and_warns_when_preview_is_not_ready(self):
+    def test_allows_existing_go2rtc_stream_name(self):
+        self.config.go2rtc = SimpleNamespace(
+            model_dump=lambda: {
+                "streams": {"local_demo": ["ffmpeg:/media/frigate/demo.mp4"]}
+            }
+        )
+
         with (
             patch.object(
                 local_video,
@@ -526,67 +403,54 @@ class TestCreateLocalVideoCamera(unittest.TestCase):
                 local_video,
                 "probe_local_video",
                 return_value=self.metadata,
-            ),
-            patch.object(
-                local_video,
-                "prepare_go2rtc_source",
-                return_value=self.source,
             ),
             patch.object(
                 local_video,
                 "apply_config_set",
                 return_value=JSONResponse(status_code=200, content={"success": True}),
             ) as apply_config,
-            patch.object(
-                local_video.camera_api,
-                "go2rtc_add_stream",
-                return_value=JSONResponse(
-                    status_code=503,
-                    content={"success": False, "message": "go2rtc unavailable"},
+        ):
+            response = local_video.create_local_video_camera(self.request, self.body())
+
+        self.assertTrue(response["success"])
+        self.assertNotIn("go2rtc", apply_config.call_args.args[1].config_data)
+
+    def test_config_write_failure_returns_error_without_side_effects(self):
+        with tempfile.TemporaryDirectory() as media_root:
+            path = Path(media_root) / "demo.mp4"
+            path.write_bytes(b"video")
+            body = local_video.LocalVideoCameraBody(
+                name="local_demo",
+                path=str(path),
+            )
+
+            with (
+                patch.object(
+                    local_video,
+                    "validate_local_video_path",
+                    return_value=path,
                 ),
-            ),
-        ):
-            response = local_video.create_local_video_camera(self.request, self.body())
+                patch.object(
+                    local_video,
+                    "probe_local_video",
+                    return_value=self.metadata,
+                ),
+                patch.object(
+                    local_video,
+                    "apply_config_set",
+                    side_effect=RuntimeError("write failed"),
+                ),
+            ):
+                response = local_video.create_local_video_camera(self.request, body)
 
-        self.assertTrue(response["success"])
-        self.assertFalse(response["preview_ready"])
-        self.assertTrue(response["restart_required"])
-        self.assertIn("live preview is not ready", response["warning"])
-        apply_config.assert_called_once()
-
-    def test_saves_config_and_warns_when_preview_raises(self):
-        with (
-            patch.object(
-                local_video,
-                "validate_local_video_path",
-                return_value=self.path,
-            ),
-            patch.object(
-                local_video,
-                "probe_local_video",
-                return_value=self.metadata,
-            ),
-            patch.object(
-                local_video,
-                "prepare_go2rtc_source",
-                return_value=self.source,
-            ),
-            patch.object(
-                local_video,
-                "apply_config_set",
-                return_value=JSONResponse(status_code=200, content={"success": True}),
-            ),
-            patch.object(
-                local_video.camera_api,
-                "go2rtc_add_stream",
-                side_effect=RuntimeError("go2rtc unavailable"),
-            ),
-        ):
-            response = local_video.create_local_video_camera(self.request, self.body())
-
-        self.assertTrue(response["success"])
-        self.assertFalse(response["preview_ready"])
-        self.assertIn("warning", response)
+            self.assertEqual(response.status_code, 500)
+            self.assertEqual(
+                json.loads(response.body)["error"],
+                "config_write_failed",
+            )
+            self.assertFalse((Path(media_root) / ".frigate-local-video-links").exists())
+            self.assertTrue(path.exists())
+            self.assertEqual(path.read_bytes(), b"video")
 
     def test_rejects_duplicate_camera_name(self):
         self.config.cameras = {"local_demo": object()}
@@ -596,17 +460,6 @@ class TestCreateLocalVideoCamera(unittest.TestCase):
 
         self.assertEqual(response.status_code, 409)
         self.assertEqual(json.loads(response.body)["error"], "camera_exists")
-        apply_config.assert_not_called()
-
-    def test_rejects_duplicate_go2rtc_stream_name(self):
-        self.config.go2rtc = SimpleNamespace(
-            model_dump=lambda: {"streams": {"local_demo": []}}
-        )
-
-        with patch.object(local_video, "apply_config_set") as apply_config:
-            response = local_video.create_local_video_camera(self.request, self.body())
-
-        self.assertEqual(response.status_code, 409)
         apply_config.assert_not_called()
 
     def test_probe_failure_does_not_write_config(self):

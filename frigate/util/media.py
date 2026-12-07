@@ -18,6 +18,7 @@ from frigate.const import (
     CLIPS_DIR,
     DEFAULT_FFMPEG_VERSION,
     EXPORT_DIR,
+    FACE_DIR,
     RECORD_DIR,
     THUMB_DIR,
 )
@@ -28,8 +29,11 @@ from frigate.models import (
     Recordings,
     RecordingsToDelete,
     ReviewSegment,
+    Timeline,
+    TrackedTargetHit,
     UserReviewStatus,
 )
+from frigate.util.object_names import FACE_TRAIN_DIR
 
 logger = logging.getLogger(__name__)
 
@@ -1005,6 +1009,90 @@ def reset_recordings() -> SyncResult:
     return result
 
 
+def reset_events() -> SyncResult:
+    """Delete all event rows, derived records, and event media files."""
+    result = SyncResult(media_type="events")
+
+    try:
+        candidates = _list_files(
+            CLIPS_DIR, (".jpg", "-clean.webp", "-clean.png", "-plate.webp")
+        )
+        candidates.extend(_list_files(THUMB_DIR, (".webp",), recursive=True))
+        result.files_checked = len(candidates)
+
+        event_ids = [str(event.id) for event in Event.select(Event.id)]
+        database = Event._meta.database
+        delete_embeddings_thumbnail = getattr(
+            database, "delete_embeddings_thumbnail", None
+        )
+        delete_embeddings_description = getattr(
+            database, "delete_embeddings_description", None
+        )
+
+        deleted_events = 0
+        deleted_timeline = 0
+        deleted_hits = 0
+
+        with _model_atomic(Event):
+            for batch in chunked(event_ids, RESET_DB_CHUNK_SIZE):
+                deleted_hits += int(
+                    TrackedTargetHit.delete()
+                    .where(TrackedTargetHit.event_id << batch)
+                    .execute()
+                )
+                deleted_timeline += int(
+                    Timeline.delete().where(Timeline.source_id << batch).execute()
+                )
+                deleted_events += int(Event.delete().where(Event.id << batch).execute())
+
+                for delete_embeddings in (
+                    delete_embeddings_thumbnail,
+                    delete_embeddings_description,
+                ):
+                    if delete_embeddings is None:
+                        continue
+
+                    try:
+                        delete_embeddings(event_ids=batch)
+                    except Exception:
+                        logger.exception("Failed to delete event embeddings")
+
+        result.records_deleted = deleted_events + deleted_timeline + deleted_hits
+
+        logger.info(
+            "Resetting %s event files, %s events, %s timeline rows, "
+            "and %s tracked target hits",
+            len(candidates),
+            deleted_events,
+            deleted_timeline,
+            deleted_hits,
+        )
+        _delete_reset_files(candidates, result)
+    except Exception as e:
+        logger.error("Error resetting events: %s", e)
+        result.error = str(e)
+
+    return result
+
+
+def reset_face_attempts() -> SyncResult:
+    """Delete recent face recognition attempts and preserve registered faces."""
+    result = SyncResult(media_type="face_attempts")
+
+    try:
+        train_dir = os.path.join(FACE_DIR, FACE_TRAIN_DIR)
+        candidates = _list_files(train_dir, recursive=True)
+        result.files_checked = len(candidates)
+
+        logger.info("Resetting %s face recognition attempt files", len(candidates))
+        _delete_reset_files(candidates, result)
+    except Exception as e:
+        logger.error("Error resetting face attempts: %s", e)
+        result.error = str(e)
+
+    return result
+
+
 def _run_reset(media_type: str, reset_func: Callable[[], SyncResult]) -> SyncResult:
     """Run one reset operation without blocking the remaining media types."""
     try:
@@ -1045,6 +1133,12 @@ def reset_all_media(media_types: list[str]) -> "MediaSyncResults":
     if reset_all or "recordings" in media_types:
         results.recordings = _run_reset("recordings", reset_recordings)
 
+    if reset_all or "events" in media_types:
+        results.events = _run_reset("events", reset_events)
+
+    if reset_all or "face_attempts" in media_types:
+        results.face_attempts = _run_reset("face_attempts", reset_face_attempts)
+
     logger.info(
         "Media reset complete: deleted %s files and %s records, skipped %s, "
         "reclaimed %s bytes",
@@ -1067,6 +1161,8 @@ class MediaSyncResults:
     previews: SyncResult | None = None
     exports: SyncResult | None = None
     recordings: SyncResult | None = None
+    events: SyncResult | None = None
+    face_attempts: SyncResult | None = None
     reset: bool = False
 
     @property
@@ -1079,6 +1175,8 @@ class MediaSyncResults:
             self.previews,
             self.exports,
             self.recordings,
+            self.events,
+            self.face_attempts,
         ]:
             if result:
                 total += result.files_checked
@@ -1094,6 +1192,8 @@ class MediaSyncResults:
             self.previews,
             self.exports,
             self.recordings,
+            self.events,
+            self.face_attempts,
         ]:
             if result:
                 total += result.orphans_found
@@ -1109,6 +1209,8 @@ class MediaSyncResults:
             self.previews,
             self.exports,
             self.recordings,
+            self.events,
+            self.face_attempts,
         ]:
             if result:
                 total += result.bytes_reclaimed
@@ -1124,6 +1226,8 @@ class MediaSyncResults:
             self.previews,
             self.exports,
             self.recordings,
+            self.events,
+            self.face_attempts,
         ]:
             if result:
                 total += result.orphans_deleted
@@ -1139,6 +1243,8 @@ class MediaSyncResults:
             self.previews,
             self.exports,
             self.recordings,
+            self.events,
+            self.face_attempts,
         ]:
             if result:
                 total += result.files_deleted
@@ -1154,6 +1260,8 @@ class MediaSyncResults:
             self.previews,
             self.exports,
             self.recordings,
+            self.events,
+            self.face_attempts,
         ]:
             if result:
                 total += result.records_deleted
@@ -1169,6 +1277,8 @@ class MediaSyncResults:
             self.previews,
             self.exports,
             self.recordings,
+            self.events,
+            self.face_attempts,
         ]:
             if result:
                 total += result.skipped
@@ -1184,6 +1294,8 @@ class MediaSyncResults:
             ("previews", self.previews),
             ("exports", self.exports),
             ("recordings", self.recordings),
+            ("events", self.events),
+            ("face_attempts", self.face_attempts),
         ]:
             if result:
                 results[name] = {
@@ -1275,7 +1387,8 @@ def sync_all_media(
     Args:
         dry_run: If True, only report orphans without deleting them.
         media_types: List of media types to sync. Can include: 'all', 'event_snapshots',
-                    'event_thumbnails', 'review_thumbnails', 'previews', 'exports', 'recordings'
+                    'event_thumbnails', 'review_thumbnails', 'previews', 'exports',
+                    'recordings'. Reset mode also supports 'events' and 'face_attempts'.
         force: If True, bypass safety threshold checks.
         reset: If True, permanently delete selected media files and database references.
 

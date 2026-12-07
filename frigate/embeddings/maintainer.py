@@ -5,6 +5,8 @@ import datetime
 import json
 import logging
 import threading
+import time
+from dataclasses import replace
 from multiprocessing.synchronize import Event as MpEvent
 from typing import Any
 
@@ -41,13 +43,16 @@ from frigate.config.camera.updater import (
     CameraConfigUpdateSubscriber,
 )
 from frigate.config.classification import ObjectClassificationType
+from frigate.data_processing.common.face.detector import DetectionResult
 from frigate.data_processing.common.license_plate.model import (
     LicensePlateModelRunner,
 )
 from frigate.data_processing.common.target_candidates import (
     FACE_KIND,
     MAX_TARGET_FRAMES,
+    PERSON_HOST_KIND,
     PLATE_KIND,
+    VEHICLE_HOST_KIND,
     TargetCandidate,
     build_face_candidates,
     build_plate_candidates,
@@ -56,7 +61,7 @@ from frigate.data_processing.common.target_candidates import (
     normalized_box,
     selection_padding,
     sharpness_score,
-    sort_candidates,
+    source_area_to_detect,
 )
 from frigate.data_processing.post.api import PostProcessorApi
 from frigate.data_processing.post.audio_transcription import (
@@ -99,6 +104,8 @@ from .embeddings import Embeddings
 logger = logging.getLogger(__name__)
 
 MAX_THUMBNAILS = 10
+HOST_CONTAINMENT_RATIO = 0.8
+HOST_DETECTION_BUDGET_S = 2.0
 
 GENAI_UPDATE_TOPICS = frozenset(
     {
@@ -195,41 +202,15 @@ class EmbeddingMaintainer(threading.Thread):
         self.detected_license_plates: dict[str, dict[str, Any]] = {}
 
         # model runners to share between realtime and post processors
-        if self.config.lpr.enabled:
-            lpr_model_runner = LicensePlateModelRunner(
-                self.requestor,
-                device=self.config.lpr.device,
-                model_size=self.config.lpr.model_size,
-            )
+        self._lpr_model_runner: LicensePlateModelRunner | None = None
 
         # realtime processors
         self.realtime_processors: list[RealTimeProcessorApi] = []
-
-        if self.config.face_recognition.enabled:
-            logger.debug("Face recognition enabled, initializing FaceRealTimeProcessor")
-            self.realtime_processors.append(
-                FaceRealTimeProcessor(
-                    self.config, self.requestor, self.event_metadata_publisher, metrics
-                )
-            )
-            logger.debug("FaceRealTimeProcessor initialized successfully")
 
         if self.config.classification.bird.enabled:
             self.realtime_processors.append(
                 BirdRealTimeProcessor(
                     self.config, self.event_metadata_publisher, metrics
-                )
-            )
-
-        if self.config.lpr.enabled:
-            self.realtime_processors.append(
-                LicensePlateRealTimeProcessor(
-                    self.config,
-                    self.requestor,
-                    self.event_metadata_publisher,
-                    metrics,
-                    lpr_model_runner,
-                    self.detected_license_plates,
                 )
             )
 
@@ -253,18 +234,6 @@ class EmbeddingMaintainer(threading.Thread):
 
         # post processors
         self.post_processors: list[PostProcessorApi] = []
-
-        if self.config.lpr.enabled:
-            self.post_processors.append(
-                LicensePlatePostProcessor(
-                    self.config,
-                    self.requestor,
-                    self.event_metadata_publisher,
-                    metrics,
-                    lpr_model_runner,
-                    self.detected_license_plates,
-                )
-            )
 
         if any(
             c.enabled_in_config and c.audio_transcription.enabled
@@ -292,12 +261,74 @@ class EmbeddingMaintainer(threading.Thread):
             )
             self.post_processors.append(self.semantic_trigger_processor)
 
+        self._sync_face_lpr_processors()
         self._sync_genai_processors()
 
         self.stop_event = stop_event
 
         # recordings data
         self.recordings_available_through: dict[str, float] = {}
+
+    def _sync_face_lpr_processors(self) -> None:
+        """Create face and LPR processors once a camera explicitly opts in.
+
+        The global face/LPR switches are only master switches. Models stay
+        loaded after creation, so disabling every camera does not unload them.
+        """
+        cameras = self.config.cameras.values()
+
+        if any(c.face_recognition.enabled for c in cameras) and not any(
+            isinstance(p, FaceRealTimeProcessor) for p in self.realtime_processors
+        ):
+            logger.debug("Face recognition enabled, initializing FaceRealTimeProcessor")
+            self.realtime_processors.append(
+                FaceRealTimeProcessor(
+                    self.config,
+                    self.requestor,
+                    self.event_metadata_publisher,
+                    self.metrics,
+                )
+            )
+            logger.debug("FaceRealTimeProcessor initialized successfully")
+
+        if not any(c.lpr.enabled for c in cameras):
+            return
+
+        if self._lpr_model_runner is None:
+            self._lpr_model_runner = LicensePlateModelRunner(
+                self.requestor,
+                device=self.config.lpr.device,
+                model_size=self.config.lpr.model_size,
+            )
+
+        if not any(
+            isinstance(p, LicensePlateRealTimeProcessor)
+            for p in self.realtime_processors
+        ):
+            self.realtime_processors.append(
+                LicensePlateRealTimeProcessor(
+                    self.config,
+                    self.requestor,
+                    self.event_metadata_publisher,
+                    self.metrics,
+                    self._lpr_model_runner,
+                    self.detected_license_plates,
+                )
+            )
+
+        if not any(
+            isinstance(p, LicensePlatePostProcessor) for p in self.post_processors
+        ):
+            self.post_processors.append(
+                LicensePlatePostProcessor(
+                    self.config,
+                    self.requestor,
+                    self.event_metadata_publisher,
+                    self.metrics,
+                    self._lpr_model_runner,
+                    self.detected_license_plates,
+                )
+            )
 
     def _sync_genai_processors(self) -> None:
         """Create GenAI post processors for cameras that have GenAI enabled.
@@ -312,7 +343,11 @@ class EmbeddingMaintainer(threading.Thread):
         cameras = self.config.cameras.values()
 
         if any(
-            c.review.genai.enabled or c.review.genai.enabled_in_config for c in cameras
+            c.review.genai.enabled
+            or c.review.genai.enabled_in_config
+            or c.review.genai.fast_triage.enabled
+            or c.review.genai.fast_triage.enabled_in_config
+            for c in cameras
         ) and not any(
             isinstance(p, ReviewDescriptionProcessor) for p in self.post_processors
         ):
@@ -351,6 +386,13 @@ class EmbeddingMaintainer(threading.Thread):
         for camera in updated_topics.get("remove", []):
             self.frame_manager.close_camera(camera)
 
+        if updated_topics.keys() & {
+            CameraConfigUpdateEnum.add.name,
+            CameraConfigUpdateEnum.face_recognition.name,
+            CameraConfigUpdateEnum.lpr.name,
+        }:
+            self._sync_face_lpr_processors()
+
         if updated_topics.keys() & GENAI_UPDATE_TOPICS:
             self._sync_genai_processors()
 
@@ -371,8 +413,7 @@ class EmbeddingMaintainer(threading.Thread):
             self._publish_runtime_devices()
 
         # Shutdown deferred processors
-        for processor in self.realtime_processors:
-            processor.shutdown()
+        self._shutdown_processors()
 
         self.config_updater.stop()
         self.enrichment_config_subscriber.stop()
@@ -386,6 +427,14 @@ class EmbeddingMaintainer(threading.Thread):
         self.embeddings_responder.stop()
         self.requestor.stop()
         logger.info("Exiting embeddings maintenance...")
+
+    def _shutdown_processors(self) -> None:
+        """Shut down realtime and post processors."""
+        for processor in self.realtime_processors:
+            processor.shutdown()
+
+        for processor in self.post_processors:
+            processor.shutdown()
 
     def _check_enrichment_config_updates(self) -> None:
         """Check for enrichment config updates and delegate to processors."""
@@ -409,6 +458,15 @@ class EmbeddingMaintainer(threading.Thread):
 
         for processor in self.post_processors:
             processor.update_config(topic, payload)
+
+        # Apply the global master switch before deciding whether a camera opt-in
+        # now needs a model. Existing processors already consumed the payload.
+        if topic == "config/face_recognition" and payload is not None:
+            self.config.face_recognition = payload
+            self._sync_face_lpr_processors()
+        elif topic == "config/lpr" and payload is not None:
+            self.config.lpr = payload
+            self._sync_face_lpr_processors()
 
     def _remove_custom_classification_processor(self, model_name: str) -> None:
         """Shut down and drop any running processor for a custom model."""
@@ -530,6 +588,7 @@ class EmbeddingMaintainer(threading.Thread):
             frame_time = frame.get("frame_time")
             stream_type = frame.get("stream_type")
             encoded = frame.get("image")
+            host_metadata = self._frame_host_metadata(frame)
 
             try:
                 image = cv2.imdecode(
@@ -548,23 +607,74 @@ class EmbeddingMaintainer(threading.Thread):
                         "error": "Invalid image data",
                         "score": 0.0,
                         "candidates": [],
+                        **host_metadata,
                     }
                 )
                 continue
 
             height, width = image.shape[:2]
-            candidates = []
+            hosted_candidates: list[tuple[TargetCandidate, dict[str, Any] | None]] = []
+            hosts = host_metadata["hosts"]
+            face_hosts = (
+                [
+                    host
+                    for host in hosts
+                    if isinstance(host, dict) and host.get("kind") == PERSON_HOST_KIND
+                ]
+                if FACE_KIND in requested and face_processor is not None
+                else []
+            )
+            vehicle_hosts = (
+                [
+                    host
+                    for host in hosts
+                    if isinstance(host, dict) and host.get("kind") == VEHICLE_HOST_KIND
+                ]
+                if PLATE_KIND in requested and plate_processor is not None
+                else []
+            )
+            host_jobs = [(PERSON_HOST_KIND, host) for host in face_hosts] + [
+                (VEHICLE_HOST_KIND, host) for host in vehicle_hosts
+            ]
+            budget_deadline = time.monotonic() + HOST_DETECTION_BUDGET_S
 
-            if FACE_KIND in requested and face_processor is not None:
-                candidates.extend(
-                    build_face_candidates(image, face_processor.detect_faces(image))
-                )
+            for host_index, (host_kind, host) in enumerate(host_jobs):
+                if time.monotonic() >= budget_deadline:
+                    remaining = len(host_jobs) - host_index
+                    host_metadata["hosts_skipped"] = remaining
+                    host_metadata["hosts_truncated"] = True
+                    logger.warning(
+                        "Target host detection budget exceeded camera=%s frame_time=%s remaining=%d",
+                        frame.get("camera"),
+                        frame_time,
+                        remaining,
+                    )
+                    break
 
-            if PLATE_KIND in requested and plate_processor is not None:
-                boxes, scores = plate_processor.detect_plate_boxes(image)
-                candidates.extend(build_plate_candidates(image, boxes, scores))
+                if host_kind == PERSON_HOST_KIND:
+                    hosted_candidates.extend(
+                        self._detect_host_faces(
+                            face_processor,
+                            image,
+                            host,
+                            host_metadata["detection_errors"],
+                        )
+                    )
+                else:
+                    hosted_candidates.extend(
+                        self._detect_host_plates(
+                            plate_processor,
+                            image,
+                            frame,
+                            host,
+                            vehicle_hosts,
+                            host_metadata["detection_errors"],
+                        )
+                    )
 
-            candidates = sort_candidates(candidates)
+            hosted_candidates.sort(
+                key=lambda item: (-item[0].score, item[0].box[1], item[0].box[0])
+            )
             frames.append(
                 {
                     "index": index,
@@ -572,11 +682,14 @@ class EmbeddingMaintainer(threading.Thread):
                     "stream_type": stream_type,
                     "width": width,
                     "height": height,
-                    "score": candidates[0].score if candidates else 0.0,
+                    "score": hosted_candidates[0][0].score
+                    if hosted_candidates
+                    else 0.0,
                     "candidates": [
-                        self._candidate_payload(candidate, image, width, height)
-                        for candidate in candidates
+                        self._candidate_payload(candidate, image, width, height, host)
+                        for candidate, host in hosted_candidates
                     ],
+                    **host_metadata,
                 }
             )
 
@@ -594,11 +707,274 @@ class EmbeddingMaintainer(threading.Thread):
         }
 
     @staticmethod
+    def _frame_host_metadata(frame: dict[str, Any]) -> dict[str, Any]:
+        """Return additive host metadata for one candidate frame."""
+        return {
+            "hosts": list(frame.get("hosts") or []),
+            "host_sources": dict(frame.get("host_sources") or {}),
+            "host_errors": dict(frame.get("host_errors") or {}),
+            "no_host_types": list(frame.get("no_host_types") or []),
+            "hosts_truncated": bool(frame.get("hosts_truncated", False)),
+            "hosts_skipped": 0,
+            "detection_errors": {},
+        }
+
+    @staticmethod
+    def _host_box(host: dict[str, Any]) -> tuple[int, int, int, int] | None:
+        """Return a host box as source pixel coordinates."""
+        box = host.get("box")
+
+        if not isinstance(box, (list, tuple)) or len(box) != 4:
+            return None
+
+        try:
+            x1, y1, x2, y2 = (int(value) for value in box)
+        except (TypeError, ValueError):
+            return None
+
+        return (x1, y1, x2, y2)
+
+    @staticmethod
+    def _detection_inside_host(
+        box: tuple[int, int, int, int],
+        host_box: tuple[int, int, int, int],
+    ) -> bool:
+        """Return whether a detection is centered in and mostly inside a host."""
+        x1, y1, x2, y2 = box
+        host_x1, host_y1, host_x2, host_y2 = host_box
+        area = max(0, x2 - x1) * max(0, y2 - y1)
+
+        if area <= 0:
+            return False
+
+        center_x = (x1 + x2) / 2
+        center_y = (y1 + y2) / 2
+
+        if not (host_x1 <= center_x <= host_x2 and host_y1 <= center_y <= host_y2):
+            return False
+
+        intersection_width = max(0, min(x2, host_x2) - max(x1, host_x1))
+        intersection_height = max(0, min(y2, host_y2) - max(y1, host_y1))
+        return (
+            intersection_width * intersection_height
+        ) / area >= HOST_CONTAINMENT_RATIO
+
+    @staticmethod
+    def _map_face_detection(
+        detection: DetectionResult,
+        offset_x: int,
+        offset_y: int,
+    ) -> DetectionResult:
+        """Map a face detection from host crop coordinates to the source image."""
+        x1, y1, x2, y2 = detection.face
+        return replace(
+            detection,
+            face=(x1 + offset_x, y1 + offset_y, x2 + offset_x, y2 + offset_y),
+            landmarks=tuple(
+                (x + offset_x, y + offset_y) for x, y in detection.landmarks
+            ),
+        )
+
+    def _detect_host_faces(
+        self,
+        processor: FaceRealTimeProcessor,
+        image: np.ndarray,
+        host: dict[str, Any],
+        detection_errors: dict[str, str],
+    ) -> list[tuple[TargetCandidate, dict[str, Any]]]:
+        """Detect faces inside one person host and keep the ones it contains."""
+        host_box = self._host_box(host)
+
+        if host_box is None:
+            return []
+
+        height, width = image.shape[:2]
+        x1 = max(0, min(host_box[0], width))
+        y1 = max(0, min(host_box[1], height))
+        x2 = max(x1, min(host_box[2], width))
+        y2 = max(y1, min(host_box[3], height))
+
+        if x2 - x1 < 1 or y2 - y1 < 1:
+            return []
+
+        crop = image[y1:y2, x1:x2]
+
+        if crop.size == 0:
+            return []
+
+        try:
+            detections = processor.detect_faces(crop)
+        except Exception:
+            logger.exception(
+                "Failed to detect faces for host label=%s", host.get("label")
+            )
+            detection_errors[FACE_KIND] = "face_detection_failed"
+            return []
+
+        mapped = [
+            self._map_face_detection(detection, x1, y1) for detection in detections
+        ]
+        gated = [
+            detection
+            for detection in mapped
+            if self._detection_inside_host(detection.face, (x1, y1, x2, y2))
+        ]
+
+        return [(candidate, host) for candidate in build_face_candidates(image, gated)]
+
+    def _detect_host_plates(
+        self,
+        processor: LicensePlateRealTimeProcessor,
+        image: np.ndarray,
+        frame: dict[str, Any],
+        host: dict[str, Any],
+        vehicle_hosts: list[dict[str, Any]],
+        detection_errors: dict[str, str],
+    ) -> list[tuple[TargetCandidate, dict[str, Any]]]:
+        """Detect and validate plates that belong to one vehicle host."""
+        host_box = self._host_box(host)
+        camera = frame.get("camera")
+
+        if host_box is None or not isinstance(camera, str) or not camera:
+            return []
+
+        source_height, source_width = image.shape[:2]
+        other_boxes = []
+
+        for other in vehicle_hosts:
+            if other is host:
+                continue
+
+            other_box = self._host_box(other) if isinstance(other, dict) else None
+
+            if other_box is not None:
+                other_boxes.append(other_box)
+
+        try:
+            result = processor._detect_plate_candidates_for_car(
+                camera,
+                image,
+                image,
+                host_box,
+                other_boxes,
+                (source_height, source_width),
+            )
+        except Exception:
+            logger.exception(
+                "Failed to detect plates for host label=%s", host.get("label")
+            )
+            detection_errors[PLATE_KIND] = "plate_detection_failed"
+            return []
+
+        if result is None:
+            return []
+
+        rejected_reason = result.get("rejected_reason")
+
+        if rejected_reason:
+            logger.debug(
+                "Plate candidate rejected camera=%s host=%s reason=%s",
+                camera,
+                host.get("label"),
+                rejected_reason,
+            )
+            return []
+
+        plate_box = result.get("plate_box")
+
+        if not isinstance(plate_box, (list, tuple)) or len(plate_box) != 4:
+            return []
+
+        try:
+            x1, y1, x2, y2 = (int(value) for value in plate_box)
+        except (TypeError, ValueError):
+            return []
+
+        plate_area = max(0, x2 - x1) * max(0, y2 - y1)
+
+        if plate_area <= 0:
+            return []
+
+        detect_width = int(frame.get("detect_width") or source_width)
+        detect_height = int(frame.get("detect_height") or source_height)
+        detect_area = source_area_to_detect(
+            plate_area,
+            source_width,
+            source_height,
+            detect_width,
+            detect_height,
+        )
+        min_area = self.config.cameras[camera].lpr.min_area
+
+        if detect_area < min_area:
+            logger.debug(
+                "Plate candidate rejected camera=%s host=%s reason=too_small area=%.0f min_area=%d",
+                camera,
+                host.get("label"),
+                detect_area,
+                min_area,
+            )
+            return []
+
+        polygon = np.array(
+            [[x1, y1], [x2, y1], [x2, y2], [x1, y2]],
+            dtype=np.float32,
+        )
+        score = float(result.get("detection_score", 0.0))
+        return [
+            (candidate, host)
+            for candidate in build_plate_candidates(image, [polygon], [score])
+        ]
+
+    @staticmethod
+    def _candidate_host(
+        candidate: TargetCandidate,
+        hosts: list[dict[str, Any]],
+    ) -> dict[str, Any] | None:
+        """Find the smallest matching host that contains the candidate center."""
+        expected_kind = {
+            FACE_KIND: PERSON_HOST_KIND,
+            PLATE_KIND: VEHICLE_HOST_KIND,
+        }.get(candidate.kind)
+
+        if expected_kind is None:
+            return None
+
+        center_x = (candidate.box[0] + candidate.box[2]) / 2
+        center_y = (candidate.box[1] + candidate.box[3]) / 2
+        matching: list[tuple[int, dict[str, Any]]] = []
+
+        for host in hosts:
+            if not isinstance(host, dict) or host.get("kind") != expected_kind:
+                continue
+
+            box = host.get("box")
+
+            if not isinstance(box, (list, tuple)) or len(box) != 4:
+                continue
+
+            try:
+                x1, y1, x2, y2 = (int(value) for value in box)
+            except (TypeError, ValueError):
+                continue
+
+            if not (x1 <= center_x <= x2 and y1 <= center_y <= y2):
+                continue
+
+            matching.append((max(0, x2 - x1) * max(0, y2 - y1), host))
+
+        if not matching:
+            return None
+
+        return min(matching, key=lambda item: item[0])[1]
+
+    @staticmethod
     def _candidate_payload(
         candidate: TargetCandidate,
         image: np.ndarray,
         width: int,
         height: int,
+        host: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Serialize a candidate with its selection crop."""
         selection = expand_box(
@@ -615,7 +991,7 @@ class EmbeddingMaintainer(threading.Thread):
             if ok:
                 encoded_crop = base64.b64encode(buffer.tobytes()).decode("ascii")
 
-        return {
+        payload = {
             "kind": candidate.kind,
             "box": list(candidate.box),
             "normalized_box": list(normalized_box(candidate.box, width, height)),
@@ -628,6 +1004,12 @@ class EmbeddingMaintainer(threading.Thread):
             "crop_height": selection[3] - selection[1],
             "crop": encoded_crop,
         }
+
+        if host is not None:
+            payload["host"] = dict(host)
+            payload["verification"] = "host_gated"
+
+        return payload
 
     def _process_requests(self) -> None:
         """Process embeddings requests"""

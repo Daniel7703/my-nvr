@@ -27,7 +27,8 @@ from frigate.util.builtin import EventsPerSecond, InferenceSpeed, load_labels
 from frigate.util.image import SharedMemoryFrameManager, UntrackedSharedMemory
 from frigate.util.process import FrigateProcess
 
-from .util import tensor_transform
+from .ondemand import cleanup_ondemand_detection
+from .util import ONDEMAND_CONNECTION_PREFIX, tensor_transform
 
 logger = logging.getLogger(__name__)
 
@@ -187,6 +188,7 @@ class DetectorRunner(FrigateProcess):
 
             if input_frame is None:
                 logger.warning(f"Failed to get frame {connection_id} from SHM")
+                cleanup_ondemand_detection(frame_manager, self.outputs, connection_id)
                 continue
 
             # detect and send the output. start_time is monotonic so the watchdog
@@ -197,10 +199,23 @@ class DetectorRunner(FrigateProcess):
             duration = time.monotonic() - mono_start
 
             if connection_id not in self.outputs:
-                self.create_output_shm(connection_id)
+                try:
+                    self.create_output_shm(connection_id)
+                except FileNotFoundError:
+                    if connection_id.startswith(ONDEMAND_CONNECTION_PREFIX):
+                        logger.warning(
+                            "On-demand output for %s was released before detection finished",
+                            connection_id,
+                        )
+                        cleanup_ondemand_detection(
+                            frame_manager, self.outputs, connection_id
+                        )
+                        continue
+                    raise
 
             self.outputs[connection_id]["np"][:] = detections[:]
             detector_publisher.publish(connection_id)
+            cleanup_ondemand_detection(frame_manager, self.outputs, connection_id)
             self.start_time.value = 0.0
 
             self.avg_speed.update(duration)
@@ -260,6 +275,9 @@ class AsyncDetectorRunner(FrigateProcess):
 
             if input_frame is None:
                 logger.warning(f"Failed to get frame {connection_id} from SHM")
+                cleanup_ondemand_detection(
+                    self._frame_manager, self.outputs, connection_id
+                )
                 continue
 
             # mark start time and send to accelerator
@@ -284,13 +302,28 @@ class AsyncDetectorRunner(FrigateProcess):
             duration = time.perf_counter() - ts
 
             if connection_id not in self.outputs:
-                self.create_output_shm(connection_id)
+                try:
+                    self.create_output_shm(connection_id)
+                except FileNotFoundError:
+                    if connection_id.startswith(ONDEMAND_CONNECTION_PREFIX):
+                        logger.warning(
+                            "On-demand output for %s was released before detection finished",
+                            connection_id,
+                        )
+                        assert self._frame_manager is not None
+                        cleanup_ondemand_detection(
+                            self._frame_manager, self.outputs, connection_id
+                        )
+                        continue
+                    raise
 
             # write results and publish
             if detections is not None:
                 self.outputs[connection_id]["np"][:] = detections[:]
             assert self._publisher is not None
             self._publisher.publish(connection_id)
+            assert self._frame_manager is not None
+            cleanup_ondemand_detection(self._frame_manager, self.outputs, connection_id)
 
             # update timers
             self.avg_speed.update(duration)

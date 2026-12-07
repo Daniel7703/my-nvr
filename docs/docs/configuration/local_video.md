@@ -12,8 +12,8 @@ for demos, development, and reproducible test setups. It is not a replacement
 for a real camera when current footage matters.
 
 The Add Camera wizard can create this setup for you. An administrator selects
-an existing file from the media library, and Frigate writes the camera and
-go2rtc configuration in one step.
+an existing file from the media library, and Frigate writes a camera
+configuration. It does not create or update a go2rtc stream.
 
 ## Requirements
 
@@ -50,14 +50,9 @@ The wizard only lists files directly in `/media/frigate`.
 4. Pick a file from the list. Frigate probes it and shows the resolution,
    frame rate, duration, and codec.
 5. Click **Continue**, review the summary, then click **Save New Camera**.
-6. Restart Frigate to apply all camera settings. Live preview may be available
-   before the restart, but detection and recording use the new configuration
-   only after Frigate restarts.
-
-If the file name contains spaces, quotes, `#`, or other characters that go2rtc
-cannot use safely in a source URL, Frigate creates a hidden symbolic link under
-`/media/frigate/.frigate-local-video-links`. The link points at the original
-file. The video is not copied or moved.
+6. Restart Frigate to apply all camera settings. Live preview uses the built-in
+   jsmpeg player when no matching go2rtc restream exists. Detection and
+   recording use the new configuration only after Frigate restarts.
 
 ## API behavior
 
@@ -69,22 +64,17 @@ The wizard uses dedicated endpoints for this workflow:
 
 The create endpoint is different from the network camera flow. The network
 wizard writes the camera through `PUT /api/config/set` and then adds go2rtc
-streams separately. The local video endpoint writes the camera and its go2rtc
-stream in one server operation and then asks the running go2rtc process to
-reload. All three endpoints require the `admin` role.
+streams separately. The local video endpoint writes only the camera
+configuration and never calls the running go2rtc process. All three endpoints
+require the `admin` role.
 
 ## Generated configuration
 
-The wizard writes a camera with absolute paths and a looping FFmpeg input, plus
-a go2rtc stream for live view. For a file named `driveway.mp4` and a camera
+The wizard writes a camera with absolute paths and a looping FFmpeg input. It
+does not write a `go2rtc` section. For a file named `driveway.mp4` and a camera
 named `driveway_loop`, the result is equivalent to:
 
 ```yaml
-go2rtc:
-  streams:
-    driveway_loop:
-      - ffmpeg:/media/frigate/driveway.mp4
-
 cameras:
   driveway_loop:
     enabled: true
@@ -109,6 +99,11 @@ The `-stream_loop -1` argument restarts the file when it reaches the end, and
 recording, and live view. Recording uses your existing global and per-camera
 recording settings; adding the `record` role does not change retention.
 
+The `live.streams` entry gives Live a stream name. If `go2rtc.streams` has no
+matching entry, the frontend uses the built-in jsmpeg player. A same-name
+go2rtc stream that already exists in your configuration is left untouched and
+may be used instead.
+
 ## Detection sizing
 
 Frigate derives detection dimensions from the probed video:
@@ -127,22 +122,23 @@ Frigate can detect and record common codecs that FFmpeg supports, including
 H.264 and HEVC. Browser live view is more restrictive:
 
 - H.264 is the safest choice for live view in all supported browsers.
-- HEVC/H.265 may not play in browsers that do not support it over WebRTC. Add a
-  transcoded H.264 go2rtc stream if you need live view in those browsers.
+- HEVC/H.265 may not play in browsers that do not support it. If you need MSE,
+  WebRTC, or audio, add your own go2rtc stream with the same name as the camera.
+  Frigate does not create, modify, or delete that stream.
 - A file with no video stream, invalid dimensions, or a corrupt container is
   rejected before any configuration is written.
 
-Live view depends on go2rtc. Frigate updates the running go2rtc process after
-saving. If that update fails, the camera configuration remains saved and the
-response includes `preview_ready: false` with a warning. Restart Frigate and
-check the go2rtc logs if live view still does not load.
+Without a matching go2rtc stream, Live uses the built-in jsmpeg player. jsmpeg
+is served directly by the Frigate output process and does not depend on go2rtc.
+Its resolution and frame rate follow the camera output rather than the source
+file, and it does not include audio. If jsmpeg is not sufficient, configure a
+same-name go2rtc stream yourself and restart Frigate.
 
 ## Source file behavior
 
 Frigate does not upload, copy, move, or delete the source video. Removing the
-camera through Camera management removes only the camera and go2rtc
-configuration. The file remains in `/media/frigate` and can be selected again
-later.
+camera through Camera management removes only the camera configuration. The
+file remains in `/media/frigate` and can be selected again later.
 
 Do not edit or delete the file while the camera is running. If the file
 changes or disappears, detection, recording, and live view for that camera

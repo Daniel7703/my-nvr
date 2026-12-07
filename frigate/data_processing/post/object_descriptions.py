@@ -4,6 +4,9 @@ import datetime
 import logging
 import os
 import threading
+import time
+from collections.abc import Sequence
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -15,6 +18,7 @@ from frigate.comms.inter_process import InterProcessRequestor
 from frigate.config import CameraConfig, FrigateConfig
 from frigate.const import CLIPS_DIR, UPDATE_EVENT_DESCRIPTION
 from frigate.data_processing.post.semantic_trigger import SemanticTriggerProcessor
+from frigate.data_processing.post.task_executor import BoundedDescriptionExecutor
 from frigate.data_processing.types import PostProcessDataEnum
 from frigate.genai.manager import GenAIClientManager
 from frigate.models import Event
@@ -32,6 +36,12 @@ from ..types import DataProcessorMetrics
 logger = logging.getLogger(__name__)
 
 MAX_THUMBNAILS = 10
+OBJECT_DESCRIPTION_THUMBNAIL_HEIGHT = 256
+OBJECT_DESCRIPTION_THUMBNAIL_QUALITY = 80
+OBJECT_DESCRIPTION_WORKERS = 2
+OBJECT_DESCRIPTION_PENDING_LIMIT = 32
+OBJECT_DESCRIPTION_BREAKER_FAILURES = 3
+OBJECT_DESCRIPTION_BREAKER_OPEN_SECONDS = 120.0
 
 
 class ObjectDescriptionProcessor(PostProcessorApi):
@@ -51,11 +61,21 @@ class ObjectDescriptionProcessor(PostProcessorApi):
         self.metrics = metrics
         self.genai_manager = genai_manager
         self.semantic_trigger_processor = semantic_trigger_processor
-        self.tracked_events: dict[str, list[Any]] = {}
+        self.tracked_events: dict[str, list[bytes]] = {}
         self.early_request_sent: dict[str, bool] = {}
         self.object_desc_speed = InferenceSpeed(self.metrics.object_desc_speed)
         self.object_desc_dps = EventsPerSecond()
         self.object_desc_dps.start()
+        self._description_executor = BoundedDescriptionExecutor(
+            "object_description",
+            max_workers=OBJECT_DESCRIPTION_WORKERS,
+            max_pending=OBJECT_DESCRIPTION_PENDING_LIMIT,
+        )
+        self._description_shutdown = False
+        self._breaker_lock = threading.Lock()
+        self._consecutive_failures = 0
+        self._breaker_open_until = 0.0
+        self._breaker_half_open = False
 
     def __handle_frame_update(
         self, camera: str, data: dict, yuv_frame: np.ndarray
@@ -71,14 +91,22 @@ class ObjectDescriptionProcessor(PostProcessorApi):
             if data["id"] not in self.tracked_events:
                 self.tracked_events[data["id"]] = []
 
-            data["thumbnail"] = create_thumbnail(yuv_frame, data["box"])
+            thumbnail = create_thumbnail(
+                yuv_frame,
+                data["box"],
+                height=OBJECT_DESCRIPTION_THUMBNAIL_HEIGHT,
+                quality=OBJECT_DESCRIPTION_THUMBNAIL_QUALITY,
+            )
+
+            if thumbnail is None:
+                return
 
             # Limit the number of thumbnails saved
             if len(self.tracked_events[data["id"]]) >= MAX_THUMBNAILS:
                 # Always keep the first thumbnail for the event
                 self.tracked_events[data["id"]].pop(1)
 
-            self.tracked_events[data["id"]].append(data)
+            self.tracked_events[data["id"]].append(thumbnail)
 
         # check if we're configured to send an early request after a minimum number of updates received
         if camera_config.objects.genai.send_triggers.after_significant_updates:
@@ -109,21 +137,9 @@ class ObjectDescriptionProcessor(PostProcessorApi):
                         if camera_config.objects.genai.debug_save_thumbnails:
                             self._save_debug_thumbnails(data["id"])
 
-                        # Copy thumbnails to avoid holding references after cleanup
-                        thumbnails_copy = [
-                            data["thumbnail"][:] if data.get("thumbnail") else None
-                            for data in self.tracked_events[data["id"]]
-                            if data.get("thumbnail")
-                        ]
-                        threading.Thread(
-                            target=self._genai_embed_description,
-                            name=f"_genai_embed_description_{event.id}",
-                            daemon=True,
-                            args=(
-                                event,
-                                thumbnails_copy,
-                            ),
-                        ).start()
+                        # Snapshot immutable bytes without copying the images
+                        thumbnails_snapshot = tuple(self.tracked_events[data["id"]])
+                        self._submit_description(event, thumbnails_snapshot)
 
     def __handle_frame_finalize(
         self, camera: str, event: Event, thumbnail: bytes
@@ -178,29 +194,21 @@ class ObjectDescriptionProcessor(PostProcessorApi):
             f"Trying {source} regeneration for {event}, has_snapshot: {event.has_snapshot}"
         )
 
+        snapshot_image: bytes | None = None
         if event.has_snapshot and source == "snapshot":
             snapshot_image = self._read_and_crop_snapshot(event)
             if not snapshot_image:
                 return
 
-        embed_image = (
-            [snapshot_image]
-            if event.has_snapshot and source == "snapshot"
-            # Copy thumbnails to avoid holding references
-            else (
-                [
-                    data["thumbnail"][:] if data.get("thumbnail") else None
-                    for data in self.tracked_events[event_id]
-                    if data.get("thumbnail")
-                ]
-                if len(self.tracked_events.get(event_id, [])) > 0
-                else [thumbnail]
-            )
-        )
+        embed_image: tuple[bytes, ...]
+        if snapshot_image is not None:
+            embed_image = (snapshot_image,)
+        elif len(self.tracked_events.get(event_id, [])) > 0:
+            embed_image = tuple(self.tracked_events[event_id])
+        else:
+            embed_image = (thumbnail,)
 
-        self._genai_embed_description(
-            event, [img for img in embed_image if img is not None]
-        )
+        self._submit_description(event, embed_image)
 
     def process_data(self, frame_data: dict, data_type: PostProcessDataEnum) -> None:
         """Process a frame update."""
@@ -278,6 +286,7 @@ class ObjectDescriptionProcessor(PostProcessorApi):
     ) -> None:
         event_id = str(event.id)
 
+        snapshot_image: bytes | None = None
         if event.has_snapshot and camera_config.objects.genai.use_snapshot:
             snapshot_image = self._read_and_crop_snapshot(event)
 
@@ -290,34 +299,18 @@ class ObjectDescriptionProcessor(PostProcessorApi):
         # ensure we have a jpeg to pass to the model
         thumbnail = ensure_jpeg_bytes(thumbnail)
 
-        embed_image = (
-            [snapshot_image]
-            if event.has_snapshot and camera_config.objects.genai.use_snapshot
-            # Copy thumbnails to avoid holding references after cleanup
-            else (
-                [
-                    data["thumbnail"][:] if data.get("thumbnail") else None
-                    for data in self.tracked_events[event_id]
-                    if data.get("thumbnail")
-                ]
-                if num_thumbnails > 0
-                else [thumbnail]
-            )
-        )
+        embed_image: tuple[bytes, ...]
+        if snapshot_image is not None:
+            embed_image = (snapshot_image,)
+        elif num_thumbnails > 0:
+            embed_image = tuple(self.tracked_events[event_id])
+        else:
+            embed_image = (thumbnail,)
 
         if camera_config.objects.genai.debug_save_thumbnails and num_thumbnails > 0:
             self._save_debug_thumbnails(event_id)
 
-        # Generate the description. Call happens in a thread since it is network bound.
-        threading.Thread(
-            target=self._genai_embed_description,
-            name=f"_genai_embed_description_{event_id}",
-            daemon=True,
-            args=(
-                event,
-                embed_image,
-            ),
-        ).start()
+        self._submit_description(event, embed_image)
 
         # Clean up tracked events and early request state
         self.cleanup_event(event_id)
@@ -331,22 +324,99 @@ class ObjectDescriptionProcessor(PostProcessorApi):
             parents=True, exist_ok=True
         )
 
-        for idx, data in enumerate(tracked, 1):
-            jpg_bytes: bytes | None = data["thumbnail"]
-
-            if jpg_bytes is None:
+        for idx, jpg_bytes in enumerate(tracked, 1):
+            if not jpg_bytes:
                 logger.warning(f"Unable to save thumbnail {idx} for {event_id}.")
-            else:
-                with open(
-                    os.path.join(
-                        CLIPS_DIR,
-                        f"genai-requests/{event_id}/{idx}.jpg",
-                    ),
-                    "wb",
-                ) as j:
-                    j.write(jpg_bytes)
+                continue
 
-    def _genai_embed_description(self, event: Event, thumbnails: list[bytes]) -> None:
+            with open(
+                os.path.join(
+                    CLIPS_DIR,
+                    f"genai-requests/{event_id}/{idx}.jpg",
+                ),
+                "wb",
+            ) as j:
+                j.write(jpg_bytes)
+
+    def _submit_description(self, event: Event, thumbnails: Sequence[bytes]) -> bool:
+        """Submit a bounded object description unless the breaker is open."""
+        if not self._breaker_allows_enqueue():
+            logger.debug(
+                "Skipping object description for %s: breaker is open", event.id
+            )
+            return False
+
+        return self._description_executor.submit(
+            str(event.id),
+            partial(self._genai_embed_description, event, thumbnails),
+        )
+
+    def _breaker_allows_enqueue(self) -> bool:
+        """Return whether new object description work may be queued."""
+        with self._breaker_lock:
+            return (
+                not self._breaker_half_open
+                and self._breaker_open_until <= time.monotonic()
+            )
+
+    def _breaker_allows_attempt(self) -> bool:
+        """Allow one half-open probe after the cooldown expires."""
+        now = time.monotonic()
+
+        with self._breaker_lock:
+            if self._breaker_open_until == 0.0:
+                return True
+
+            if now < self._breaker_open_until:
+                return False
+
+            if self._breaker_half_open:
+                return False
+
+            self._breaker_half_open = True
+            logger.info("Object description breaker half-open; allowing one probe")
+            return True
+
+    def _record_model_failure(self) -> None:
+        """Record a model failure and open or reopen the breaker if needed."""
+        now = time.monotonic()
+
+        with self._breaker_lock:
+            self._consecutive_failures += 1
+
+            if self._breaker_half_open:
+                self._breaker_half_open = False
+                self._breaker_open_until = now + OBJECT_DESCRIPTION_BREAKER_OPEN_SECONDS
+                logger.warning(
+                    "Object description breaker reopened after a failed probe"
+                )
+                return
+
+            if self._breaker_open_until > now:
+                # Do not extend an open cooldown for stale in-flight failures.
+                return
+
+            if self._consecutive_failures >= OBJECT_DESCRIPTION_BREAKER_FAILURES:
+                self._breaker_open_until = now + OBJECT_DESCRIPTION_BREAKER_OPEN_SECONDS
+                logger.warning(
+                    "Object description breaker opened after %d consecutive failures",
+                    self._consecutive_failures,
+                )
+
+    def _record_model_success(self) -> None:
+        """Close the breaker after a successful model response."""
+        with self._breaker_lock:
+            was_open = self._breaker_open_until > 0.0 or self._breaker_half_open
+            self._consecutive_failures = 0
+            self._breaker_open_until = 0.0
+            self._breaker_half_open = False
+
+        if was_open:
+            logger.info("Object description breaker closed after a successful request")
+
+    def _genai_embed_description(
+        self, event: Event, thumbnails: Sequence[bytes]
+    ) -> None:
         """Embed the description for an event."""
         start = datetime.datetime.now().timestamp()
         camera_config = self.config.cameras[str(event.camera)]
@@ -355,13 +425,26 @@ class ObjectDescriptionProcessor(PostProcessorApi):
         if client is None:
             return
 
-        description = client.generate_object_description(
-            camera_config, thumbnails, event
-        )
+        if not self._breaker_allows_attempt():
+            logger.debug(
+                "Skipping object description for %s: breaker is open", event.id
+            )
+            return
+
+        try:
+            description = client.generate_object_description(
+                camera_config, list(thumbnails), event
+            )
+        except Exception:
+            self._record_model_failure()
+            raise
 
         if not description:
+            self._record_model_failure()
             logger.debug("Failed to generate description for %s", event.id)
             return
+
+        self._record_model_success()
 
         # fire and forget description update
         self.requestor.send_data(
@@ -395,3 +478,37 @@ class ObjectDescriptionProcessor(PostProcessorApi):
             len(thumbnails),
             description,
         )
+
+    def stats(self) -> dict[str, Any]:
+        """Return bounded executor and breaker state for observability."""
+        executor_stats = self._description_executor.stats()
+
+        with self._breaker_lock:
+            now = time.monotonic()
+            if self._breaker_half_open:
+                breaker_state = "half_open"
+            elif self._breaker_open_until > now:
+                breaker_state = "open"
+            else:
+                breaker_state = "closed"
+
+            breaker_stats = {
+                "state": breaker_state,
+                "consecutive_failures": self._consecutive_failures,
+                "open_remaining_seconds": round(
+                    max(0.0, self._breaker_open_until - now), 3
+                ),
+            }
+
+        return {"executor": executor_stats, "breaker": breaker_stats}
+
+    def shutdown(self) -> None:
+        """Stop accepting description work and release the executor."""
+        if self._description_shutdown:
+            return
+
+        executor = getattr(self, "_description_executor", None)
+        if executor is not None:
+            executor.shutdown()
+
+        self._description_shutdown = True

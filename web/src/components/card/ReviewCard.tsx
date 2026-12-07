@@ -39,6 +39,10 @@ import { cn } from "@/lib/utils";
 import { LuCircle } from "react-icons/lu";
 import { MdAutoAwesome } from "react-icons/md";
 import { GenAISummaryDialog } from "../overlay/chip/GenAISummaryChip";
+import {
+  FastTriageChip,
+  FastTriageDialog,
+} from "../overlay/chip/FastTriageChip";
 import { getTranslatedLabel } from "@/utils/i18n";
 import { formatList } from "@/utils/stringUtil";
 
@@ -245,6 +249,11 @@ export default function ReviewCard({
             </span>
           </div>
         </GenAISummaryDialog>
+      )}
+      {event.data.fast_triage && (
+        <FastTriageDialog review={event}>
+          <FastTriageChip review={event} />
+        </FastTriageDialog>
       )}
     </div>
   );

@@ -8,6 +8,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
+  TrackedTargetHost,
   TrackedTargetKind,
   TrackedTargetMatchMode,
 } from "@/types/trackedTarget";
@@ -30,6 +31,9 @@ type TargetCaptureDialogProps = {
   framesInsufficient?: boolean;
   faceMinArea?: number;
   plateMinArea?: number;
+  sourceWidth?: number;
+  sourceHeight?: number;
+  candidateHost?: TrackedTargetHost | null;
   onCreated: () => void;
 };
 
@@ -39,6 +43,12 @@ const inputClass =
 const FACE_SAMPLE_MIN = 3;
 const FACE_SAMPLE_MAX = 5;
 const INITIAL_SAMPLE_ID = "initial";
+const PLATE_REJECTION_REASONS = new Set([
+  "format",
+  "length",
+  "too_small",
+  "no_detection",
+]);
 
 type FaceSample = {
   id: string;
@@ -70,6 +80,9 @@ export default function TargetCaptureDialog({
   framesInsufficient = false,
   faceMinArea = 750,
   plateMinArea = 1000,
+  sourceWidth,
+  sourceHeight,
+  candidateHost,
   onCreated,
 }: TargetCaptureDialogProps) {
   const { t } = useTranslation(["views/trackedTargets"]);
@@ -82,6 +95,7 @@ export default function TargetCaptureDialog({
   const [faceScore, setFaceScore] = useState<number | null>(null);
   const [plate, setPlate] = useState("");
   const [plateScore, setPlateScore] = useState<number | null>(null);
+  const [plateRejection, setPlateRejection] = useState<string | null>(null);
   const [matchMode, setMatchMode] = useState<TrackedTargetMatchMode>("exact");
   const [matchDistance, setMatchDistance] = useState("");
   const [targetName, setTargetName] = useState("");
@@ -218,6 +232,7 @@ export default function TargetCaptureDialog({
     setFaceScore(null);
     setPlate("");
     setPlateScore(null);
+    setPlateRejection(null);
     setMatchMode("exact");
     setMatchDistance("");
     setTargetName("");
@@ -245,6 +260,7 @@ export default function TargetCaptureDialog({
       setRecognizing(true);
       setRecognized(false);
       setRecognizedFaceName(null);
+      setPlateRejection(null);
       setError(null);
 
       const formData = new FormData();
@@ -275,8 +291,26 @@ export default function TargetCaptureDialog({
             setRecognized(true);
           }
         } else {
+          const params = new URLSearchParams({ camera });
+
+          if (
+            sourceWidth !== undefined &&
+            Number.isFinite(sourceWidth) &&
+            sourceWidth > 0
+          ) {
+            params.set("source_width", String(Math.round(sourceWidth)));
+          }
+
+          if (
+            sourceHeight !== undefined &&
+            Number.isFinite(sourceHeight) &&
+            sourceHeight > 0
+          ) {
+            params.set("source_height", String(Math.round(sourceHeight)));
+          }
+
           const response = await axios.post(
-            `lpr/recognize_plate?camera=${encodeURIComponent(camera)}`,
+            `lpr/recognize_plate?${params.toString()}`,
             formData,
           );
 
@@ -288,16 +322,32 @@ export default function TargetCaptureDialog({
                 ? response.data.confidence
                 : null,
             );
+            setPlateRejection(null);
             setRecognized(true);
+          } else if (
+            typeof response.data?.reason === "string" &&
+            PLATE_REJECTION_REASONS.has(response.data.reason)
+          ) {
+            setPlateRejection(response.data.reason);
           }
         }
-      } catch {
-        // Leave the manual input path available when recognition is unavailable.
+      } catch (err) {
+        // A plate rejection returns HTTP 400 with the reason in the body.
+        const reason = axios.isAxiosError(err)
+          ? err.response?.data?.reason
+          : undefined;
+
+        if (typeof reason === "string" && PLATE_REJECTION_REASONS.has(reason)) {
+          setPlateRejection(reason);
+        } else {
+          // Leave the manual input path available when recognition is unavailable.
+          setPlateRejection(null);
+        }
       } finally {
         setRecognizing(false);
       }
     },
-    [camera, imageFile],
+    [camera, imageFile, sourceHeight, sourceWidth],
   );
 
   useEffect(() => {
@@ -694,8 +744,24 @@ export default function TargetCaptureDialog({
                       plate,
                       score: plateScore.toFixed(2),
                     })
-                  : t("capture.plate_no_match")}
+                  : plateRejection
+                    ? t(`capture.plate_reject_${plateRejection}`)
+                    : t("capture.plate_no_match")}
         </div>
+
+        {kindChosen && kind === "plate" && (
+          <div
+            data-testid="plate-host-verification"
+            data-host-verified={
+              candidateHost?.kind === "vehicle" ? "true" : "false"
+            }
+            className="text-xs text-muted-foreground"
+          >
+            {candidateHost?.kind === "vehicle"
+              ? t("capture.plate_host_confirmed")
+              : t("capture.plate_host_unverified")}
+          </div>
+        )}
 
         {kindChosen && kind === "face" && registrationRequired && (
           <div

@@ -286,7 +286,7 @@ class FaceRecognitionConfig(FrigateBaseModel):
     enabled: bool = Field(
         default=False,
         title="Enable face recognition",
-        description="Enable or disable face recognition for all cameras; can be overridden per-camera.",
+        description="Master switch for face recognition. Each camera must also enable face_recognition in its own configuration.",
     )
     model_size: ModelSizeEnum = Field(
         default=ModelSizeEnum.small,
@@ -348,7 +348,7 @@ class CameraFaceRecognitionConfig(FrigateBaseModel):
     enabled: bool = Field(
         default=False,
         title="Enable face recognition",
-        description="Enable or disable face recognition.",
+        description="Enable face recognition on this camera. The global face_recognition master switch must also be enabled.",
     )
     min_area: int = Field(
         default=750,
@@ -381,7 +381,7 @@ class LicensePlateRecognitionConfig(FrigateBaseModel):
     enabled: bool = Field(
         default=False,
         title="Enable LPR",
-        description="Enable or disable license plate recognition for all cameras; can be overridden per-camera.",
+        description="Master switch for license plate recognition. Each camera must also enable lpr in its own configuration.",
     )
     model_size: ModelSizeEnum = Field(
         default=ModelSizeEnum.small,
@@ -462,7 +462,7 @@ class CameraLicensePlateRecognitionConfig(FrigateBaseModel):
     enabled: bool = Field(
         default=False,
         title="Enable LPR",
-        description="Enable or disable LPR on this camera.",
+        description="Enable license plate recognition on this camera. The global lpr master switch must also be enabled.",
     )
     expire_time: int = Field(
         default=3,

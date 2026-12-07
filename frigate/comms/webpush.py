@@ -193,6 +193,7 @@ class WebPushClient(Communicator):
             for c in self.config.cameras.values()
         }
         self.last_notification_time: float = float("-inf")
+        self.fast_triage_notified: set[str] = set()
         self.user_cameras: dict[str, set[str]] = {}
         self.notification_queue: queue.Queue[PushNotification] = queue.Queue()
         self.notification_thread: threading.Thread | None = None
@@ -571,9 +572,25 @@ class WebPushClient(Communicator):
         if self._within_cooldown(camera):
             return
 
+        state = payload["type"]
+        reviewId = payload["after"]["id"]
+
+        if state == "fast_triage":
+            fast_triage = payload["after"]["data"].get("fast_triage") or {}
+            fast_config = self.config.cameras[camera].review.genai.fast_triage
+
+            if (
+                not fast_config.notify
+                or fast_triage.get("status") != "success"
+                or not fast_triage.get("needs_review")
+                or reviewId in self.fast_triage_notified
+            ):
+                return
+
         self.check_registrations()
 
-        state = payload["type"]
+        if state == "fast_triage":
+            self.fast_triage_notified.add(reviewId)
 
         # Don't notify if message is an update and important fields don't have an update
         if (
@@ -592,7 +609,6 @@ class WebPushClient(Communicator):
         self.last_camera_notification_time[camera] = current_time
         self.last_notification_time = current_time
 
-        reviewId = payload["after"]["id"]
         sorted_objects: set[str] = set()
 
         for obj in payload["after"]["data"]["objects"]:
@@ -603,9 +619,36 @@ class WebPushClient(Communicator):
         sorted_objects.update(payload["after"]["data"]["audio"])
 
         image = f"{payload['after']['thumb_path'].replace(BASE_DIR, '')}"
-        ended = state == "end" or state == "genai"
+        ended = state == "end" or state == "genai" or state == "fast_triage"
 
-        if state == "genai" and payload["after"]["data"]["metadata"]:
+        if state == "fast_triage":
+            behavior_names = {
+                "possible_fall": "fall",
+                "possible_fight": "fight",
+                "possible_climb": "climb",
+                "possible_fare_evasion": "fare evasion",
+            }
+            detected = [
+                name
+                for key, name in behavior_names.items()
+                if (payload["after"]["data"].get("fast_triage") or {})
+                .get("behaviors", {})
+                .get(key, {})
+                .get("detected")
+            ]
+
+            if len(detected) == 1:
+                behavior_text = detected[0]
+            elif len(detected) == 2:
+                behavior_text = " and ".join(detected)
+            elif len(detected) > 2:
+                behavior_text = f"{', '.join(detected[:-1])}, and {detected[-1]}"
+            else:
+                behavior_text = "behavior"
+
+            title = f"Possible {behavior_text} detected"
+            message = f"Possible behavior on {camera_name}. Review the footage."
+        elif state == "genai" and payload["after"]["data"]["metadata"]:
             base_title = payload["after"]["data"]["metadata"]["title"]
             threat_level = payload["after"]["data"]["metadata"].get(
                 "potential_threat_level", 0

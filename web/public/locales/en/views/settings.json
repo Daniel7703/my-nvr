@@ -391,8 +391,7 @@
       "success": "Successfully saved new camera {{cameraName}}.",
       "failure": "Error saving {{cameraName}}.",
       "localInvalid": "Select a video file first.",
-      "localSuccess": "Local video camera {{cameraName}} created. Restart Frigate to finish applying it.",
-      "previewWarning": "The camera was saved, but live preview is not ready yet. Restart Frigate to finish applying the change."
+      "localSuccess": "Local video camera {{cameraName}} created. Restart Frigate to finish applying it."
     },
     "testResultLabels": {
       "resolution": "Resolution",
@@ -602,7 +601,7 @@
       "localVideoDescription": "Review the selected local video before creating the camera.",
       "localVideoTitle": "Local video",
       "localVideoDetectResolution": "Detect resolution: {{width}}x{{height}}",
-      "localVideoRestartNotice": "Restart Frigate after saving to apply all camera settings. Live view uses the same looping file through go2rtc."
+      "localVideoRestartNotice": "Restart Frigate after saving to apply all camera settings. Live view uses the built-in jsmpeg player and does not create a go2rtc stream."
     }
   },
   "cameraManagement": {
@@ -820,6 +819,16 @@
       "toast": {
         "success": "Review Classification configuration has been saved. Restart Frigate to apply changes."
       }
+    },
+    "fastTriage": {
+      "title": "Fast Behavior Triage",
+      "desc": "Run an optional early check for possible falls, fights, climbing, or fare evasion while a review is active. Results are possibilities only and always need human review.",
+      "limitZones": "Limit fast behavior triage to specific zones",
+      "zoneTip": "Fast behavior triage can trigger when a person is in {{zone}} on {{cameraName}}.",
+      "anyZoneTip": "Fast behavior triage can trigger for any person on {{cameraName}}.",
+      "retryHelp": "Long-running reviews are checked again periodically. The maximum attempts value includes the first check; set it to 1 to disable retries.",
+      "budgetHelp": "Each attempt has a total budget that includes preview frame collection. The total budget must be greater than the model timeout.",
+      "budgetError": "Total budget must be greater than the model timeout."
     }
   },
   "masksAndZones": {
@@ -1579,6 +1588,8 @@
       "resetConfirmIrreversible": "This action cannot be undone.",
       "resetConfirmReview": "Review thumbnails also delete review records and user review status.",
       "resetConfirmActive": "Active recordings and review records will also be deleted immediately.",
+      "resetConfirmEvents": "Tracked object records also delete Browse history, timelines, tracked target hits, plate crops, and embeddings. Recordings, review records, exports, and registered faces are kept unless their media types are also selected.",
+      "resetConfirmFaceAttempts": "Recent face recognitions only delete recognition attempt images. Registered faces and training images are preserved.",
       "resetConfirm": "Reset Media",
       "inProgress": "Sync is in progress. This page is disabled.",
       "status": {
@@ -1606,7 +1617,9 @@
       "review_thumbnails": "Review Thumbnails",
       "previews": "Previews",
       "exports": "Exports",
-      "recordings": "Recordings"
+      "recordings": "Recordings",
+      "events": "Tracked Object Records",
+      "face_attempts": "Recent Face Recognitions"
     },
     "regionGrid": {
       "title": "Region Grid",
@@ -2213,6 +2226,7 @@
       "detectDisabled": "Object detection is disabled. Review items require detected objects to categorize alerts and detections.",
       "detectRuntimeDisabled": "Object detection is enabled in your config, but it is currently turned off for this camera. Review items require detected objects to categorize alerts and detections. Turn it back on from the camera's live view, or check whether an active profile is disabling it.",
       "allNonAlertDetections": "All non-alert activity will be included as detections.",
+      "fastTriageNoDescriptionsProvider": "Fast behavior triage is enabled, but no GenAI provider with the 'descriptions' role is configured. Fast triage results will be unavailable.",
       "genaiImageSourceRecordingsRecordDisabled": "Image source is set to 'recordings', but recording is disabled. Frigate will fall back to preview images.",
       "genaiImageSourceRecordingsRecordRuntimeDisabled": "Image source is set to 'recordings', but recording is currently turned off for this camera even though your config enables it. Frigate will fall back to preview images."
     },

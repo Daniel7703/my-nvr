@@ -1,0 +1,40 @@
+{
+  "title": "快速行为研判",
+  "chip": {
+    "needsReview": "疑似异常行为",
+    "noBehavior": "未发现可疑行为"
+  },
+  "status": {
+    "success": "已完成",
+    "timeout": "已超时",
+    "failed": "失败",
+    "unavailable": "不可用",
+    "skipped": "已跳过"
+  },
+  "statusDescription": {
+    "success": "快速研判已完成。",
+    "timeout": "快速研判未能在时限内完成。核查内容保持不变。",
+    "failed": "快速研判未能完成。核查内容保持不变。",
+    "unavailable": "快速研判已开启，但没有可用的描述模型。",
+    "skipped": "由于可用的预览画面帧不足，快速研判已跳过。"
+  },
+  "possible": "可能发生了异常行为，需要人工复核。",
+  "noBehavior": "未发现可疑行为。这并不代表确认没有发生任何情况。",
+  "behavior": {
+    "fall": "可能摔倒",
+    "fight": "可能打架",
+    "climb": "可能翻越围栏",
+    "fareEvasion": "可能逃票",
+    "detected": "可能",
+    "notDetected": "未检测到"
+  },
+  "reason": {
+    "noDescriptionsModel": "此摄像头未配置描述模型。",
+    "insufficientFrames": "等待时间内没有获得足够的预览画面帧。",
+    "deadlineExceeded": "模型响应前，快速研判的时间预算已耗尽。",
+    "modelError": "模型请求失败。",
+    "invalidResponse": "模型返回的内容不符合要求的格式。"
+  },
+  "scopeNote": "这只是早期提示，并非已确认的事件。它不会改变警报严重级别，核查结束时仍会运行完整摘要。",
+  "metadata": "已分析 {{frames}} 个预览画面帧。"
+}

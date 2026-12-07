@@ -707,12 +707,12 @@ class FrigateConfig(FrigateBaseModel):
     face_recognition: FaceRecognitionConfig = Field(
         default_factory=FaceRecognitionConfig,
         title="Face recognition",
-        description="Settings for face detection and recognition for all cameras; can be overridden per-camera.",
+        description="Settings for face detection and recognition. Cameras must explicitly opt in with face_recognition.enabled.",
     )
     lpr: LicensePlateRecognitionConfig = Field(
         default_factory=LicensePlateRecognitionConfig,
         title="License Plate Recognition",
-        description="License plate recognition settings including detection thresholds, formatting, and known plates.",
+        description="License plate recognition settings including detection thresholds, formatting, and known plates. Cameras must explicitly opt in with lpr.enabled.",
     )
 
     camera_groups: dict[str, CameraGroupConfig] = Field(
@@ -1111,9 +1111,10 @@ class FrigateConfig(FrigateBaseModel):
             modified_global_config = global_config.copy()
 
             # only populate some fields down to the camera level for specific keys
+            # face/lpr enabled is an explicit per-camera opt-in and is never inherited
             allowed_fields_map = {
-                "face_recognition": ["enabled", "min_area"],
-                "lpr": ["enabled", "expire_time", "min_area", "enhancement", "format"],
+                "face_recognition": ["min_area"],
+                "lpr": ["expire_time", "min_area", "enhancement", "format"],
                 "audio_transcription": ["enabled", "live_enabled"],
                 # transcode is camera-level only
                 "live": ["streams", "height", "quality"],
@@ -1261,6 +1262,9 @@ class FrigateConfig(FrigateBaseModel):
             )
             camera_config.review.genai.enabled_in_config = (
                 camera_config.review.genai.enabled
+            )
+            camera_config.review.genai.fast_triage.enabled_in_config = (
+                camera_config.review.genai.fast_triage.enabled
             )
 
             if camera_config.audio.filters is None:

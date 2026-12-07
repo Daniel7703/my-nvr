@@ -18,7 +18,7 @@ import numpy as np
 
 from frigate.comms.detections_updater import DetectionSubscriber, DetectionTypeEnum
 from frigate.comms.inter_process import InterProcessRequestor
-from frigate.comms.review_updater import ReviewDataPublisher
+from frigate.comms.review_updater import FastTriageDataSubscriber, ReviewDataPublisher
 from frigate.config import CameraConfig, FrigateConfig
 from frigate.config.camera.updater import (
     CameraConfigUpdateEnum,
@@ -27,6 +27,7 @@ from frigate.config.camera.updater import (
 from frigate.const import (
     CLEAR_ONGOING_REVIEW_SEGMENTS,
     CLIPS_DIR,
+    UPDATE_REVIEW_FAST_TRIAGE,
     UPSERT_REVIEW_SEGMENT,
 )
 from frigate.models import ReviewSegment
@@ -66,6 +67,9 @@ class PendingReviewSegment:
         self.sub_labels = sub_labels
         self.zones = zones
         self.audio = audio
+        self.person_count = 0
+        self.person_zones: list[str] = []
+        self.fast_triage: dict[str, Any] | None = None
         self.classification_state_changes: list[dict[str, Any]] = []
         # tracked targets matched during this segment
         self.watchlist_targets: list[dict[str, Any]] = []
@@ -117,6 +121,15 @@ class PendingReviewSegment:
         frame: np.ndarray,
         objects: list[dict[str, Any]],
     ) -> None:
+        persons = [o for o in objects if o["label"] == "person"]
+        self.person_count = len(persons)
+        person_zones: set[str] = set()
+
+        for person in persons:
+            person_zones.update(person.get("current_zones", []))
+
+        self.person_zones = sorted(person_zones)
+
         min_x = camera_config.frame_shape[1]
         min_y = camera_config.frame_shape[0]
         max_x = 0
@@ -194,11 +207,18 @@ class PendingReviewSegment:
                     ],
                     "sub_labels": list(self.sub_labels.values()),
                     "zones": self.zones,
+                    "person_count": self.person_count,
+                    "person_zones": self.person_zones,
                     "audio": list(self.audio),
                     "classification_state_changes": self.classification_state_changes,
                     "thumb_time": self.thumb_time,
                     "metadata": None,
                     "watchlist_targets": self.watchlist_targets,
+                    **(
+                        {"fast_triage": self.fast_triage}
+                        if self.fast_triage is not None
+                        else {}
+                    ),
                 },
             }
         )
@@ -288,6 +308,7 @@ class ReviewSegmentMaintainer(threading.Thread):
         )
         self.detection_subscriber = DetectionSubscriber(DetectionTypeEnum.all.value)
         self.review_publisher = ReviewDataPublisher("")
+        self.fast_triage_subscriber = FastTriageDataSubscriber()
 
         # manual events
         self.indefinite_events: dict[str, dict[str, Any]] = {}
@@ -385,6 +406,40 @@ class ReviewSegmentMaintainer(threading.Thread):
             c
             for c in recent
             if c["timestamp"] >= segment.start_time - CLASSIFICATION_STATE_PRE_ROLL
+        )
+
+    def handle_fast_triage_update(self, payload: dict[str, Any]) -> None:
+        """Attach an early behavior result to the active review item.
+
+        If the review already ended, its data was merged into the database by
+        the dispatcher, so there is nothing left to do here.
+        """
+        review_id = payload.get("review_id")
+        camera = payload.get("camera")
+        fast_triage = payload.get("fast_triage")
+
+        if not review_id or not camera or not isinstance(fast_triage, dict):
+            return
+
+        segment = self.active_review_segments.get(camera)
+
+        if segment is None or segment.id != review_id:
+            # The review may have ended between the dispatcher merge and this
+            # message. Re-merge so a later end upsert cannot drop the result.
+            self.requestor.send_data(
+                UPDATE_REVIEW_FAST_TRIAGE,
+                {
+                    "id": review_id,
+                    "camera": camera,
+                    "fast_triage": fast_triage,
+                },
+            )
+            return
+
+        prev_data = segment.get_data(False)
+        segment.fast_triage = fast_triage
+        self._publish_segment_update(
+            segment, self.config.cameras[camera], None, [], prev_data
         )
 
     def handle_classification_state_change(
@@ -843,6 +898,11 @@ class ReviewSegmentMaintainer(threading.Thread):
 
     def run(self) -> None:
         while not self.stop_event.is_set():
+            fast_triage_update = self.fast_triage_subscriber.check_for_update()
+
+            if fast_triage_update:
+                self.handle_fast_triage_update(fast_triage_update)
+
             # check if there is an updated config
             updated_topics = self.config_subscriber.check_for_updates()
 
@@ -1137,4 +1197,5 @@ class ReviewSegmentMaintainer(threading.Thread):
         self.config_subscriber.stop()
         self.requestor.stop()
         self.detection_subscriber.stop()
+        self.fast_triage_subscriber.stop()
         logger.info("Exiting review maintainer...")

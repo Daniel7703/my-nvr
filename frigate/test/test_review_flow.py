@@ -71,6 +71,8 @@ class ReviewFlowTestCase(unittest.TestCase):
         maintainer.recent_classification_state_changes = {}
         maintainer.requestor = MagicMock()
         maintainer.review_publisher = MagicMock()
+        maintainer.fast_triage_subscriber = MagicMock()
+        maintainer.fast_triage_subscriber.check_for_update.return_value = None
         maintainer.config_subscriber = MagicMock()
         maintainer.config_subscriber.check_for_updates.return_value = {}
         maintainer.detection_subscriber = MagicMock()

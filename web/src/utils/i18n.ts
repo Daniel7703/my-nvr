@@ -60,6 +60,7 @@ i18n
       "views/motionSearch",
       "views/recording",
       "views/replay",
+      "views/review",
       "views/search",
       "views/settings",
       "views/system",

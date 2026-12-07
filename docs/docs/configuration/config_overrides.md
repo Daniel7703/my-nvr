@@ -187,36 +187,41 @@ A few things worth knowing beyond that:
 - Some sections exist **only at the camera level**, such as `zones` and `onvif`.
 - Some sections are **partially overridable**, meaning a camera accepts only a few of the keys available globally. `face_recognition`, `lpr`, and `audio_transcription` work this way, and the reference config notes which keys apply.
 
-## Enrichments that must be enabled globally first
+## Enrichments that require a global master switch and camera opt-in
 
-License plate recognition and face recognition are special: the global setting is not just a default, it is a switch that must be on before any camera can use the feature. Enabling one on a camera while it is disabled globally is a configuration error, and Frigate will refuse to start:
+License plate recognition and face recognition are special: `face_recognition.enabled` and `lpr.enabled` at the global level are master switches, not defaults that cameras inherit. Both levels must be enabled for a camera to use the feature:
+
+1. Enable the feature globally. This starts the shared model and background processors.
+2. Enable it explicitly on each camera that should run it.
+
+Enabling one on a camera while it is disabled globally is a configuration error, and Frigate will refuse to start:
 
 ```
 Camera driveway has lpr enabled but lpr is disabled at the global level of the config. You must enable lpr at the global level.
 ```
 
-Enable the feature globally, then turn it off on the cameras that don't need it.
+Cameras do not inherit `enabled` from the global setting. A camera that omits `enabled` stays disabled even when the global master switch is on. Tuning fields such as `min_area`, `format`, and `enhancement` still inherit normally.
 
 <ConfigTabs>
 <TabItem value="ui">
 
 1. Navigate to <NavPath path="Settings > Global configuration > License plate recognition" /> and enable **LPR**.
-2. Navigate to <NavPath path="Settings > Camera configuration > License plate recognition" />, select each camera that should not run LPR, and disable the **Enable LPR** toggle.
+2. Navigate to <NavPath path="Settings > Camera configuration > License plate recognition" />, select each camera that should run LPR, and enable the **Enable LPR** toggle.
 
 </TabItem>
 <TabItem value="yaml">
 
 ```yaml
 lpr:
-  enabled: true
+  enabled: true # global master switch
 
 cameras:
   driveway:
-    ffmpeg: ... # inherits lpr, enabled
-  backyard:
     ffmpeg: ...
     lpr:
-      enabled: false # opted out
+      enabled: true # explicit camera opt-in
+  backyard:
+    ffmpeg: ... # no lpr.enabled, so LPR stays off here
 ```
 
 </TabItem>
@@ -241,4 +246,4 @@ Profiles are applied on top of a camera's already-resolved configuration, so a p
 - Writing a value on a camera overrides it, even if it matches the global value. Remove it to inherit again.
 - Lists replace the global list. Maps merge into it.
 - An empty list is an override, not an omission.
-- `lpr` and `face_recognition` must be enabled globally before a camera can use them.
+- `lpr` and `face_recognition` require the global master switch and an explicit `enabled: true` on each camera that should use them.

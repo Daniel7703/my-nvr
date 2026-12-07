@@ -432,11 +432,19 @@ class HardwareStats:
 
             if (
                 config.face_recognition.enabled
+                and any(
+                    camera.face_recognition.enabled
+                    for camera in config.cameras.values()
+                )
                 and (config.face_recognition.device or "GPU") != "CPU"
             ):
                 names.add(gpu)
 
-            if config.lpr.enabled and (config.lpr.device or "AUTO") != "CPU":
+            if (
+                config.lpr.enabled
+                and any(camera.lpr.enabled for camera in config.cameras.values())
+                and (config.lpr.device or "AUTO") != "CPU"
+            ):
                 names.add(gpu)
 
         # audio transcription runs on CUDA only, and the device is global only

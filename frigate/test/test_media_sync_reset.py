@@ -17,6 +17,10 @@ from frigate.models import (
     Previews,
     Recordings,
     ReviewSegment,
+    Timeline,
+    TrackedTarget,
+    TrackedTargetHit,
+    Trigger,
     UserReviewStatus,
 )
 from frigate.util.media import (
@@ -27,7 +31,9 @@ from frigate.util.media import (
     reset_all_media,
     reset_event_snapshots,
     reset_event_thumbnails,
+    reset_events,
     reset_exports,
+    reset_face_attempts,
     reset_previews,
     reset_recordings,
     reset_review_thumbnails,
@@ -45,6 +51,10 @@ class TestMediaSyncReset(unittest.TestCase):
             Previews,
             Recordings,
             ReviewSegment,
+            Timeline,
+            TrackedTarget,
+            TrackedTargetHit,
+            Trigger,
             UserReviewStatus,
         ]
         self.db.bind(self.models)
@@ -57,6 +67,7 @@ class TestMediaSyncReset(unittest.TestCase):
         self.thumb_dir = os.path.join(root, "thumbs")
         self.export_dir = os.path.join(root, "exports")
         self.record_dir = os.path.join(root, "recordings")
+        self.face_dir = os.path.join(self.clips_dir, "faces")
         os.makedirs(self.clips_dir)
         os.makedirs(self.thumb_dir)
         os.makedirs(self.export_dir)
@@ -67,6 +78,7 @@ class TestMediaSyncReset(unittest.TestCase):
             ("THUMB_DIR", self.thumb_dir),
             ("EXPORT_DIR", self.export_dir),
             ("RECORD_DIR", self.record_dir),
+            ("FACE_DIR", self.face_dir),
         ):
             patcher = patch(f"frigate.util.media.{name}", value)
             patcher.start()
@@ -129,12 +141,23 @@ class TestMediaSyncReset(unittest.TestCase):
             records_deleted=3,
             skipped=4,
         )
+        results.events = SyncResult(
+            media_type="events",
+            files_deleted=5,
+            records_deleted=4,
+        )
+        results.face_attempts = SyncResult(
+            media_type="face_attempts",
+            files_deleted=1,
+        )
         payload = results.to_dict()
         self.assertTrue(payload["reset"])
-        self.assertEqual(payload["totals"]["files_deleted"], 2)
-        self.assertEqual(payload["totals"]["records_deleted"], 3)
+        self.assertEqual(payload["totals"]["files_deleted"], 8)
+        self.assertEqual(payload["totals"]["records_deleted"], 7)
         self.assertEqual(payload["totals"]["skipped"], 4)
         self.assertEqual(payload["event_snapshots"]["orphans_deleted"], 0)
+        self.assertEqual(payload["events"]["records_deleted"], 4)
+        self.assertEqual(payload["face_attempts"]["files_deleted"], 1)
 
     def test_delete_reset_files_tolerates_missing_and_failure(self):
         existing = self._write(os.path.join(self.clips_dir, "existing.jpg"))
@@ -388,6 +411,209 @@ class TestMediaSyncReset(unittest.TestCase):
         self.assertFalse(Recordings.select().exists())
         event = Event.get(Event.id == "clip-event")
         self.assertFalse(event.has_clip)
+
+    def test_reset_events_deletes_dependencies_and_preserves_other_data(self):
+        now = datetime.datetime.now().timestamp()
+        self._create_event("event-one")
+        self._create_event("event-two", camera="side")
+        Timeline.create(
+            timestamp=now,
+            camera="front_door",
+            source="tracked_object",
+            source_id="event-one",
+            class_type="entered_zone",
+            data={},
+        )
+        Timeline.create(
+            timestamp=now,
+            camera="side",
+            source="tracked_object",
+            source_id="event-two",
+            class_type="entered_zone",
+            data={},
+        )
+        Timeline.create(
+            timestamp=now,
+            camera="front_door",
+            source="audio",
+            source_id="keep-timeline",
+            class_type="audio_heard",
+            data={},
+        )
+        TrackedTarget.create(
+            id="face-target",
+            name="Person",
+            kind="face",
+            face_name="Person",
+            created_at=now,
+            updated_at=now,
+        )
+        TrackedTargetHit.create(
+            id="hit-event",
+            target_id="face-target",
+            camera="front_door",
+            event_id="event-one",
+            object_id="event-one",
+            kind="face",
+            value="Person",
+            score=0.95,
+            timestamp=now,
+        )
+        TrackedTargetHit.create(
+            id="hit-no-event",
+            target_id="face-target",
+            camera="front_door",
+            event_id=None,
+            object_id=None,
+            kind="face",
+            value="Person",
+            score=0.95,
+            timestamp=now,
+        )
+        review = ReviewSegment.create(
+            id="review-keep",
+            camera="front_door",
+            start_time=now - 10,
+            end_time=now,
+            severity="alert",
+            thumb_path=os.path.join(
+                self.clips_dir, "review", "thumb-front_door-review-keep.webp"
+            ),
+            data={},
+        )
+        UserReviewStatus.create(
+            user_id="reviewer", review_segment=review, has_been_reviewed=True
+        )
+        Recordings.create(
+            id="recording-keep",
+            camera="front_door",
+            path=os.path.join(self.record_dir, "keep.mp4"),
+            start_time=now - 10,
+            end_time=now,
+            duration=10,
+        )
+        Previews.create(
+            id="preview-keep",
+            camera="front_door",
+            path=os.path.join(self.clips_dir, "previews", "keep.mp4"),
+            start_time=now - 10,
+            end_time=now,
+            duration=10,
+        )
+        export_case = ExportCase.create(
+            id="case-keep",
+            name="case",
+            description="",
+            created_at=now,
+            updated_at=now,
+        )
+        Export.create(
+            id="export-keep",
+            camera="front_door",
+            name="keep",
+            date=now,
+            video_path=os.path.join(self.export_dir, "keep.mp4"),
+            thumb_path=os.path.join(self.clips_dir, "export", "keep.jpg"),
+            in_progress=False,
+            export_case=export_case,
+        )
+        Trigger.create(
+            camera="front_door",
+            name="keep-trigger",
+            type="face",
+            data="{}",
+            threshold=0.5,
+            model="arcface",
+            embedding=b"embedding",
+            triggering_event_id="event-one",
+            last_triggered=now,
+        )
+
+        snapshot = self._write(os.path.join(self.clips_dir, "front_door-event-one.jpg"))
+        clean_webp = self._write(
+            os.path.join(self.clips_dir, "front_door-event-one-clean.webp")
+        )
+        clean_png = self._write(
+            os.path.join(self.clips_dir, "front_door-event-one-clean.png")
+        )
+        plate = self._write(
+            os.path.join(self.clips_dir, "front_door-event-one-plate.webp")
+        )
+        thumb = self._write(
+            os.path.join(self.thumb_dir, "front_door", "event-one.webp")
+        )
+        other_thumb = self._write(
+            os.path.join(self.thumb_dir, "side", "event-two.webp")
+        )
+        review_thumb = self._write(review.thumb_path)
+        preview = self._write(os.path.join(self.clips_dir, "previews", "keep.mp4"))
+        export_thumb = self._write(os.path.join(self.clips_dir, "export", "keep.jpg"))
+        face_image = self._write(os.path.join(self.face_dir, "Person", "keep.webp"))
+
+        result = reset_events()
+
+        self.assertEqual(result.files_checked, 6)
+        self.assertEqual(result.files_deleted, 6)
+        self.assertEqual(result.records_deleted, 5)
+        for path in (snapshot, clean_webp, clean_png, plate, thumb, other_thumb):
+            self.assertFalse(os.path.exists(path))
+        for path in (review_thumb, preview, export_thumb, face_image):
+            self.assertTrue(os.path.exists(path))
+
+        self.assertFalse(Event.select().exists())
+        self.assertEqual(Timeline.select().count(), 1)
+        self.assertEqual(Timeline.get().source_id, "keep-timeline")
+        self.assertEqual(TrackedTargetHit.select().count(), 1)
+        self.assertEqual(TrackedTargetHit.get().id, "hit-no-event")
+        self.assertTrue(
+            ReviewSegment.select().where(ReviewSegment.id == "review-keep").exists()
+        )
+        self.assertTrue(UserReviewStatus.select().exists())
+        self.assertTrue(
+            Recordings.select().where(Recordings.id == "recording-keep").exists()
+        )
+        self.assertTrue(Previews.select().where(Previews.id == "preview-keep").exists())
+        self.assertTrue(Export.select().where(Export.id == "export-keep").exists())
+        self.assertTrue(
+            ExportCase.select().where(ExportCase.id == "case-keep").exists()
+        )
+        self.assertTrue(Trigger.select().where(Trigger.name == "keep-trigger").exists())
+        self.assertTrue(
+            TrackedTarget.select().where(TrackedTarget.id == "face-target").exists()
+        )
+
+    def test_reset_face_attempts_deletes_train_directory_only(self):
+        train_dir = os.path.join(self.face_dir, "train")
+        first = self._write(os.path.join(train_dir, "event-one.webp"))
+        nested = self._write(os.path.join(train_dir, "nested", "event-two.webp"))
+        registered = self._write(
+            os.path.join(self.face_dir, "Person", "registered.webp")
+        )
+        root_image = self._write(os.path.join(self.face_dir, "root.webp"))
+
+        result = reset_face_attempts()
+
+        self.assertEqual(result.files_checked, 2)
+        self.assertEqual(result.files_deleted, 2)
+        self.assertEqual(result.records_deleted, 0)
+        self.assertEqual(result.skipped, 0)
+        self.assertFalse(os.path.exists(first))
+        self.assertFalse(os.path.exists(nested))
+        self.assertTrue(os.path.exists(registered))
+        self.assertTrue(os.path.exists(root_image))
+
+    def test_reset_all_includes_events_and_face_attempts(self):
+        self._create_event("all-event")
+        attempt = self._write(os.path.join(self.face_dir, "train", "all-event.webp"))
+
+        results = reset_all_media(["all"])
+
+        self.assertIsNotNone(results.events)
+        self.assertIsNotNone(results.face_attempts)
+        self.assertEqual(results.events.records_deleted, 1)  # type: ignore[union-attr]
+        self.assertEqual(results.face_attempts.files_deleted, 1)  # type: ignore[union-attr]
+        self.assertFalse(Event.select().exists())
+        self.assertFalse(os.path.exists(attempt))
 
     def test_reset_all_continues_after_type_failure(self):
         self._create_event("snapshot-event")
