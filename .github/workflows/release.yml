@@ -123,6 +123,7 @@ jobs:
             docker run --rm \
               -v "$HOME/.docker/config.json:/config.json" \
               ${SKOPEO} inspect \
+              --raw \
               --authfile /config.json \
               "docker://$1" >/dev/null
           }
