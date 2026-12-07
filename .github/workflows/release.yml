@@ -7,6 +7,10 @@ on:
         description: "Release tag to publish, for example v0.5.1"
         required: true
         type: string
+      image_repo:
+        description: "Optional GHCR repository (owner/name). Defaults to the current repository or the IMAGE_REPO variable."
+        required: false
+        type: string
   release:
     types: [published]
 
@@ -25,8 +29,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - id: lowercaseRepo
-        run: echo "lowercase=${GITHUB_REPOSITORY,,}" >> $GITHUB_OUTPUT
       - name: Log in to the Container registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         with:
@@ -38,7 +40,7 @@ jobs:
         env:
           INPUT_TAG: ${{ inputs.tag }}
           EVENT_TAG: ${{ github.event.release.tag_name }}
-          LOWERCASE_REPO: ${{ steps.lowercaseRepo.outputs.lowercase }}
+          IMAGE_REPO: ${{ inputs.image_repo || vars.IMAGE_REPO || github.repository }}
         run: |
           set -euo pipefail
 
@@ -48,6 +50,13 @@ jobs:
             echo "::error::Release tag must be a version tag such as v0.5.1, got '${TAG}'"
             exit 1
           fi
+
+          if [[ ! "${IMAGE_REPO}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "::error::image_repo must look like owner/name, got '${IMAGE_REPO}'"
+            exit 1
+          fi
+
+          LOWERCASE_REPO="${IMAGE_REPO,,}"
 
           git fetch --tags --force
           RELEASE_SHA=$(git rev-parse "${TAG}^{commit}")
