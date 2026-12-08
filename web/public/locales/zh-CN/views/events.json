@@ -78,6 +78,11 @@
   "normalActivity": "正常",
   "needsReview": "需要核查",
   "securityConcern": "安全隐患",
+  "riskLevel": {
+    "none": "无",
+    "suspicious": "可疑",
+    "serious": "严重"
+  },
   "select_all": "所有",
   "motionSearch": {
     "menuItem": "画面变动搜索",

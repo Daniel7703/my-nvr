@@ -902,7 +902,7 @@ function DetectionReview({
                     {value.data.fast_triage && (
                       <div className="absolute bottom-2 left-2 z-20">
                         <FastTriageDialog review={value}>
-                          <FastTriageChip review={value} />
+                          <FastTriageChip review={value} showTitle />
                         </FastTriageDialog>
                       </div>
                     )}

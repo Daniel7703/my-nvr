@@ -33,6 +33,13 @@ const PROBE_RESPONSE = {
     duration: 12.5,
     pixel_format: "yuv420p",
   },
+  audio: {
+    has_audio: true,
+    codec: "aac",
+    sample_rate: 48000,
+    channel_layout: "stereo",
+    channels: 2,
+  },
   container: { format: "mov,mp4", duration: 12.5, size: 4_500_000 },
 };
 
@@ -120,6 +127,9 @@ test.describe("Camera wizard local video @medium @mobile", () => {
     await dialog.getByRole("radio", { name: /Local video/i }).click();
     await expect(dialog.getByPlaceholder("192.168.1.100")).toBeHidden();
     await expect(dialog.getByTestId("local-video-list")).toBeVisible();
+    await expect(dialog.getByTestId("local-video-loop-notice")).toContainText(
+      "5 seconds",
+    );
 
     await dialog.getByTestId("local-video-file-demo.mp4").click();
     await expect(dialog.getByTestId("local-video-probe-result")).toContainText(
@@ -134,6 +144,9 @@ test.describe("Camera wizard local video @medium @mobile", () => {
     await expect(dialog.getByTestId("local-video-summary")).toBeVisible();
     await expect(dialog.getByTestId("local-video-summary")).toContainText(
       "Detect resolution: 1280x720",
+    );
+    await expect(dialog.getByTestId("local-video-summary")).toContainText(
+      "5 seconds",
     );
 
     await dialog.getByRole("button", { name: /Save New Camera/i }).click();
@@ -220,6 +233,9 @@ test.describe("Camera wizard local video @medium @mobile", () => {
     await expect(dialog).toBeVisible();
     await dialog.getByLabel(/摄像头名称/).fill("local_demo");
     await dialog.getByRole("radio", { name: /本地视频/ }).click();
+    await expect(dialog.getByTestId("local-video-loop-notice")).toContainText(
+      "停顿 5 秒",
+    );
     await dialog.getByTestId("local-video-file-demo.mp4").click();
 
     await expect(dialog.getByTestId("local-video-probe-result")).toContainText(

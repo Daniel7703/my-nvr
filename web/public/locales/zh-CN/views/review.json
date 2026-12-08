@@ -1,8 +1,8 @@
 {
   "title": "快速行为研判",
   "chip": {
-    "needsReview": "疑似异常行为",
-    "noBehavior": "未发现可疑行为"
+    "needsReview": "需要复核",
+    "noBehavior": "无危险行为"
   },
   "status": {
     "success": "已完成",
@@ -18,15 +18,23 @@
     "unavailable": "快速研判已开启，但没有可用的描述模型。",
     "skipped": "由于可用的预览画面帧不足，快速研判已跳过。"
   },
-  "possible": "可能发生了异常行为，需要人工复核。",
-  "noBehavior": "未发现可疑行为。这并不代表确认没有发生任何情况。",
+  "needsReview": "发现危险行为或现象，需要人工复核。",
+  "noBehavior": "未观察到危险行为或现象。这并不代表确认没有发生任何情况。",
+  "noBehaviorTitle": "未观察到危险行为或现象",
   "behavior": {
-    "fall": "可能摔倒",
-    "fight": "可能打架",
-    "climb": "可能翻越围栏",
-    "fareEvasion": "可能逃票",
-    "detected": "可能",
-    "notDetected": "未检测到"
+    "fall": "摔倒",
+    "fight": "打架",
+    "climb": "翻越围栏",
+    "fareEvasion": "逃票"
+  },
+  "dialog": {
+    "status": "状态",
+    "title": "标题",
+    "summary": "摘要",
+    "behaviors": "危险行为或现象",
+    "details": "说明",
+    "reason": "原因",
+    "confidence": "置信度 {{value}}%"
   },
   "reason": {
     "noDescriptionsModel": "此摄像头未配置描述模型。",
@@ -35,6 +43,5 @@
     "modelError": "模型请求失败。",
     "invalidResponse": "模型返回的内容不符合要求的格式。"
   },
-  "scopeNote": "这只是早期提示，并非已确认的事件。它不会改变警报严重级别，核查结束时仍会运行完整摘要。",
   "metadata": "已分析 {{frames}} 个预览画面帧。"
 }

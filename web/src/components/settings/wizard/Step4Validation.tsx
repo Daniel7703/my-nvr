@@ -205,6 +205,20 @@ export default function Step4Validation({
   }, [streams, onUpdate, t, performStreamValidation]);
 
   const handleSave = useCallback(async () => {
+    if (wizardData.sourceType === "phone") {
+      if (!wizardData.cameraName) {
+        toast.error(t("cameraWizard.step4.saveError"));
+        return;
+      }
+
+      onSave({
+        cameraName: wizardData.cameraName,
+        sourceType: "phone",
+        streams: [],
+      });
+      return;
+    }
+
     if (wizardData.sourceType === "local_video") {
       if (
         !wizardData.cameraName ||
@@ -268,6 +282,10 @@ export default function Step4Validation({
   }, [wizardData, onSave, t, onUpdate, checkBackchannel, registeredStreamIds]);
 
   const canSave = useMemo(() => {
+    if (wizardData.sourceType === "phone") {
+      return !!wizardData.cameraName;
+    }
+
     if (wizardData.sourceType === "local_video") {
       return !!(
         wizardData.cameraName &&
@@ -287,12 +305,32 @@ export default function Step4Validation({
   return (
     <div className="space-y-6">
       <div className="text-sm text-muted-foreground">
-        {wizardData.sourceType === "local_video"
-          ? t("cameraWizard.step4.localVideoDescription")
-          : t("cameraWizard.step4.description")}
+        {wizardData.sourceType === "phone"
+          ? t("cameraWizard.step4.phoneDescription")
+          : wizardData.sourceType === "local_video"
+            ? t("cameraWizard.step4.localVideoDescription")
+            : t("cameraWizard.step4.description")}
       </div>
 
-      {wizardData.sourceType === "local_video" ? (
+      {wizardData.sourceType === "phone" ? (
+        <Card
+          className="bg-secondary text-primary"
+          data-testid="phone-camera-summary"
+        >
+          <CardContent className="space-y-3 p-4">
+            <h3 className="text-lg font-medium">
+              {t("cameraWizard.step4.phoneTitle")}
+            </h3>
+            <div className="font-medium">{wizardData.cameraName}</div>
+            <div className="rounded-md border border-selected/40 bg-selected/10 p-3 text-sm">
+              {t("cameraWizard.step4.phonePairingNotice")}
+            </div>
+            <div className="rounded-md border border-selected/40 bg-selected/10 p-3 text-sm">
+              {t("cameraWizard.step4.phoneRestartNotice")}
+            </div>
+          </CardContent>
+        </Card>
+      ) : wizardData.sourceType === "local_video" ? (
         <Card
           className="bg-secondary text-primary"
           data-testid="local-video-summary"
@@ -326,6 +364,9 @@ export default function Step4Validation({
                 )}
               </>
             )}
+            <div className="rounded-md border border-selected/40 bg-selected/10 p-3 text-sm">
+              {t("cameraWizard.step4.localVideoLoopNotice")}
+            </div>
             <div className="rounded-md border border-selected/40 bg-selected/10 p-3 text-sm">
               {t("cameraWizard.step4.localVideoRestartNotice")}
             </div>
@@ -551,7 +592,9 @@ export default function Step4Validation({
           {isLoading && <ActivityIndicator className="mr-2 size-4" />}
           {isLoading
             ? t("button.saving", { ns: "common" })
-            : t("cameraWizard.step4.saveAndApply")}
+            : wizardData.sourceType === "phone"
+              ? t("phoneCamera.create")
+              : t("cameraWizard.step4.saveAndApply")}
         </Button>
       </div>
     </div>

@@ -193,8 +193,26 @@ class FastTriageConfig(FrigateBaseModel):
     notify: bool = Field(
         default=False,
         title="Fast triage review notifications",
-        description="Send a notification when fast triage finds a possible behavior that needs review.",
+        description="Send a notification when fast triage finds a dangerous behavior or phenomenon that needs review.",
     )
+    prompt: str | None = Field(
+        default=None,
+        max_length=20000,
+        title="Fast triage prompt",
+        description=(
+            "Custom prompt for fast triage. When set, it fully replaces the "
+            "built-in prompt. Leave empty to use the built-in prompt."
+        ),
+    )
+
+    @field_validator("prompt", mode="before")
+    @classmethod
+    def validate_prompt(cls, v):
+        if isinstance(v, str):
+            stripped = v.strip()
+            return stripped or None
+
+        return v
 
     @field_validator("required_zones", mode="before")
     @classmethod
@@ -237,7 +255,7 @@ class GenAIReviewConfig(FrigateBaseModel):
     fast_triage: FastTriageConfig = Field(
         default_factory=FastTriageConfig,
         title="Fast behavior triage",
-        description="Early behavior checks for falls, fights, climbing, and fare evasion while a review is still active.",
+        description="Early checks for dangerous behaviors or phenomena while a review is still active.",
     )
     alerts: bool = Field(
         default=True,

@@ -343,7 +343,7 @@ review:
 
 ## Fast Behavior Triage
 
-Fast behavior triage is an optional early check for possible falls, fights, climbing, and fare evasion while a review is still active. It reuses the descriptions model and preview frames, so it does not require a separate model. Fast triage results are only possibilities, and they always need human review. The check does not replace the full summary that is generated when the review ends.
+Fast behavior triage is an optional early check for dangerous behaviors or phenomena while a review is still active, such as falls, fights, climbing, crowd disturbances, fire, or fare evasion. It reuses the descriptions model and preview frames, so it does not require a separate model. When a dangerous behavior or phenomenon is reported, the result always needs human review, and it does not replace the full summary that is generated when the review ends. Normal activity, such as walking, standing, talking, queuing, or routine vehicle traffic, is not reported and does not create an alert.
 
 The configuration lives under `review.genai.fast_triage` and is disabled by default:
 
@@ -357,6 +357,7 @@ The configuration lives under `review.genai.fast_triage` and is disabled by defa
 | `model_timeout` | `10` | Seconds allowed for a single model request. |
 | `total_budget` | `16` | Total seconds allowed for one attempt, including frame collection. Must be greater than `model_timeout`. |
 | `notify` | `false` | Send a notification for alert reviews that need human review. |
+| `prompt` | unset | Optional custom prompt template. When set, it completely replaces the built-in template. Leave unset to use the built-in template. |
 
 ```yaml
 review:
@@ -371,7 +372,31 @@ review:
       model_timeout: 10
       total_budget: 16
       notify: true
+      # prompt: "Custom instructions for this camera"
 ```
+
+### Custom Prompt
+
+The `prompt` field is optional. A non-empty value replaces the built-in prompt completely; Frigate does not append the built-in behavior definitions, rules, or sequence details. The structured output schema, request timeout, disabled thinking, and request retry settings are still enforced.
+
+The built-in template is served by a read-only backend endpoint for the settings editor and is not duplicated in the frontend. It is written in English; `$preferred_language` controls the language of the generated title, summary, and evidence.
+
+The custom template supports these variables:
+
+| Variable | Description |
+| --- | --- |
+| `$camera` | Camera name for the review. |
+| `$review_start` | Formatted local time when the review started. |
+| `$zones` | Comma-separated zones involved in the review, or `None`. |
+| `$people_tracked` | Number of people currently tracked. |
+| `$frame_times` | Chronological frame list with seconds after the review started. |
+| `$preferred_language` | Sentence asking for the configured language, or an empty string. |
+
+Unrecognized variables are left unchanged. Write a literal dollar sign as `$$`.
+
+The configuration UI uses one editor that shows the prompt currently in effect: a saved custom prompt when one exists, otherwise the built-in template. You can edit the text directly and save it, or use the icon-only restore button to clear the custom override and show the built-in template again. Both actions only change the form; nothing is saved until you save the configuration.
+
+The icon-only translate button converts the editor content to the current UI language with the configured chat role model. The result is shown in a preview first, and you choose whether to apply or cancel it. Translation must keep every `$variable` placeholder, the original structure, thresholds, and rules; if a placeholder is missing or the result is too long, the translation is rejected and the editor content stays unchanged. A custom prompt only affects future triage attempts; it does not rerun the current review. The fast triage dialog shows only the title, description, score, and risk level; `behaviors` is used to decide whether human review is needed but is not a separate field. Keep the dangerous-behavior scope, normal-activity exclusion, clear titles, visible evidence, and human-review wording when editing the template.
 
 ### Trigger Conditions
 
@@ -409,16 +434,13 @@ A long-running review can be evaluated more than once instead of only when it fi
 
 ### Results
 
-The result is stored separately from the full review summary in `ReviewSegment.data.fast_triage`. It contains a status and, when the model responds, these behavior fields:
+The result is stored separately from the full review summary in `ReviewSegment.data.fast_triage`. It contains a status, a clear overall `title`, a `summary`, a `behaviors` list, an overall `score` from 0.0 to 1.0, and a `risk_level` from 0 to 2. Each behavior reports a clear `title`, a confidence from 0.5 to 1.0, and short visible evidence. The overall `score` reflects the confidence or urgency of the whole result, not the confidence of a single behavior. `risk_level` uses the shared Review levels: `0` None, `1` Suspicious, and `2` Serious. `0` is used only when `behaviors` is empty. Any of the built-in serious examples, such as climbing a fence or gate, fare evasion, fighting, falling, crowd gathering or rioting, fire, smoke, explosion, chasing, throwing objects, damaging facilities, or entering a restricted area, must use `2` when identified. `1` is reserved for an unlisted but reportable suspicious behavior or phenomenon with visible evidence.
 
-- `possible_fall`
-- `possible_fight`
-- `possible_climb`
-- `possible_fare_evasion`
+The model merges duplicates, reports any dangerous behavior or phenomenon with visible evidence, orders findings from most to least important, usually returns 1 to 3 entries, keeps every independent finding, and never exceeds 8 entries. The built-in examples include climbing a fence or gate, passing a fare-controlled area without paying, fighting, falling, a crowd gathering or rioting, fire, smoke, explosion, chasing, throwing objects, damaging facilities, and entering a restricted area. The list is not exhaustive. Normal activity does not appear in `behaviors`.
 
-Each field reports `detected`, a confidence from 0 to 1, and short evidence. The backend computes `needs_review`; the model does not decide whether a review is required.
+When `behaviors` is empty, `needs_review` is false, `score` and `risk_level` are 0, and no fast triage alert, notification, or video title is created. When at least one behavior is reported, the backend sets `needs_review` to true, `risk_level` is 1 or 2, and `score` is between 0 and 1. The model does not decide whether a review is required. Titles describe the visible action or phenomenon and the people, vehicles, objects, or place involved; vague wording such as "possible", "suspected", "abnormal", or "anomaly" is not used.
 
-`possible_fare_evasion` is assessed only when the frames show a gate, barrier, fare-controlled area, or ticket validation point. It covers passing without paying or validating, including tailgating, entering through a wide or accessible gate, using another person's ticket, and entering without swiping, tapping, or paying. If no fare or ticket infrastructure is visible, the field is reported as not detected. Climbing a gate or barrier still belongs to `possible_climb`; both fields may be marked only when the visible evidence also shows intent to avoid paying.
+The fast triage dialog shows exactly four fields: title, description, score as a percentage, and risk level. `behaviors` is used to decide whether human review is needed and is not shown as a separate dialog field. The risk level uses the shared Review labels: `0` None, `1` Suspicious, and `2` Serious; the same labels appear in the review AI analysis dialog and the review list. A successful result with a title appears at the top of the alert video. If the full review summary already has a title, that title is shown instead so the two do not overlap. Historical results that contain only the old `possible_fall`, `possible_fight`, `possible_climb`, and `possible_fare_evasion` fields, or that are missing `score` and `risk_level`, are still readable in the UI. Missing values fall back to the highest reported behavior confidence and to risk level 1 when any behavior was detected.
 
 Statuses are:
 

@@ -6,6 +6,7 @@ transport.
 """
 
 import datetime
+from string import Template
 from typing import Any, Literal
 
 from playhouse.shortcuts import model_to_dict
@@ -228,23 +229,68 @@ def build_review_description_response_format(concerns: list[str]) -> dict[str, A
     }
 
 
-FAST_TRIAGE_BEHAVIORS = {
-    "possible_fall": "a person falling down or collapsing",
-    "possible_fight": "two or more people fighting or physically struggling",
-    "possible_climb": "a person climbing over a fence, gate, or barrier",
-    "possible_fare_evasion": (
-        "a person passing a gate, barrier, or fare-controlled area without "
-        "paying or validating a ticket, including tailgating, passing through "
-        "a wide or accessible gate without validation, using another person's "
-        "ticket, or entering without swiping, tapping, or paying"
-    ),
-}
+FAST_TRIAGE_PROMPT_TEMPLATE = """
+Review these chronological camera frames.
+
+Report only visible actions or phenomena that may cause personal injury or property loss, create an operational safety risk, or clearly violate access or fare rules. Examples, not exhaustive: climbing a fence, gate, or barrier; fare evasion; fighting or struggling; falling or collapsing; a crowd gathering, pushing, or rioting; fire, smoke, explosion, or another immediate hazard; chasing, throwing objects, damaging facilities, or entering a restricted area. Do not report normal walking, standing, talking, queuing, playing, routine work, or normal vehicle traffic.
+
+Return schema-valid JSON. `title` is the headline shown on the review card and alert video: name the most important visible action or phenomenon with people, vehicles, objects, or place involved; max 80 characters. Use direct wording; never use possible, suspected, abnormal, anomaly, unusual, 疑似, 异常, or 可疑. Do not identify people or infer intent. `summary` is the fast-triage dialog description: one sentence, max 200 chars that adds what the title does not say, including whether review is needed; do not repeat the title or list every behavior. `behaviors` records only reportable dangerous behaviors or phenomena, each with a clear title, confidence 0.5-1.0, and visible evidence max 160 chars; merge duplicates, order by importance, usually 1 to 3, keep every independent finding, and never exceed 8. Use an empty list for normal activity. `score` is overall urgency from 0 to 1, and is 0 when `behaviors` is empty. `risk_level` is 0 for no risk only when `behaviors` is empty, 1 for a suspicious behavior/phenomenon, and 2 for a serious behavior/phenomenon. If any example is identified, use 2; use 1 only for an unlisted reportable suspicious behavior/phenomenon.
+$preferred_language
+
+Sequence:
+- Camera: $camera
+- Review started: $review_start
+- Zones: $zones
+- People tracked: $people_tracked
+- Frames, in order:
+$frame_times
+""".strip()
+
+FAST_TRIAGE_PROMPT_VARIABLES: list[dict[str, str]] = [
+    {
+        "name": "camera",
+        "description": "Camera name for the review.",
+    },
+    {
+        "name": "review_start",
+        "description": "Formatted local time when the review started.",
+    },
+    {
+        "name": "zones",
+        "description": "Comma-separated zones involved in the review, or None.",
+    },
+    {
+        "name": "people_tracked",
+        "description": "Number of people currently tracked.",
+    },
+    {
+        "name": "frame_times",
+        "description": "Chronological frame list with seconds after the review started.",
+    },
+    {
+        "name": "preferred_language",
+        "description": (
+            "Sentence asking for the configured language, or an empty string."
+        ),
+    },
+]
+
+
+def fast_triage_prompt_template() -> str:
+    """Return the built-in fast triage prompt template."""
+    return FAST_TRIAGE_PROMPT_TEMPLATE
+
+
+def fast_triage_prompt_variables() -> list[dict[str, str]]:
+    """Return the variables supported by the fast triage prompt template."""
+    return FAST_TRIAGE_PROMPT_VARIABLES
 
 
 def build_fast_behavior_triage_prompt(
     review_data: dict[str, Any],
     frame_times: list[float],
     preferred_language: str | None,
+    prompt_template: str | None = None,
 ) -> str:
     """Build the prompt for early behavior triage on a short preview sequence."""
     start_time = float(review_data["start_time"])
@@ -255,43 +301,26 @@ def build_fast_behavior_triage_prompt(
     zones = review_data.get("data", {}).get("zones") or []
     person_count = review_data.get("data", {}).get("person_count", 0)
     language_line = (
-        f"\nWrite the evidence and summary text in {preferred_language}."
+        f"Write titles, evidence, and summary text in {preferred_language}."
         if preferred_language
         else ""
     )
+    template = (
+        prompt_template
+        if prompt_template and prompt_template.strip()
+        else FAST_TRIAGE_PROMPT_TEMPLATE
+    )
 
-    return f"""
-Your task is to review a short sequence of chronological images from a security camera and decide whether any of these behaviors possibly occur:
-
-- `possible_fall`: {FAST_TRIAGE_BEHAVIORS["possible_fall"]}
-- `possible_fight`: {FAST_TRIAGE_BEHAVIORS["possible_fight"]}
-- `possible_climb`: {FAST_TRIAGE_BEHAVIORS["possible_climb"]}
-- `possible_fare_evasion`: {FAST_TRIAGE_BEHAVIORS["possible_fare_evasion"]}
-
-Fare evasion boundaries:
-
-- Only assess `possible_fare_evasion` when a gate, fare-controlled area, or ticket validation point is visible. If none is visible, set it to not detected with confidence at most 0.5.
-- Climbing over a gate or barrier still belongs to `possible_climb`. Mark both behaviors only when visible evidence shows the climb was intended to avoid paying.
-
-## Rules
-
-- Judge only from visible evidence in the frames. Do not guess from camera metadata, object counts, or assumptions about the scene.
-- These are early, low-resolution frames. Be conservative: when the evidence is unclear or only suggestive, set `detected` to false.
-- Do not state or imply that a behavior is confirmed, and do not identify any person.
-- `confidence` is a decimal from 0.0 to 1.0. A detected behavior must have a confidence of at least 0.5; an undetected behavior must have a confidence of at most 0.5.
-- `evidence` must be a short, concrete description of what is visible, at most 160 characters. When a behavior is not detected, briefly say what was checked.
-- The `summary` field is one short sentence describing the overall result and must make clear that any possible behavior needs human review.
-- Return only a JSON object matching the provided schema.{language_line}
-
-## Sequence
-
-- Camera: {review_data.get("camera", "unknown")}
-- Review started at {datetime.datetime.fromtimestamp(start_time).strftime("%A, %I:%M %p")}
-- Zones involved: {", ".join(zones) if zones else "None"}
-- People currently tracked: {person_count}
-- Frames are in chronological order:
-{frame_lines}
-"""
+    return Template(template).safe_substitute(
+        camera=review_data.get("camera", "unknown"),
+        review_start=datetime.datetime.fromtimestamp(start_time).strftime(
+            "%A, %I:%M %p"
+        ),
+        zones=", ".join(zones) if zones else "None",
+        people_tracked=person_count,
+        frame_times=frame_lines,
+        preferred_language=language_line,
+    )
 
 
 def build_fast_behavior_triage_response_format() -> dict[str, Any]:
@@ -449,6 +478,30 @@ def build_object_prompt_polish_prompt(language: str | None = None) -> str:
     )
     if language:
         prompt += f" Write the rewritten prompt in {language}."
+
+    return prompt
+
+
+def build_fast_triage_prompt_translation_prompt(language: str | None = None) -> str:
+    """Build the instruction for translating a fast triage prompt.
+
+    The translation must preserve every template variable and the original
+    structure, rules, thresholds, and time windows, and must not append the
+    built-in rules or any commentary.
+    """
+    prompt = (
+        "Translate the fast triage prompt below so a vision model can follow it "
+        "in the requested language. Preserve every variable placeholder exactly "
+        "as written, including the leading `$` and the variable name; do not "
+        "translate, rename, add, or remove placeholders. Preserve the original "
+        "structure, headings, ordering, rules, thresholds, time windows, and "
+        "constraints. Do not append built-in behavior definitions, built-in "
+        "rules, or examples that are not in the original. Return only the "
+        "translated prompt, with no preamble, explanation, or closing remarks, "
+        "and do not wrap it in a code fence."
+    )
+    if language:
+        prompt += f" Write the translated prompt in {language}."
 
     return prompt
 

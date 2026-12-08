@@ -176,6 +176,118 @@ class TestHttpGenAIPolish(BaseTestHttp):
         self.assertIn("object caption prompt", sent)
         self.assertIn("Analyze the {label}", sent)
 
+    def test_uses_the_fast_triage_translation_builder(self):
+        fake = self.use_chat_client(
+            FakeChatClient("```text\nDescreva o comportamento. $camera\n```")
+        )
+
+        with self.client() as client:
+            response = client.post(
+                "/genai/polish",
+                json={
+                    "text": "Describe the behavior. $camera",
+                    "language": "Portuguese",
+                    "prompt_type": "fast_triage",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json()["markdown"], "Descreva o comportamento. $camera"
+        )
+        sent = fake.calls[0]["messages"][0]["content"]
+        self.assertIn("fast triage prompt", sent)
+        self.assertIn("Portuguese", sent)
+        self.assertIn("Describe the behavior. $camera", sent)
+        self.assertNotIn("Report dangerous behaviors or phenomena", sent)
+
+    def test_fast_triage_translation_requires_admin(self):
+        fake = self.use_chat_client(FakeChatClient("unused"))
+
+        with self.client() as client:
+            response = client.post(
+                "/genai/polish",
+                json={"text": "Describe $camera", "prompt_type": "fast_triage"},
+                headers={"remote-role": "viewer"},
+            )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(fake.calls, [])
+
+    def test_fast_triage_translation_rejects_blank_text(self):
+        fake = self.use_chat_client(FakeChatClient("unused"))
+
+        with self.client() as client:
+            response = client.post(
+                "/genai/polish",
+                json={"text": "   ", "prompt_type": "fast_triage"},
+            )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(fake.calls, [])
+
+    def test_fast_triage_translation_rejects_oversized_text(self):
+        fake = self.use_chat_client(FakeChatClient("unused"))
+
+        with self.client() as client:
+            response = client.post(
+                "/genai/polish",
+                json={"text": "a" * 20001, "prompt_type": "fast_triage"},
+            )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(fake.calls, [])
+
+    def test_fast_triage_translation_requires_a_chat_role(self):
+        self.app.genai_manager = SimpleNamespace(chat_client=None)
+
+        with self.client() as client:
+            response = client.post(
+                "/genai/polish",
+                json={"text": "Describe $camera", "prompt_type": "fast_triage"},
+            )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("chat role", response.json()["message"])
+
+    def test_fast_triage_translation_timeout(self):
+        self.use_chat_client(FakeChatClient("unused", delay=0.2))
+
+        with (
+            patch("frigate.api.app.GENAI_POLISH_TIMEOUT", 0.05),
+            self.client() as client,
+        ):
+            response = client.post(
+                "/genai/polish",
+                json={"text": "Describe $camera", "prompt_type": "fast_triage"},
+            )
+
+        self.assertEqual(response.status_code, 504)
+        self.assertIn("timed out", response.json()["message"])
+
+    def test_fast_triage_translation_empty_response(self):
+        self.use_chat_client(FakeChatClient("   "))
+
+        with self.client() as client:
+            response = client.post(
+                "/genai/polish",
+                json={"text": "Describe $camera", "prompt_type": "fast_triage"},
+            )
+
+        self.assertEqual(response.status_code, 502)
+
+    def test_fast_triage_translation_provider_failure(self):
+        self.use_chat_client(FakeChatClient(error=RuntimeError("upstream down")))
+
+        with self.client() as client:
+            response = client.post(
+                "/genai/polish",
+                json={"text": "Describe $camera", "prompt_type": "fast_triage"},
+            )
+
+        self.assertEqual(response.status_code, 502)
+        self.assertIn("failed", response.json()["message"])
+
     def test_rejects_an_unknown_prompt_type(self):
         fake = self.use_chat_client(FakeChatClient("unused"))
 

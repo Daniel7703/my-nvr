@@ -105,6 +105,10 @@ import {
   GenAISummaryDialog,
   GenAISummaryChip,
 } from "@/components/overlay/chip/GenAISummaryChip";
+import {
+  FastTriageDialog,
+  FastTriageSummaryChip,
+} from "@/components/overlay/chip/FastTriageChip";
 import ShareTimestampDialog from "@/components/overlay/ShareTimestampDialog";
 import { shareOrCopy } from "@/utils/browserUtil";
 import { createRecordingReviewUrl } from "@/utils/recordingReviewUrl";
@@ -1587,6 +1591,15 @@ export function RecordingView({
                   </GenAISummaryDialog>
                 )}
 
+                {(isDesktop || isTablet) && activeReviewItem && (
+                  <FastTriageDialog
+                    review={activeReviewItem}
+                    onOpen={onAnalysisOpen}
+                  >
+                    <FastTriageSummaryChip review={activeReviewItem} />
+                  </FastTriageDialog>
+                )}
+
                 <DynamicVideoPlayer
                   className={grow}
                   camera={mainCamera ?? ""}
@@ -1947,6 +1960,12 @@ function Timeline({
         <GenAISummaryDialog review={activeReviewItem} onOpen={onAnalysisOpen}>
           <GenAISummaryChip review={activeReviewItem} />
         </GenAISummaryDialog>
+      )}
+
+      {isMobileOnly && timelineType == "timeline" && activeReviewItem && (
+        <FastTriageDialog review={activeReviewItem} onOpen={onAnalysisOpen}>
+          <FastTriageSummaryChip review={activeReviewItem} />
+        </FastTriageDialog>
       )}
 
       {timelineType != "detail" && (

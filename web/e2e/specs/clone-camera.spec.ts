@@ -10,16 +10,27 @@
  *   5. The existing-camera target selects multiple destinations via a switch
  *      popover (with an "All cameras" toggle and source exclusion); the closed
  *      trigger summarizes the selection by name or as "All cameras".
+ *   6. Cloning onto an identical existing camera produces no diff, shows the
+ *      no-changes footer, disables Clone, and issues no PUT.
  *
  * The spatial-mismatch warning path is exercised in unit-level review and via
- * manual QA — the shared mock fixture ships every camera at 1280×720. The
- * existing-camera PUT fan-out is likewise not asserted here: the mock cameras
- * are identical apart from stream URLs (which existing-camera clones never
- * copy) and the schema mock is empty, so a clone onto them produces no diff
- * and no PUT. That path is covered by unit-level review and manual QA.
+ * manual QA — the shared mock fixture ships every camera at 1280×720.
  */
 
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { test, expect } from "../fixtures/frigate-test";
+import { configFactory } from "../fixtures/mock-data/config";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const CONFIG_SCHEMA = JSON.parse(
+  readFileSync(
+    resolve(__dirname, "../fixtures/mock-data/config-schema.json"),
+    "utf-8",
+  ),
+);
 
 async function openCloneDialog(frigateApp: {
   page: import("@playwright/test").Page;
@@ -42,6 +53,11 @@ async function selectSource(
 
 test.describe("Camera clone dialog @medium @mobile", () => {
   test.beforeEach(async ({ frigateApp }) => {
+    // The clone dialog resolves section schemas to diff settings; the default
+    // E2E mock schema is empty, which would hide real differences.
+    await frigateApp.page.route("**/api/config/schema.json", (route) =>
+      route.fulfill({ json: CONFIG_SCHEMA }),
+    );
     await frigateApp.goto("/settings?page=cameraManagement");
     await expect(
       frigateApp.page.getByRole("heading", { name: /Manage Cameras/i }),
@@ -177,5 +193,111 @@ test.describe("Camera clone dialog @medium @mobile", () => {
     await expect(
       dialog.getByRole("button", { name: /^All cameras$/i }),
     ).toBeVisible();
+  });
+
+  test("reports no differences for an identical existing camera", async ({
+    frigateApp,
+  }) => {
+    const requests: unknown[] = [];
+
+    await frigateApp.page.route("**/api/config/set", async (route) => {
+      requests.push(route.request().postDataJSON());
+      await route.fulfill({ json: { success: true, require_restart: false } });
+    });
+
+    await openCloneDialog(frigateApp);
+    await selectSource(frigateApp, "Front Door");
+
+    await frigateApp.page
+      .getByRole("radio", { name: /Existing cameras/i })
+      .click();
+
+    const dialog = frigateApp.page.getByRole("dialog");
+    await dialog
+      .getByRole("button", { name: /Select at least one camera/i })
+      .click();
+    await dialog.getByRole("switch", { name: /Backyard/i }).click();
+    await frigateApp.page.keyboard.press("Escape");
+
+    // Existing-target categories start unselected; pick the profiles category,
+    // which is empty on both cameras in the fixture, so nothing differs.
+    await dialog.getByRole("checkbox", { name: /^Profiles$/i }).check();
+
+    await expect(dialog.getByText(/No differences to copy/i)).toBeVisible();
+    await expect(
+      frigateApp.page.getByRole("button", { name: /^Clone$/i }),
+    ).toBeDisabled();
+    expect(requests).toHaveLength(0);
+  });
+
+  test("reports which settings failed and which were copied", async ({
+    frigateApp,
+  }) => {
+    // Give the target real differences from the source. Existing-target
+    // categories start unselected, so the test opts into Recording and
+    // Snapshots explicitly.
+    const config = configFactory({
+      cameras: {
+        backyard: {
+          record: { enabled: true, enabled_in_config: true },
+          snapshots: { enabled: true },
+        },
+      },
+    });
+
+    await frigateApp.page.route("**/api/config", (route) => {
+      if (route.request().method() === "GET") {
+        return route.fulfill({ json: config });
+      }
+      return route.fulfill({ json: { success: true } });
+    });
+    await frigateApp.goto("/settings?page=cameraManagement");
+    await expect(
+      frigateApp.page.getByRole("heading", { name: /Manage Cameras/i }),
+    ).toBeVisible();
+
+    const requests: unknown[] = [];
+    await frigateApp.page.route("**/api/config/set", async (route) => {
+      requests.push(route.request().postDataJSON());
+
+      // Fail the first section (Recording) and let the rest succeed so the
+      // test proves later sections are still attempted.
+      if (requests.length === 1) {
+        return route.fulfill({
+          status: 400,
+          json: { success: false, message: "record write rejected" },
+        });
+      }
+      return route.fulfill({ json: { success: true, require_restart: false } });
+    });
+
+    await openCloneDialog(frigateApp);
+    await selectSource(frigateApp, "Front Door");
+
+    await frigateApp.page
+      .getByRole("radio", { name: /Existing cameras/i })
+      .click();
+
+    const dialog = frigateApp.page.getByRole("dialog");
+    await dialog
+      .getByRole("button", { name: /Select at least one camera/i })
+      .click();
+    await dialog.getByRole("switch", { name: /Backyard/i }).click();
+    await frigateApp.page.keyboard.press("Escape");
+
+    await dialog.getByRole("checkbox", { name: /^Recording$/i }).check();
+    await dialog.getByRole("checkbox", { name: /^Snapshots$/i }).check();
+
+    await dialog.getByRole("button", { name: /^Clone$/i }).click();
+
+    // Both sections are attempted even though the first one fails.
+    await expect.poll(() => requests.length, { timeout: 10_000 }).toBe(2);
+
+    // The toast names the uncopied category with the backend error and lists
+    // the category that was successfully applied afterwards.
+    await expect(
+      frigateApp.page.getByText(/Recording \(record write rejected\)/i),
+    ).toBeVisible();
+    await expect(frigateApp.page.getByText(/copied: Snapshots/i)).toBeVisible();
   });
 });

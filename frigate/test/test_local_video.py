@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,6 +13,7 @@ from fastapi.responses import JSONResponse
 
 from frigate.api import local_video
 from frigate.config import FrigateConfig
+from frigate.util import local_video_loop
 
 
 class TestLocalVideoPaths(unittest.TestCase):
@@ -242,8 +244,86 @@ class TestLocalVideoPaths(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertEqual(local_video.calculate_detect_fps(source), expected)
 
+    def test_probe_returns_audio_metadata(self):
+        path = self.create_video("front.mp4")
+        probe = SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps(
+                {
+                    "streams": [
+                        {
+                            "codec_type": "video",
+                            "codec_name": "h264",
+                            "width": 1920,
+                            "height": 1080,
+                            "avg_frame_rate": "25/1",
+                            "pix_fmt": "yuv420p",
+                        },
+                        {
+                            "codec_type": "audio",
+                            "codec_name": "aac",
+                            "sample_rate": "48000",
+                            "channel_layout": "stereo",
+                            "channels": 2,
+                        },
+                    ],
+                    "format": {"format_name": "mov,mp4", "duration": "10.0"},
+                }
+            ),
+            stderr=b"",
+        )
+
+        with patch.object(local_video, "ffprobe_stream", return_value=probe):
+            metadata = local_video.probe_local_video(None, path)
+
+        self.assertEqual(
+            metadata["audio"],
+            {
+                "has_audio": True,
+                "codec": "aac",
+                "sample_rate": 48000,
+                "channel_layout": "stereo",
+                "channels": 2,
+            },
+        )
+
+    def test_probe_returns_explicit_no_audio_state(self):
+        path = self.create_video("silent.mp4")
+        probe = SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps(
+                {
+                    "streams": [
+                        {
+                            "codec_type": "video",
+                            "codec_name": "h264",
+                            "width": 640,
+                            "height": 480,
+                            "avg_frame_rate": "10/1",
+                            "pix_fmt": "yuv420p",
+                        }
+                    ],
+                    "format": {"format_name": "matroska", "duration": "5.0"},
+                }
+            ),
+            stderr=b"",
+        )
+
+        with patch.object(local_video, "ffprobe_stream", return_value=probe):
+            metadata = local_video.probe_local_video(None, path)
+
+        self.assertEqual(
+            metadata["audio"],
+            {
+                "has_audio": False,
+                "codec": None,
+                "sample_rate": None,
+                "channel_layout": None,
+                "channels": None,
+            },
+        )
+
     def test_builds_looping_camera_config_without_go2rtc(self):
-        path = self.create_video("demo.mp4")
         metadata = {
             "video": {
                 "codec": "h264",
@@ -253,10 +333,10 @@ class TestLocalVideoPaths(unittest.TestCase):
                 "duration": 10.0,
             }
         }
-
+        playlist = Path("/config/.local_video_loop/local_demo/loop.ffconcat")
         config = local_video.build_camera_config(
             "local_demo",
-            path,
+            playlist,
             metadata,
             friendly_name="Local Demo",
         )
@@ -269,8 +349,8 @@ class TestLocalVideoPaths(unittest.TestCase):
             camera["ffmpeg"]["inputs"],
             [
                 {
-                    "path": str(path),
-                    "input_args": "-stream_loop -1 -re",
+                    "path": str(playlist),
+                    "input_args": "-f concat -safe 0 -re",
                     "roles": ["detect", "record"],
                 }
             ],
@@ -342,6 +422,17 @@ class TestCreateLocalVideoCamera(unittest.TestCase):
         }
         self.config = SimpleNamespace(cameras={}, ffmpeg=object())
         self.request = SimpleNamespace(app=SimpleNamespace(frigate_config=self.config))
+        self.playlist = Path("/config/.local_video_loop/local_demo/loop.ffconcat")
+        prepare_patcher = patch.object(
+            local_video,
+            "prepare_local_video_loop",
+            return_value=self.playlist,
+        )
+        self.prepare_loop = prepare_patcher.start()
+        self.addCleanup(prepare_patcher.stop)
+        cleanup_patcher = patch.object(local_video, "cleanup_local_video_loop")
+        self.cleanup_loop = cleanup_patcher.start()
+        self.addCleanup(cleanup_patcher.stop)
 
     def body(self, name: str = "local_demo") -> local_video.LocalVideoCameraBody:
         return local_video.LocalVideoCameraBody(
@@ -374,6 +465,9 @@ class TestCreateLocalVideoCamera(unittest.TestCase):
         self.assertNotIn("preview_ready", response)
         self.assertNotIn("warning", response)
         self.assertTrue(response["restart_required"])
+        self.assertEqual(response["loop_gap_seconds"], 5)
+        self.assertEqual(response["playlist"], str(self.playlist))
+        self.cleanup_loop.assert_not_called()
         config_body = apply_config.call_args.args[1]
         self.assertEqual(config_body.requires_restart, 1)
         self.assertEqual(
@@ -385,6 +479,11 @@ class TestCreateLocalVideoCamera(unittest.TestCase):
         camera = config_body.config_data["cameras"]["local_demo"]
         self.assertEqual(camera["friendly_name"], "Local Demo")
         self.assertEqual(camera["detect"], {"width": 1280, "height": 720, "fps": 10})
+        self.assertEqual(camera["ffmpeg"]["inputs"][0]["path"], str(self.playlist))
+        self.assertEqual(
+            camera["ffmpeg"]["inputs"][0]["input_args"],
+            "-f concat -safe 0 -re",
+        )
 
     def test_allows_existing_go2rtc_stream_name(self):
         self.config.go2rtc = SimpleNamespace(
@@ -448,9 +547,64 @@ class TestCreateLocalVideoCamera(unittest.TestCase):
                 json.loads(response.body)["error"],
                 "config_write_failed",
             )
-            self.assertFalse((Path(media_root) / ".frigate-local-video-links").exists())
+            self.cleanup_loop.assert_called_once_with("local_demo")
             self.assertTrue(path.exists())
             self.assertEqual(path.read_bytes(), b"video")
+
+    def test_loop_preparation_failure_does_not_write_config(self):
+        self.prepare_loop.side_effect = local_video.LocalVideoError(
+            "gap_generation_failed",
+            "The 5 second loop gap could not be generated for this video.",
+        )
+
+        with (
+            patch.object(
+                local_video,
+                "validate_local_video_path",
+                return_value=self.path,
+            ),
+            patch.object(
+                local_video,
+                "probe_local_video",
+                return_value=self.metadata,
+            ),
+            patch.object(local_video, "apply_config_set") as apply_config,
+        ):
+            response = local_video.create_local_video_camera(self.request, self.body())
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            json.loads(response.body)["error"],
+            "gap_generation_failed",
+        )
+        apply_config.assert_not_called()
+        self.cleanup_loop.assert_not_called()
+
+    def test_config_rejection_cleans_generated_artifacts(self):
+        with (
+            patch.object(
+                local_video,
+                "validate_local_video_path",
+                return_value=self.path,
+            ),
+            patch.object(
+                local_video,
+                "probe_local_video",
+                return_value=self.metadata,
+            ),
+            patch.object(
+                local_video,
+                "apply_config_set",
+                return_value=JSONResponse(
+                    status_code=400,
+                    content={"success": False, "message": "bad config"},
+                ),
+            ),
+        ):
+            response = local_video.create_local_video_camera(self.request, self.body())
+
+        self.assertEqual(response.status_code, 400)
+        self.cleanup_loop.assert_called_once_with("local_demo")
 
     def test_rejects_duplicate_camera_name(self):
         self.config.cameras = {"local_demo": object()}
@@ -492,6 +646,283 @@ class TestCreateLocalVideoCamera(unittest.TestCase):
 
         self.assertEqual(response.status_code, 400)
         apply_config.assert_not_called()
+
+
+class TestLocalVideoLoopArtifacts(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.root = Path(self.temp_dir.name)
+        self.loop_root = self.root / "loops"
+        self.loop_root.mkdir()
+        root_patcher = patch.object(
+            local_video, "LOCAL_VIDEO_LOOP_ROOT", self.loop_root
+        )
+        root_patcher.start()
+        self.addCleanup(root_patcher.stop)
+        self.ffmpeg = SimpleNamespace(ffmpeg_path="ffmpeg")
+
+    def metadata(self, has_audio: bool = False) -> dict:
+        return {
+            "video": {
+                "codec": "h264",
+                "width": 640,
+                "height": 480,
+                "fps": 10.0,
+                "duration": 2.0,
+                "pixel_format": "yuv420p",
+            },
+            "audio": {
+                "has_audio": has_audio,
+                "codec": "aac" if has_audio else None,
+                "sample_rate": 48000 if has_audio else None,
+                "channel_layout": "stereo" if has_audio else None,
+                "channels": 2 if has_audio else None,
+            },
+        }
+
+    def test_concat_quote_escapes_special_characters(self):
+        quoted = local_video._concat_quote("/media/frigate/a b's.mp4")
+
+        self.assertEqual(quoted, r"'/media/frigate/a b'\''s.mp4'")
+        self.assertEqual(
+            local_video._concat_quote("/media/frigate/'quoted'.mkv"),
+            r"'/media/frigate/'\''quoted'\''.mkv'",
+        )
+
+    def test_playlist_rejects_line_breaks(self):
+        with self.assertRaises(local_video.LocalVideoError) as context:
+            local_video._concat_quote("/media/frigate/bad\nname.mp4")
+
+        self.assertEqual(context.exception.code, "invalid_path")
+
+    def test_playlist_repeats_source_and_gap(self):
+        destination = self.root / "loop.ffconcat"
+        source = Path("/media/frigate/source's video.mp4")
+        gap = self.loop_root / "cam" / "gap.mkv"
+
+        local_video._write_loop_playlist(destination, source, gap, 2)
+
+        expected = (
+            "ffconcat version 1.0\n"
+            + (
+                r"file '/media/frigate/source'\''s video.mp4'"
+                "\n"
+                f"file '{gap}'\n"
+            )
+            * 2
+        )
+        self.assertEqual(destination.read_text(encoding="utf-8"), expected)
+
+    def test_build_gap_command_without_audio(self):
+        destination = self.root / "gap.mkv"
+        command = local_video._build_gap_command(
+            self.ffmpeg, self.metadata(), destination, "libx264"
+        )
+
+        self.assertIn("color=c=black:s=640x480:r=10.0:d=5", command)
+        self.assertIn("-c:v", command)
+        self.assertIn("libx264", command)
+        self.assertIn("-an", command)
+        self.assertNotIn("anullsrc", " ".join(command))
+
+    def test_build_gap_command_with_silent_audio(self):
+        destination = self.root / "gap.mkv"
+        command = local_video._build_gap_command(
+            self.ffmpeg, self.metadata(has_audio=True), destination, "libx264"
+        )
+
+        self.assertIn("anullsrc=channel_layout=stereo:sample_rate=48000", command)
+        self.assertIn("-c:a", command)
+        self.assertIn("aac", command)
+        self.assertIn("-shortest", command)
+
+    def test_generate_gap_rejects_unsupported_video_codec(self):
+        metadata = self.metadata()
+        metadata["video"]["codec"] = "unknown_codec"
+
+        with self.assertRaises(local_video.LocalVideoError) as context:
+            local_video.generate_gap_media(self.ffmpeg, metadata, self.root / "gap.mkv")
+
+        self.assertEqual(context.exception.code, "unsupported_video_codec")
+
+    def test_generate_gap_rejects_unsupported_audio_codec(self):
+        metadata = self.metadata(has_audio=True)
+        metadata["audio"]["codec"] = "unknown_audio"
+
+        with self.assertRaises(local_video.LocalVideoError) as context:
+            local_video.generate_gap_media(self.ffmpeg, metadata, self.root / "gap.mkv")
+
+        self.assertEqual(context.exception.code, "unsupported_audio_codec")
+
+    def test_prepare_loop_creates_artifacts_without_touching_source(self):
+        source = self.root / "source.mp4"
+        source.write_bytes(b"source-bytes")
+
+        def fake_generate(ffmpeg, metadata, destination):
+            destination.write_bytes(b"gap-bytes")
+            return destination
+
+        metadata = self.metadata()
+        metadata["video"]["duration"] = 60.0
+
+        with patch.object(local_video, "generate_gap_media", side_effect=fake_generate):
+            playlist = local_video.prepare_local_video_loop(
+                self.ffmpeg, "front_door", source, metadata
+            )
+
+        self.assertEqual(playlist, self.loop_root / "front_door" / "loop.ffconcat")
+        self.assertTrue(playlist.exists())
+        self.assertTrue((self.loop_root / "front_door" / "gap.mkv").exists())
+        contents = playlist.read_text(encoding="utf-8")
+        self.assertIn(str(source), contents)
+        self.assertEqual(
+            contents.count("file "),
+            local_video_loop.calculate_loop_repetitions(60.0) * 2,
+        )
+        self.assertEqual(source.read_bytes(), b"source-bytes")
+
+    def test_prepare_loop_failure_removes_partial_artifacts(self):
+        source = self.root / "source.mp4"
+        source.write_bytes(b"source-bytes")
+
+        with patch.object(
+            local_video,
+            "generate_gap_media",
+            side_effect=local_video.LocalVideoError("gap_generation_failed", "failed"),
+        ):
+            with self.assertRaises(local_video.LocalVideoError):
+                local_video.prepare_local_video_loop(
+                    self.ffmpeg, "front_door", source, self.metadata()
+                )
+
+        self.assertFalse((self.loop_root / "front_door").exists())
+        self.assertEqual([entry.name for entry in self.loop_root.iterdir()], [])
+        self.assertEqual(source.read_bytes(), b"source-bytes")
+
+    def test_cleanup_removes_only_managed_directories(self):
+        managed = self.loop_root / "front_door"
+        managed.mkdir()
+        (managed / "loop.ffconcat").write_text("ffconcat version 1.0\n")
+        other = self.loop_root / "back_yard"
+        other.mkdir()
+
+        local_video.cleanup_local_video_loop("front_door")
+
+        self.assertFalse(managed.exists())
+        self.assertTrue(other.exists())
+
+    def test_cleanup_path_ignores_unmanaged_paths(self):
+        source = self.root / "source.mp4"
+        source.write_bytes(b"source")
+
+        self.assertFalse(local_video.cleanup_local_video_loop_path(source))
+        self.assertTrue(source.exists())
+
+        managed = self.loop_root / "front_door"
+        managed.mkdir()
+        playlist = managed / "loop.ffconcat"
+        playlist.write_text("ffconcat version 1.0\n")
+
+        self.assertTrue(local_video.cleanup_local_video_loop_path(playlist))
+        self.assertFalse(managed.exists())
+
+    def test_rejects_traversal_camera_name(self):
+        source = self.root / "source.mp4"
+        source.write_bytes(b"source")
+
+        with self.assertRaises(local_video.LocalVideoError):
+            local_video.prepare_local_video_loop(
+                self.ffmpeg, "../escape", source, self.metadata()
+            )
+
+
+class TestLocalVideoLoopIntegration(unittest.TestCase):
+    def setUp(self):
+        self.ffmpeg_path = shutil.which("ffmpeg")
+        self.ffprobe_path = shutil.which("ffprobe")
+
+        if not self.ffmpeg_path or not self.ffprobe_path:
+            self.skipTest("ffmpeg and ffprobe are required")
+
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.root = Path(self.temp_dir.name)
+        self.loop_root = self.root / "loops"
+        self.loop_root.mkdir()
+        root_patcher = patch.object(
+            local_video, "LOCAL_VIDEO_LOOP_ROOT", self.loop_root
+        )
+        root_patcher.start()
+        self.addCleanup(root_patcher.stop)
+        self.ffmpeg = SimpleNamespace(
+            ffmpeg_path=self.ffmpeg_path, ffprobe_path=self.ffprobe_path
+        )
+
+    def make_source(self, name: str, with_audio: bool) -> Path:
+        source = self.root / name
+        command = [
+            self.ffmpeg_path,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=blue:s=160x120:r=10:d=1",
+        ]
+
+        if with_audio:
+            command += [
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=channel_layout=stereo:sample_rate=44100",
+                "-c:a",
+                "aac",
+                "-t",
+                "1",
+            ]
+
+        command += ["-c:v", "libx264", "-pix_fmt", "yuv420p", str(source)]
+        result = __import__("subprocess").run(command, capture_output=True)
+
+        if result.returncode != 0:
+            self.skipTest(f"ffmpeg cannot create fixture: {result.stderr[:200]}")
+
+        return source
+
+    def verify_loop(self, with_audio: bool) -> None:
+        source = self.make_source(
+            "source-audio.mp4" if with_audio else "source-silent.mp4",
+            with_audio,
+        )
+        metadata = local_video.probe_local_video(self.ffmpeg, source)
+        self.assertEqual(metadata["audio"]["has_audio"], with_audio)
+        original = source.read_bytes()
+
+        playlist = local_video.prepare_local_video_loop(
+            self.ffmpeg, "front_door", source, metadata
+        )
+
+        gap_path = playlist.parent / "gap.mkv"
+        self.assertTrue(gap_path.exists())
+        gap_metadata = local_video.probe_local_video(self.ffmpeg, gap_path)
+        self.assertEqual(gap_metadata["video"]["codec"], "h264")
+        self.assertAlmostEqual(gap_metadata["video"]["duration"], 5.0, delta=0.6)
+        self.assertEqual(gap_metadata["audio"]["has_audio"], with_audio)
+
+        if with_audio:
+            self.assertEqual(gap_metadata["audio"]["codec"], "aac")
+
+        self.assertEqual(source.read_bytes(), original)
+
+    def test_prepares_gap_for_silent_source(self):
+        self.verify_loop(with_audio=False)
+
+    def test_prepares_gap_for_source_with_audio(self):
+        self.verify_loop(with_audio=True)
 
 
 if __name__ == "__main__":

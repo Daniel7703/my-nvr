@@ -6,7 +6,11 @@ import unittest
 
 from ruamel.yaml import YAML
 
-from frigate.util.builtin import clear_orphaned_comments, update_yaml_file_bulk
+from frigate.util.builtin import (
+    ConfigUpdateError,
+    clear_orphaned_comments,
+    update_yaml_file_bulk,
+)
 
 
 class TestUpdateYaml(unittest.TestCase):
@@ -198,6 +202,93 @@ class TestUpdateYaml(unittest.TestCase):
         data = self._load()
         assert data["cameras"] == {}
         assert data["version"] == "0.18-0"
+
+    def test_delete_missing_key_is_noop_and_applies_other_updates(self):
+        """A reset marker for an absent key must not abort the bulk update."""
+        self._write(
+            "cameras:\n"
+            "  cam1:\n"
+            "    motion:\n"
+            "      mask: 0,0.4,0.6,0.4\n"
+            "    record:\n"
+            "      enabled: true\n"
+        )
+        update_yaml_file_bulk(
+            self.config_path,
+            {
+                "cameras.cam1.motion.threshold": "",
+                "cameras.cam1.record.enabled": False,
+            },
+        )
+        data = self._load()
+        assert "threshold" not in data["cameras"]["cam1"]["motion"]
+        assert data["cameras"]["cam1"]["record"]["enabled"] is False
+        assert data["cameras"]["cam1"]["motion"]["mask"] == "0,0.4,0.6,0.4"
+
+    def test_delete_missing_index_is_noop(self):
+        """Deleting an out-of-range sequence index leaves the list untouched."""
+        self._write(
+            "cameras:\n"
+            "  cam1:\n"
+            "    motion:\n"
+            "      mask:\n"
+            "        - 0,0.4,0.6,0.4\n"
+            "        - 0,0.1,0.2,0.3\n"
+        )
+        update_yaml_file_bulk(self.config_path, {"cameras.cam1.motion.mask.5": ""})
+        data = self._load()
+        assert data["cameras"]["cam1"]["motion"]["mask"] == [
+            "0,0.4,0.6,0.4",
+            "0,0.1,0.2,0.3",
+        ]
+
+    def test_delete_missing_parent_does_not_create_empty_map(self):
+        """A deletion whose parent is absent must not materialize that parent."""
+        self._write("cameras:\n  cam1:\n    enabled: true\n")
+        update_yaml_file_bulk(
+            self.config_path,
+            {"cameras.cam1.objects.filters.person.mask": ""},
+        )
+        data = self._load()
+        assert "objects" not in data["cameras"]["cam1"]
+
+    def test_missing_only_deletion_does_not_rewrite_file(self):
+        """A batch with no applicable update must not touch the file."""
+        content = "cameras:\n  cam1:\n    enabled: true\n"
+        self._write(content)
+        old_time = 1_000_000_000
+        os.utime(self.config_path, (old_time, old_time))
+
+        update_yaml_file_bulk(self.config_path, {"cameras.cam1.motion.mask": ""})
+
+        assert self._read() == content
+        assert os.stat(self.config_path).st_mtime == old_time
+
+    def test_failed_update_leaves_file_unchanged(self):
+        """A failure after an earlier in-memory update must not write anything."""
+        content = (
+            "cameras:\n"
+            "  cam1:\n"
+            "    motion:\n"
+            "      mask: 0,0.4,0.6,0.4\n"
+            "    record:\n"
+            "      enabled: true\n"
+        )
+        self._write(content)
+
+        with self.assertRaises(ConfigUpdateError) as ctx:
+            update_yaml_file_bulk(
+                self.config_path,
+                {
+                    "cameras.cam1.motion.mask": "0,0.1,0.2,0.3",
+                    "cameras.cam1.record.enabled.extra": 1,
+                },
+            )
+
+        assert ctx.exception.key_path == "cameras.cam1.record.enabled.extra"
+        assert ctx.exception.reason == "invalid type at path"
+        assert "cameras.cam1.record.enabled.extra" in str(ctx.exception)
+        assert self._read() == content
 
 
 if __name__ == "__main__":

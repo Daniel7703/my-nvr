@@ -1091,8 +1091,11 @@
       "sourceType": "摄像头来源",
       "sourceNetwork": "网络摄像头",
       "sourceLocalVideo": "本地视频",
-      "sourceDescription": "选择网络视频流，或 Frigate 服务器上已有的视频文件。",
+      "sourcePhone": "手机摄像头",
+      "sourceDescription": "选择网络视频流、Frigate 服务器上已有的视频文件，或手机摄像头。",
       "localVideoDescription": "从 Frigate 媒体目录中选择一个受支持的视频，文件会循环播放。",
+      "localVideoLoopNotice": "视频每播放完一轮会停顿 5 秒，然后从头循环播放。源视频文件不会被修改。",
+      "phoneDescription": "在本向导中创建并配对手机摄像头，或在下方管理已有手机摄像头。",
       "localVideoLoading": "正在加载本地视频...",
       "localVideoEmpty": "{{mediaRoot}} 中没有找到受支持的视频。请将视频文件放入该目录后重试。",
       "localVideoLoadError": "无法加载本地视频，请确认媒体目录可读。",
@@ -1251,7 +1254,12 @@
       "localVideoDescription": "创建摄像头前，请确认所选本地视频信息。",
       "localVideoTitle": "本地视频",
       "localVideoDetectResolution": "检测分辨率：{{width}}x{{height}}",
-      "localVideoRestartNotice": "保存后请重启 Frigate 以应用全部摄像头设置。实时预览使用内置 jsmpeg 播放器，不会创建 go2rtc 流。"
+      "localVideoRestartNotice": "保存后请重启 Frigate 以应用全部摄像头设置。实时预览使用内置 jsmpeg 播放器，不会创建 go2rtc 流。",
+      "localVideoLoopNotice": "每轮播放结束后会停顿 5 秒，然后从头循环播放。源视频文件不会被修改。",
+      "phoneDescription": "创建前请确认手机摄像头信息。创建后会显示配对信息。",
+      "phoneTitle": "手机摄像头",
+      "phonePairingNotice": "创建完成后，本向导会显示配对码和配对链接。请在手机上打开配对页，并在推流期间保持前台。",
+      "phoneRestartNotice": "摄像头会立即添加。完成配对后请重启 Frigate 以应用全部摄像头设置。"
     }
   },
   "cameraManagement": {
@@ -1413,6 +1421,7 @@
       },
       "footer": {
         "changeCount_other": "将应用 {{count}} 项更改",
+        "noChanges": "没有需要复制的差异。请更换源摄像头或调整所选设置。",
         "restartNeeded": "部分更改需要重启才能生效。",
         "liveOnly": "所有更改将立即生效，无需重启。",
         "submit": "复制",
@@ -1425,6 +1434,12 @@
         "successMultiWithRestart_other": "设置已复制到 {{count}} 个摄像头。请重启 Frigate 以应用所有更改。",
         "partialFailure": "{{successCount}} 个部分已应用；'{{failedSection}}' 失败：{{errorMessage}}",
         "partialFailureMulti": "已复制到 {{successCount}} 个摄像头；{{failed}} 个失败：{{errorMessage}}",
+        "partialFailureSummary": "设置未完全复制。成功：{{succeeded}}。失败：{{failed}}。",
+        "partialFailureDetail": "{{cameraName}} - 未复制：{{failedSections}}；已复制：{{appliedSections}}",
+        "sectionError": "{{section}}（{{error}}）",
+        "none": "无",
+        "unchanged": "无变化：{{cameras}}。",
+        "noChanges": "没有需要复制的差异。",
         "newCameraPartialFailure": "摄像头 {{cameraName}} 已创建，但部分设置复制失败：{{errorMessage}}",
         "sourceMissing": "源摄像头已不存在",
         "submitError": "复制摄像头失败：{{errorMessage}}"
@@ -1469,13 +1484,54 @@
     },
     "fastTriage": {
       "title": "快速行为研判",
-      "desc": "在核查进行期间，对可能的摔倒、打架、翻越围栏或逃票行为进行可选的早期检查。结果仅为可能性，始终需要人工复核。",
+      "desc": "在核查进行期间，对危险行为或现象进行可选的早期检查。正常行为不会产生警报。结果始终需要人工复核。",
       "limitZones": "仅限特定区域进行快速行为研判",
       "zoneTip": "当有人出现在 {{cameraName}} 的 {{zone}} 区域时，可触发快速行为研判。",
       "anyZoneTip": "{{cameraName}} 上的任何人员都可触发快速行为研判。",
       "retryHelp": "长时间运行的核查会定期再次检查。最大尝试次数包含首次检查；设为 1 可关闭重试。",
       "budgetHelp": "每次尝试都有包含预览取帧的总预算。总预算必须大于模型超时。",
-      "budgetError": "总预算必须大于模型超时。"
+      "budgetError": "总预算必须大于模型超时。",
+      "prompt": {
+        "editorTitle": "快速研判提示词",
+        "editorDescription": "编辑快速研判使用的提示词。自定义提示词会完整替换内置提示词，并仅影响后续尝试。",
+        "usingBuiltin": "正在使用内置提示词",
+        "usingCustom": "正在使用自定义提示词",
+        "loading": "正在加载内置提示词...",
+        "loadFailed": "无法加载内置提示词。仍可编辑并保存自定义提示词。",
+        "retry": "重试",
+        "translate": "转换成本地语言",
+        "translating": "正在翻译...",
+        "restore": "恢复系统原始内置提示词",
+        "variablesTitle": "支持的变量",
+        "variables": {
+          "camera": "核查所属的摄像头名称。",
+          "reviewStart": "核查开始时格式化的本地时间。",
+          "zones": "核查涉及的区域，以逗号分隔；没有区域时为 None。",
+          "peopleTracked": "当前跟踪到的人数。",
+          "frameTimes": "按时间顺序排列的帧列表，以及相对核查开始时间的秒数。",
+          "preferredLanguage": "要求使用配置语言的句子；未配置时为空。"
+        },
+        "unknownVariables": "未知变量会原样发送，不会导致请求失败。",
+        "placeholder": "留空则使用内置提示词",
+        "characterCount": "{{current}} / {{max}} 个字符",
+        "tooLong": "提示词不能超过 {{max}} 个字符。",
+        "replacementWarning": "自定义提示词会完整替换内置提示词。",
+        "replacementHelp": "快速研判弹窗只展示标题、描述、评分和风险等级，behaviors 不作为独立字段展示。请保留危险行为范围、正常活动排除、清晰标题、可见依据和人工复核措辞。结构化输出 schema 仍会强制执行。",
+        "translationPreviewTitle": "翻译结果预览",
+        "translationPreviewStale": "翻译后编辑器内容已变化，请重新翻译或取消。",
+        "applyTranslation": "应用翻译",
+        "cancelTranslation": "取消翻译",
+        "translationApplied": "已应用翻译。保存配置后生效。",
+        "translationEmpty": "请先填写提示词再转换。",
+        "translationNoChatRole": "请先为 chat 角色分配模型再转换。",
+        "translationRolesLoading": "正在加载 GenAI 角色...",
+        "translationRolesFailed": "无法加载 GenAI 角色，请重试或手动编辑。",
+        "translationMissingVariables": "翻译结果缺少必要变量：{{variables}}",
+        "translationTooLong": "翻译结果过长（{{current}} / {{max}} 个字符）。",
+        "translationFailed": "翻译失败：{{error}}",
+        "translationTimeout": "翻译超时，请重试。",
+        "translationNoResult": "翻译结果为空。"
+      }
     }
   },
   "saveAllPreview": {
@@ -1855,6 +1911,7 @@
         "running": "运行中",
         "completed": "已完成",
         "failed": "失败",
+        "cancelled": "已取消",
         "notRunning": "未运行"
       },
       "resultsFields": {

@@ -27,6 +27,10 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 
+const TERMINAL_JOB_STATUSES = ["success", "failed", "cancelled"];
+
+const PENDING_JOB_ID = "__pending_media_sync__";
+
 export default function MediaSyncSettingsView() {
   const { t } = useTranslation("views/settings");
   const { getLocaleDocUrl } = useDocDomain();
@@ -39,6 +43,7 @@ export default function MediaSyncSettingsView() {
   const [resetMode, setResetMode] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [hiddenJobId, setHiddenJobId] = useState<string | null>(null);
 
   const MEDIA_TYPES = [
     { id: "event_snapshots", label: t("maintenance.sync.event_snapshots") },
@@ -59,6 +64,15 @@ export default function MediaSyncSettingsView() {
     currentJob &&
     (currentJob.status === "queued" || currentJob.status === "running"),
   );
+
+  const isTerminalJob = Boolean(
+    currentJob && TERMINAL_JOB_STATUSES.includes(currentJob.status),
+  );
+  const showStatus = isTerminalJob && currentJob?.id !== hiddenJobId;
+  const statusKey =
+    currentJob?.status === "success"
+      ? "completed"
+      : (currentJob?.status ?? "notRunning");
 
   const handleMediaTypeChange = useCallback((id: string, checked: boolean) => {
     setSelectedMediaTypes((prev) => {
@@ -88,6 +102,7 @@ export default function MediaSyncSettingsView() {
 
   const submitSync = useCallback(
     async (reset: boolean) => {
+      const previousJobId = currentJob?.id ?? PENDING_JOB_ID;
       setIsSubmitting(true);
 
       try {
@@ -108,6 +123,7 @@ export default function MediaSyncSettingsView() {
         );
 
         if (response.status === 202) {
+          setHiddenJobId(previousJobId);
           toast.success(
             t(
               reset
@@ -138,7 +154,7 @@ export default function MediaSyncSettingsView() {
         setIsSubmitting(false);
       }
     },
-    [selectedMediaTypes, dryRun, force, verbose, t],
+    [selectedMediaTypes, dryRun, force, verbose, currentJob, t],
   );
 
   const handleStartSync = useCallback(() => {
@@ -440,136 +456,139 @@ export default function MediaSyncSettingsView() {
             </div>
 
             <div className="col-span-1">
-              <div className="mt-4 gap-2 space-y-3 md:mt-8">
-                <Separator className="my-2 flex bg-secondary md:hidden" />
-                <div className="flex flex-row items-center justify-between rounded-lg bg-card p-3 md:mr-2">
-                  <Heading as="h4" className="my-2">
-                    {t("maintenance.sync.currentStatus")}
-                  </Heading>
-                  <div
-                    className={cn(
-                      "flex flex-row items-center gap-2",
-                      currentJob?.status === "success" && "text-green-500",
-                      currentJob?.status === "failed" && "text-destructive",
+              {showStatus && (
+                <div
+                  data-testid="media-sync-status"
+                  className="mt-4 gap-2 space-y-3 md:mt-8"
+                >
+                  <Separator className="my-2 flex bg-secondary md:hidden" />
+                  <div className="flex flex-row items-center justify-between rounded-lg bg-card p-3 md:mr-2">
+                    <Heading as="h4" className="my-2">
+                      {t("maintenance.sync.currentStatus")}
+                    </Heading>
+                    <div
+                      className={cn(
+                        "flex flex-row items-center gap-2",
+                        currentJob?.status === "success" && "text-green-500",
+                        currentJob?.status === "failed" && "text-destructive",
+                      )}
+                    >
+                      {currentJob?.status === "success" && (
+                        <LuCheck className="size-5" />
+                      )}
+                      {currentJob?.status === "failed" && (
+                        <LuX className="size-5" />
+                      )}
+                      {(currentJob?.status === "running" ||
+                        currentJob?.status === "queued") && (
+                        <ActivityIndicator className="size-5" />
+                      )}
+                      {t(`maintenance.sync.status.${statusKey}`)}
+                    </div>
+                  </div>
+
+                  {/* Current Job Status */}
+                  <div className="space-y-2 text-sm">
+                    {currentJob?.start_time && (
+                      <div className="flex gap-1">
+                        <span className="text-muted-foreground">
+                          {t("maintenance.sync.startTime")}:
+                        </span>
+                        <span className="font-mono">
+                          {formatUnixTimestampToDateTime(
+                            currentJob?.start_time ?? "-",
+                          )}
+                        </span>
+                      </div>
                     )}
-                  >
-                    {currentJob?.status === "success" && (
-                      <LuCheck className="size-5" />
+                    {currentJob?.end_time && (
+                      <div className="flex gap-1">
+                        <span className="text-muted-foreground">
+                          {t("maintenance.sync.endTime")}:
+                        </span>
+                        <span className="font-mono">
+                          {formatUnixTimestampToDateTime(currentJob?.end_time)}
+                        </span>
+                      </div>
                     )}
-                    {currentJob?.status === "failed" && (
-                      <LuX className="size-5" />
+                    {mediaSyncResults && (
+                      <div className="mt-2 space-y-2 md:mr-2">
+                        <p className="text-sm font-medium text-muted-foreground">
+                          {t("maintenance.sync.results")}
+                        </p>
+                        <div className="rounded-md border border-secondary">
+                          {/* Individual media type results */}
+                          <div className="divide-y divide-secondary">
+                            {Object.entries(mediaSyncResults)
+                              .filter(
+                                ([key, stats]) =>
+                                  key !== "totals" &&
+                                  key !== "reset" &&
+                                  typeof stats === "object",
+                              )
+                              .map(([mediaType, stats]) => {
+                                const mediaStats = stats as MediaSyncStats;
+                                return (
+                                  <div key={mediaType} className="p-3 pb-3">
+                                    <p className="mb-1 font-medium capitalize">
+                                      {t(`maintenance.sync.${mediaType}`)}
+                                    </p>
+                                    <div className="ml-2 space-y-0.5">
+                                      {renderResultRows(
+                                        mediaStats,
+                                        isResetResult,
+                                      )}
+                                      {mediaStats.aborted && (
+                                        <div className="flex items-center gap-2 text-destructive">
+                                          <LuX className="size-4" />
+
+                                          {t(
+                                            "maintenance.sync.resultsFields.aborted",
+                                          )}
+                                        </div>
+                                      )}
+                                      {mediaStats.error && (
+                                        <div className="text-destructive">
+                                          {t(
+                                            "maintenance.sync.resultsFields.error",
+                                          )}
+                                          {": "}
+                                          {mediaStats.error}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                          </div>
+                          {/* Totals */}
+                          {mediaSyncResults.totals && (
+                            <div className="border-t border-secondary bg-background_alt p-3">
+                              <p className="mb-1 font-medium">
+                                {t("maintenance.sync.resultsFields.totals")}
+                              </p>
+                              <div className="ml-2 space-y-0.5">
+                                {renderResultRows(
+                                  mediaSyncResults.totals,
+                                  isResetResult,
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </div>
                     )}
-                    {(currentJob?.status === "running" ||
-                      currentJob?.status === "queued") && (
-                      <ActivityIndicator className="size-5" />
-                    )}
-                    {t(
-                      `maintenance.sync.status.${currentJob?.status ?? "notRunning"}`,
+                    {currentJob?.error_message && (
+                      <div className="text-destructive">
+                        <p className="text-muted-foreground">
+                          {t("maintenance.sync.errorLabel")}
+                        </p>
+                        <p>{currentJob?.error_message}</p>
+                      </div>
                     )}
                   </div>
                 </div>
-
-                {/* Current Job Status */}
-                <div className="space-y-2 text-sm">
-                  {currentJob?.start_time && (
-                    <div className="flex gap-1">
-                      <span className="text-muted-foreground">
-                        {t("maintenance.sync.startTime")}:
-                      </span>
-                      <span className="font-mono">
-                        {formatUnixTimestampToDateTime(
-                          currentJob?.start_time ?? "-",
-                        )}
-                      </span>
-                    </div>
-                  )}
-                  {currentJob?.end_time && (
-                    <div className="flex gap-1">
-                      <span className="text-muted-foreground">
-                        {t("maintenance.sync.endTime")}:
-                      </span>
-                      <span className="font-mono">
-                        {formatUnixTimestampToDateTime(currentJob?.end_time)}
-                      </span>
-                    </div>
-                  )}
-                  {mediaSyncResults && (
-                    <div className="mt-2 space-y-2 md:mr-2">
-                      <p className="text-sm font-medium text-muted-foreground">
-                        {t("maintenance.sync.results")}
-                      </p>
-                      <div className="rounded-md border border-secondary">
-                        {/* Individual media type results */}
-                        <div className="divide-y divide-secondary">
-                          {Object.entries(mediaSyncResults)
-                            .filter(
-                              ([key, stats]) =>
-                                key !== "totals" &&
-                                key !== "reset" &&
-                                typeof stats === "object",
-                            )
-                            .map(([mediaType, stats]) => {
-                              const mediaStats = stats as MediaSyncStats;
-                              return (
-                                <div key={mediaType} className="p-3 pb-3">
-                                  <p className="mb-1 font-medium capitalize">
-                                    {t(`maintenance.sync.${mediaType}`)}
-                                  </p>
-                                  <div className="ml-2 space-y-0.5">
-                                    {renderResultRows(
-                                      mediaStats,
-                                      isResetResult,
-                                    )}
-                                    {mediaStats.aborted && (
-                                      <div className="flex items-center gap-2 text-destructive">
-                                        <LuX className="size-4" />
-
-                                        {t(
-                                          "maintenance.sync.resultsFields.aborted",
-                                        )}
-                                      </div>
-                                    )}
-                                    {mediaStats.error && (
-                                      <div className="text-destructive">
-                                        {t(
-                                          "maintenance.sync.resultsFields.error",
-                                        )}
-                                        {": "}
-                                        {mediaStats.error}
-                                      </div>
-                                    )}
-                                  </div>
-                                </div>
-                              );
-                            })}
-                        </div>
-                        {/* Totals */}
-                        {mediaSyncResults.totals && (
-                          <div className="border-t border-secondary bg-background_alt p-3">
-                            <p className="mb-1 font-medium">
-                              {t("maintenance.sync.resultsFields.totals")}
-                            </p>
-                            <div className="ml-2 space-y-0.5">
-                              {renderResultRows(
-                                mediaSyncResults.totals,
-                                isResetResult,
-                              )}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                  {currentJob?.error_message && (
-                    <div className="text-destructive">
-                      <p className="text-muted-foreground">
-                        {t("maintenance.sync.errorLabel")}
-                      </p>
-                      <p>{currentJob?.error_message}</p>
-                    </div>
-                  )}
-                </div>
-              </div>
+              )}
             </div>
           </div>
         </div>

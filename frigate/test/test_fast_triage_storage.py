@@ -72,30 +72,18 @@ class TestFastTriageDispatcherMerge(unittest.TestCase):
             "generated_at": 105.0,
             "elapsed_ms": 7000,
             "frames": 5,
+            "title": "Two people fighting near the yard gate",
+            "score": 0.7,
+            "risk_level": 2,
             "needs_review": True,
-            "behaviors": {
-                "possible_fall": {
-                    "detected": False,
-                    "confidence": 0.1,
-                    "evidence": "No fall visible.",
-                },
-                "possible_fight": {
-                    "detected": True,
+            "behaviors": [
+                {
+                    "title": "Two people fighting near the yard gate",
                     "confidence": 0.7,
                     "evidence": "Repeated contact.",
-                },
-                "possible_climb": {
-                    "detected": False,
-                    "confidence": 0.1,
-                    "evidence": "No climb visible.",
-                },
-                "possible_fare_evasion": {
-                    "detected": False,
-                    "confidence": 0.1,
-                    "evidence": "No fare gate visible.",
-                },
-            },
-            "summary": "Possible fight, needs human review.",
+                }
+            ],
+            "summary": "A person should review the footage.",
             "reason": None,
         }
 

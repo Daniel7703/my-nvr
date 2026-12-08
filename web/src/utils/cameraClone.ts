@@ -15,6 +15,7 @@ import {
   type SectionSavePayload,
 } from "@/utils/configUtil";
 import { applySchemaDefaults } from "@/lib/config-schema";
+import { normalizeConfigValue } from "@/hooks/use-config-override";
 import type { SaveAllPreviewItem } from "@/components/overlay/detail/SaveAllPreviewPopover";
 import type { CameraConfig, FrigateConfig } from "@/types/frigateConfig";
 import type {
@@ -157,36 +158,109 @@ function stripDictEntryFields(
 }
 
 /**
- * Per-object masks (`objects.filters.<label>.mask`) for the labels that define
- * one, stripped of runtime fields. The objects form hides `filters.*.mask`, so
- * clone re-injects these like the camera-wide `objects.mask`.
+ * Normalize effective config values before comparing a source and an existing
+ * target camera. `/api/config` includes runtime-only fields that differ
+ * between otherwise identical cameras.
  */
-function extractFilterMasks(objectsSection: unknown): JsonObject | undefined {
-  if (!objectsSection || typeof objectsSection !== "object") return undefined;
-  const filters = (objectsSection as JsonObject).filters;
-  if (!filters || typeof filters !== "object" || Array.isArray(filters)) {
+function normalizeCloneValue(value: unknown): JsonValue {
+  return normalizeConfigValue(value);
+}
+
+function normalizeCloneMask(mask: unknown): JsonValue {
+  return stripDictEntryFields(normalizeCloneValue(mask), [
+    "raw_coordinates",
+  ]) as JsonValue;
+}
+
+function cloneValuesEqual(a: unknown, b: unknown): boolean {
+  return isEqual(normalizeCloneValue(a), normalizeCloneValue(b));
+}
+
+function cloneMasksEqual(a: unknown, b: unknown): boolean {
+  return isEqual(normalizeCloneMask(a), normalizeCloneMask(b));
+}
+
+function isMaskEmpty(mask: unknown): boolean {
+  const normalized = normalizeCloneMask(mask);
+  if (normalized === undefined || normalized === null || normalized === "") {
+    return true;
+  }
+  if (Array.isArray(normalized)) return normalized.length === 0;
+  if (typeof normalized === "object") {
+    return Object.keys(normalized).length === 0;
+  }
+  return false;
+}
+
+function isPlainEmptyObject(value: unknown): boolean {
+  return (
+    !!value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.keys(value).length === 0
+  );
+}
+
+function asJsonObject(value: unknown): JsonObject | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
     return undefined;
   }
-  const result: JsonObject = {};
-  for (const [label, filter] of Object.entries(filters as JsonObject)) {
-    if (!filter || typeof filter !== "object" || Array.isArray(filter))
-      continue;
-    const mask = (filter as JsonObject).mask;
-    if (
-      mask &&
-      typeof mask === "object" &&
-      !Array.isArray(mask) &&
-      Object.keys(mask as JsonObject).length > 0
-    ) {
-      result[label] = {
-        mask: stripDictEntryFields(mask, [
-          "enabled_in_config",
-          "raw_coordinates",
-        ]) as JsonValue,
-      };
+  return value as JsonObject;
+}
+
+/**
+ * Return the value to write for a mask: `undefined` when source and target
+ * already match, `""` when the target must be cleared, otherwise the source
+ * mask stripped of runtime fields.
+ */
+function maskOverrideForTarget(
+  sourceMask: unknown,
+  targetMask: unknown,
+): JsonValue | undefined {
+  const sourceIsEmpty = isMaskEmpty(sourceMask);
+  const targetIsEmpty = isMaskEmpty(targetMask);
+  if (sourceIsEmpty && targetIsEmpty) return undefined;
+  if (sourceIsEmpty) return "";
+  if (!targetIsEmpty && cloneMasksEqual(sourceMask, targetMask)) {
+    return undefined;
+  }
+  return normalizeCloneMask(sourceMask);
+}
+
+function buildFilterMaskOverrides(
+  sourceObjects: unknown,
+  targetObjects: unknown,
+): JsonObject | undefined {
+  const sourceFilters = asJsonObject(asJsonObject(sourceObjects)?.filters);
+  const targetFilters = asJsonObject(asJsonObject(targetObjects)?.filters);
+  const labels = new Set([
+    ...Object.keys(sourceFilters ?? {}),
+    ...Object.keys(targetFilters ?? {}),
+  ]);
+
+  const overrides: JsonObject = {};
+  for (const label of labels) {
+    const sourceMask = asJsonObject(sourceFilters?.[label])?.mask;
+    const targetMask = asJsonObject(targetFilters?.[label])?.mask;
+    const maskOverride = maskOverrideForTarget(sourceMask, targetMask);
+    if (maskOverride !== undefined) {
+      overrides[label] = { mask: maskOverride };
     }
   }
-  return Object.keys(result).length > 0 ? result : undefined;
+
+  return Object.keys(overrides).length > 0 ? overrides : undefined;
+}
+
+/**
+ * Whether a payload contains at least one writable leaf. `flatten_config_data`
+ * drops empty objects, so `{}` and `{ mask: {} }` cannot form a request.
+ * Scalars, `null`, reset markers, and arrays (including empty arrays) can.
+ */
+export function hasMeaningfulOverrides(value: unknown): boolean {
+  if (value === undefined) return false;
+  if (value === null || typeof value !== "object") return true;
+  if (Array.isArray(value)) return true;
+  return Object.values(value as JsonObject).some(hasMeaningfulOverrides);
 }
 
 /**
@@ -409,6 +483,41 @@ export const CLONE_CATEGORIES: readonly CloneCategory[] = [
   },
 ] as const;
 
+export type ClonePayloadOutcome = {
+  categoryKey: string;
+  status: "applied" | "failed";
+  error?: string;
+};
+
+export type CloneCameraOutcome = {
+  target: string;
+  applied: string[];
+  failed: { categoryKey: string; error: string }[];
+  unchanged: boolean;
+};
+
+export function isCloneCategoryKey(key: string): key is CloneCategoryKey {
+  return CLONE_CATEGORIES.some((cat) => cat.key === key);
+}
+
+/**
+ * Map a section payload back to the category the dialog exposes to the user.
+ * Mask payloads use synthetic `pendingDataKey` suffixes, so they need explicit
+ * aliases before falling back to the payload's config path.
+ */
+export function categoryKeyForPayload(payload: SectionSavePayload): string {
+  const pendingCategory = payload.pendingDataKey.split("::").pop() ?? "";
+
+  if (pendingCategory === "motion.masks") return "motion_mask";
+  if (pendingCategory === "objects.masks") return "object_masks";
+  if (isCloneCategoryKey(pendingCategory)) return pendingCategory;
+
+  const baseSegment = payload.basePath.split(".").pop() ?? pendingCategory;
+  if (baseSegment === "motion") return "motion_mask";
+  if (baseSegment === "objects") return "object_masks";
+  return baseSegment;
+}
+
 /**
  * Exact-match detect dimensions. Aspect-ratio tolerance isn't safe because
  * zone/mask coords may be stored as explicit pixels, not just 0-1 relative.
@@ -484,6 +593,7 @@ export function buildClonedCameraPayloads({
   const { finalCameraName: target, friendlyName } = targetIsNew
     ? processCameraName(targetInput)
     : { finalCameraName: targetInput, friendlyName: undefined };
+  const targetCfg = targetIsNew ? undefined : fullConfig.cameras?.[target];
 
   // New-camera establishing payload (carries the `…/add` topic).
   if (targetIsNew) {
@@ -531,7 +641,13 @@ export function buildClonedCameraPayloads({
   // Camera type — top-level scalar, no schema-driven section.
   if (selectedKeys.has("type")) {
     const srcType = (sourceCfg as { type?: string | null }).type;
-    if (srcType !== undefined && srcType !== null) {
+    const targetType = (targetCfg as { type?: string | null } | undefined)
+      ?.type;
+    if (
+      srcType !== undefined &&
+      srcType !== null &&
+      (targetIsNew || !cloneValuesEqual(srcType, targetType))
+    ) {
       payloads.push({
         basePath: `cameras.${target}`,
         sanitizedOverrides: { type: srcType },
@@ -692,13 +808,13 @@ export function buildClonedCameraPayloads({
     // the API response; `enabled_in_config` is runtime-only.
     if (key === "motion" && selectedKeys.has("motion_mask")) {
       const srcMask = (sourceSectionValue as { mask?: unknown }).mask;
-      if (srcMask !== undefined) {
+      const targetMask = (targetCfg?.motion as { mask?: unknown } | undefined)
+        ?.mask;
+      const maskOverride = maskOverrideForTarget(srcMask, targetMask);
+      if (maskOverride !== undefined) {
         pendingSectionValue = {
           ...(pendingSectionValue as object),
-          mask: stripDictEntryFields(srcMask, [
-            "enabled_in_config",
-            "raw_coordinates",
-          ]),
+          mask: maskOverride,
         };
       }
     }
@@ -706,16 +822,19 @@ export function buildClonedCameraPayloads({
       const next = { ...(pendingSectionValue as JsonObject) };
       // Camera-wide object mask (applies to all objects).
       const srcMask = (sourceSectionValue as { mask?: unknown }).mask;
-      if (srcMask !== undefined) {
-        next.mask = stripDictEntryFields(srcMask, [
-          "enabled_in_config",
-          "raw_coordinates",
-        ]) as JsonValue;
+      const targetMask = (targetCfg?.objects as { mask?: unknown } | undefined)
+        ?.mask;
+      const maskOverride = maskOverrideForTarget(srcMask, targetMask);
+      if (maskOverride !== undefined) {
+        next.mask = maskOverride;
       }
       // Per-object masks (objects.filters.<label>.mask), stripped by the
       // section's hiddenFields above. Merge them onto the reduced filters
       // (creating the entry when the filter was otherwise all-default).
-      const filterMasks = extractFilterMasks(sourceSectionValue);
+      const filterMasks = buildFilterMaskOverrides(
+        sourceSectionValue,
+        targetCfg?.objects,
+      );
       if (filterMasks) {
         const mergedFilters: JsonObject = {
           ...((next.filters as JsonObject) ?? {}),
@@ -753,15 +872,13 @@ export function buildClonedCameraPayloads({
   // selected (otherwise the masks were merged into its payload above).
   if (selectedKeys.has("motion_mask") && !selectedKeys.has("motion")) {
     const srcMask = (sourceCfg.motion as { mask?: unknown } | undefined)?.mask;
-    if (srcMask !== undefined) {
+    const targetMask = (targetCfg?.motion as { mask?: unknown } | undefined)
+      ?.mask;
+    const maskOverride = maskOverrideForTarget(srcMask, targetMask);
+    if (maskOverride !== undefined) {
       payloads.push({
         basePath: `cameras.${target}.motion`,
-        sanitizedOverrides: {
-          mask: stripDictEntryFields(srcMask, [
-            "enabled_in_config",
-            "raw_coordinates",
-          ]) as JsonValue,
-        },
+        sanitizedOverrides: { mask: maskOverride },
         updateTopic: `config/cameras/${target}/${cameraUpdateTopicMap.motion}`,
         needsRestart: false,
         pendingDataKey: `${target}::motion.masks`,
@@ -771,13 +888,16 @@ export function buildClonedCameraPayloads({
   if (selectedKeys.has("object_masks") && !selectedKeys.has("objects")) {
     const overrides: JsonObject = {};
     const srcMask = (sourceCfg.objects as { mask?: unknown } | undefined)?.mask;
-    if (srcMask !== undefined) {
-      overrides.mask = stripDictEntryFields(srcMask, [
-        "enabled_in_config",
-        "raw_coordinates",
-      ]) as JsonValue;
+    const targetMask = (targetCfg?.objects as { mask?: unknown } | undefined)
+      ?.mask;
+    const maskOverride = maskOverrideForTarget(srcMask, targetMask);
+    if (maskOverride !== undefined) {
+      overrides.mask = maskOverride;
     }
-    const filterMasks = extractFilterMasks(sourceCfg.objects);
+    const filterMasks = buildFilterMaskOverrides(
+      sourceCfg.objects,
+      targetCfg?.objects,
+    );
     if (filterMasks) {
       overrides.filters = filterMasks;
     }
@@ -795,10 +915,31 @@ export function buildClonedCameraPayloads({
   // Profiles — wholesale dict replacement; no hot-reload topic.
   if (selectedKeys.has("profiles")) {
     const srcProfiles = (sourceCfg as { profiles?: unknown }).profiles;
-    if (srcProfiles && typeof srcProfiles === "object") {
+    const targetProfiles = (targetCfg as { profiles?: unknown } | undefined)
+      ?.profiles;
+    const sourceEmpty =
+      srcProfiles === undefined ||
+      srcProfiles === null ||
+      isPlainEmptyObject(srcProfiles);
+    const targetEmpty =
+      targetProfiles === undefined ||
+      targetProfiles === null ||
+      isPlainEmptyObject(targetProfiles);
+
+    if (!sourceEmpty && typeof srcProfiles === "object") {
+      if (targetEmpty || !cloneValuesEqual(srcProfiles, targetProfiles)) {
+        payloads.push({
+          basePath: `cameras.${target}.profiles`,
+          sanitizedOverrides: cloneDeep(srcProfiles) as JsonObject,
+          updateTopic: undefined,
+          needsRestart: true,
+          pendingDataKey: `${target}::profiles`,
+        });
+      }
+    } else if (sourceEmpty && !targetIsNew && !targetEmpty) {
       payloads.push({
-        basePath: `cameras.${target}.profiles`,
-        sanitizedOverrides: cloneDeep(srcProfiles) as JsonObject,
+        basePath: `cameras.${target}`,
+        sanitizedOverrides: { profiles: "" },
         updateTopic: undefined,
         needsRestart: true,
         pendingDataKey: `${target}::profiles`,
@@ -821,7 +962,9 @@ export function buildClonedCameraPayloads({
     return [bundleNewCameraPayload(scrubbed, target)];
   }
 
-  return payloads;
+  return payloads.filter((payload) =>
+    hasMeaningfulOverrides(payload.sanitizedOverrides),
+  );
 }
 
 /**

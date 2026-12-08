@@ -334,6 +334,64 @@ def split_config_key_path(key_path_str: str) -> list[str]:
     return parts
 
 
+class ConfigUpdateError(Exception):
+    """A bulk config update could not be applied at a specific path."""
+
+    def __init__(self, key_path: str, reason: str):
+        self.key_path = key_path
+        self.reason = reason
+        super().__init__(f"Config update failed at {key_path}: {reason}")
+
+
+def _config_update_error_reason(error: Exception) -> str:
+    """Return a short, value-free description of a failed config update."""
+    if isinstance(error, KeyError):
+        return "path does not exist"
+    if isinstance(error, IndexError):
+        return "index out of range"
+    if isinstance(error, TypeError):
+        return "invalid type at path"
+    if isinstance(error, AttributeError):
+        return "invalid config structure"
+    return "unable to apply update"
+
+
+def _yaml_path_exists(data: Any, key_path: list[Any]) -> bool:
+    """Return whether key_path exists in parsed yaml without creating anything.
+
+    Array indices are represented as ``(key, index)`` tuples after the
+    conversion in :func:`update_yaml_file_bulk`. Missing parents, values of the
+    wrong type, and out-of-range indices all report the path as absent.
+    """
+    if not key_path:
+        return False
+
+    temp = data
+    for key in key_path[:-1]:
+        if isinstance(key, tuple):
+            key_name, index = key
+            if not isinstance(temp, Mapping) or key_name not in temp:
+                return False
+            container = temp[key_name]
+            if not isinstance(container, list) or not 0 <= index < len(container):
+                return False
+            temp = container[index]
+        else:
+            if not isinstance(temp, Mapping) or key not in temp:
+                return False
+            temp = temp[key]
+
+    last_key = key_path[-1]
+    if isinstance(last_key, tuple):
+        key_name, index = last_key
+        if not isinstance(temp, Mapping) or key_name not in temp:
+            return False
+        container = temp[key_name]
+        return isinstance(container, list) and 0 <= index < len(container)
+
+    return isinstance(temp, Mapping) and last_key in temp
+
+
 def update_yaml_file_bulk(file_path: str, updates: dict[str, Any]):
     yaml = YAML()
     yaml.indent(mapping=2, sequence=4, offset=2)
@@ -348,16 +406,26 @@ def update_yaml_file_bulk(file_path: str, updates: dict[str, Any]):
         return
 
     # Apply all updates
+    changed = False
     for key_path_str, new_value in updates.items():
-        key_path = split_config_key_path(key_path_str)
-        for i in range(len(key_path)):
-            try:
-                index = int(key_path[i])
-                key_path[i] = (key_path[i - 1], index)
-                key_path.pop(i - 1)
-            except ValueError:
-                pass
-        data = update_yaml(data, key_path, new_value)
+        try:
+            key_path = split_config_key_path(key_path_str)
+            for i in range(len(key_path)):
+                try:
+                    index = int(key_path[i])
+                    key_path[i] = (key_path[i - 1], index)
+                    key_path.pop(i - 1)
+                except ValueError:
+                    pass
+            if new_value == "" and not _yaml_path_exists(data, key_path):
+                continue
+            data = update_yaml(data, key_path, new_value)
+        except Exception as e:
+            raise ConfigUpdateError(key_path_str, _config_update_error_reason(e)) from e
+        changed = True
+
+    if not changed:
+        return
 
     try:
         with open(file_path, "w") as f:
@@ -386,6 +454,11 @@ def clear_orphaned_comments(collection, parent, parent_key) -> None:
 
 
 def update_yaml(data, key_path, new_value):
+    if new_value == "" and not _yaml_path_exists(data, key_path):
+        # Deleting an absent path is a no-op; traversal below would otherwise
+        # create empty parent mappings or arrays.
+        return data
+
     temp = data
     parent = None
     parent_key = None

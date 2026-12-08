@@ -260,6 +260,7 @@ class GenAIClient:
         preferred_language: str | None = None,
         timeout: float | None = None,
         debug_save: bool = False,
+        prompt_template: str | None = None,
     ) -> FastTriageOutput | None:
         """Run a bounded early behavior check on a short preview sequence."""
         if not thumbnails:
@@ -269,6 +270,7 @@ class GenAIClient:
             review_data,
             frame_times,
             preferred_language,
+            prompt_template,
         )
 
         if debug_save:

@@ -25,9 +25,12 @@ class GenAIProbeBody(BaseModel):
 class GenAIPolishBody(BaseModel):
     text: str
     language: str | None = None
-    prompt_type: Literal["activity_context", "object_caption"] = Field(
+    prompt_type: Literal["activity_context", "object_caption", "fast_triage"] = Field(
         default="activity_context",
-        description="Which prompt builder to use: review activity context or object caption.",
+        description=(
+            "Which prompt builder to use: review activity context, object "
+            "caption, or fast triage translation."
+        ),
     )
 
 

@@ -22,7 +22,28 @@ const baseData = {
   person_zones: ["front_yard"],
 };
 
-const successBehaviors = {
+const fightBehaviors = [
+  {
+    title: "Two people fighting near the entrance",
+    confidence: 0.72,
+    evidence: "Two people make repeated fast contact.",
+  },
+];
+
+const multipleBehaviors = [
+  {
+    title: "Crowd pushing at the fare gate",
+    confidence: 0.86,
+    evidence: "A dense group pushes through the fare gate.",
+  },
+  {
+    title: "Smoke rising beside the platform",
+    confidence: 0.64,
+    evidence: "Grey smoke rises from a bin beside the platform.",
+  },
+];
+
+const legacyFightBehaviors = {
   possible_fall: {
     detected: false,
     confidence: 0.05,
@@ -45,7 +66,7 @@ const successBehaviors = {
   },
 };
 
-const fareEvasionBehaviors = {
+const legacyClearBehaviors = {
   possible_fall: {
     detected: false,
     confidence: 0.05,
@@ -54,30 +75,6 @@ const fareEvasionBehaviors = {
   possible_fight: {
     detected: false,
     confidence: 0.05,
-    evidence: "No physical contact visible.",
-  },
-  possible_climb: {
-    detected: false,
-    confidence: 0.05,
-    evidence: "No fence interaction visible.",
-  },
-  possible_fare_evasion: {
-    detected: true,
-    confidence: 0.81,
-    evidence:
-      "A person follows another through the gate without validating a ticket.",
-  },
-};
-
-const noBehaviorBehaviors = {
-  possible_fall: {
-    detected: false,
-    confidence: 0.05,
-    evidence: "No fall visible.",
-  },
-  possible_fight: {
-    detected: false,
-    confidence: 0.08,
     evidence: "No physical contact visible.",
   },
   possible_climb: {
@@ -101,11 +98,16 @@ type Scenario = {
   needsReview: boolean;
   result: Record<string, unknown>;
   expectedText: string[];
+  expectedChipText: string;
+  expectedTitle?: string;
+  expectedDescription?: string;
+  expectedScore?: string;
+  expectedRisk?: string;
 };
 
 const scenarios: Scenario[] = [
   {
-    title: "success with a possible behavior needs review",
+    title: "success with a dangerous behavior needs review",
     status: "success",
     needsReview: true,
     result: {
@@ -115,19 +117,31 @@ const scenarios: Scenario[] = [
       elapsed_ms: 7200,
       frames: 5,
       needs_review: true,
-      behaviors: successBehaviors,
-      summary: "Possible fight, needs human review.",
+      title: "Fight at the entrance",
+      behaviors: fightBehaviors,
+      summary: "Two people are fighting near the entrance.",
+      score: 0.82,
+      risk_level: 1,
       reason: null,
     },
+    expectedTitle: "Fight at the entrance",
+    expectedChipText: "Fight at the entrance",
+    expectedDescription: "Two people are fighting near the entrance.",
+    expectedScore: "82%",
+    expectedRisk: "Suspicious",
     expectedText: [
-      "Possible behavior, needs human review.",
-      "Possible fight",
-      "Two people make repeated fast contact.",
-      "Possible fight, needs human review.",
+      "Title",
+      "Fight at the entrance",
+      "Description",
+      "Two people are fighting near the entrance.",
+      "Score",
+      "82%",
+      "Concerns",
+      "Suspicious",
     ],
   },
   {
-    title: "success with possible fare evasion needs review",
+    title: "success uses the overall score and risk level",
     status: "success",
     needsReview: true,
     result: {
@@ -137,19 +151,32 @@ const scenarios: Scenario[] = [
       elapsed_ms: 6900,
       frames: 5,
       needs_review: true,
-      behaviors: fareEvasionBehaviors,
-      summary: "Possible fare evasion, needs human review.",
+      title: "Crowd pushing through the fare gate",
+      behaviors: multipleBehaviors,
+      summary: "A crowd is pushing through the fare gate while smoke rises.",
+      score: 0.88,
+      risk_level: 2,
       reason: null,
     },
+    expectedTitle: "Crowd pushing through the fare gate",
+    expectedChipText: "Crowd pushing through the fare gate",
+    expectedDescription:
+      "A crowd is pushing through the fare gate while smoke rises.",
+    expectedScore: "88%",
+    expectedRisk: "Serious",
     expectedText: [
-      "Possible behavior, needs human review.",
-      "Possible fare evasion",
-      "A person follows another through the gate without validating a ticket.",
-      "Possible fare evasion, needs human review.",
+      "Title",
+      "Crowd pushing through the fare gate",
+      "Description",
+      "A crowd is pushing through the fare gate while smoke rises.",
+      "Score",
+      "88%",
+      "Concerns",
+      "Serious",
     ],
   },
   {
-    title: "success without a possible behavior is not a confirmation",
+    title: "success with only normal activity is not a confirmation",
     status: "success",
     needsReview: false,
     result: {
@@ -159,19 +186,122 @@ const scenarios: Scenario[] = [
       elapsed_ms: 6100,
       frames: 4,
       needs_review: false,
-      behaviors: noBehaviorBehaviors,
-      summary: "No suspicious behavior observed.",
+      title: "People walking through the station",
+      behaviors: [],
+      summary: "No dangerous behavior or phenomenon was observed.",
+      score: 0,
+      risk_level: 0,
       reason: null,
     },
+    expectedTitle: "People walking through the station",
+    expectedChipText: "No dangerous behavior",
+    expectedDescription: "No dangerous behavior or phenomenon was observed.",
+    expectedScore: "0%",
+    expectedRisk: "None",
     expectedText: [
-      "No suspicious behavior was found. This is not a confirmation that nothing happened.",
-      "No suspicious behavior observed.",
+      "Title",
+      "People walking through the station",
+      "Description",
+      "No dangerous behavior or phenomenon was observed.",
+      "Score",
+      "0%",
+      "Concerns",
+      "None",
+    ],
+  },
+  {
+    title: "legacy four-field results fall back to a score and risk level",
+    status: "success",
+    needsReview: true,
+    result: {
+      status: "success",
+      source: "preview",
+      generated_at: NOW,
+      elapsed_ms: 5800,
+      frames: 4,
+      needs_review: true,
+      behaviors: legacyFightBehaviors,
+      summary: "Historical fight result.",
+      reason: null,
+    },
+    expectedTitle: "Historical fight result.",
+    expectedChipText: "Historical fight result.",
+    expectedDescription: "Historical fight result.",
+    expectedScore: "72%",
+    expectedRisk: "Suspicious",
+    expectedText: [
+      "Title",
+      "Description",
+      "Score",
+      "72%",
+      "Concerns",
+      "Suspicious",
+    ],
+  },
+  {
+    title: "legacy clear results fall back to normal",
+    status: "success",
+    needsReview: false,
+    result: {
+      status: "success",
+      source: "preview",
+      generated_at: NOW,
+      elapsed_ms: 5600,
+      frames: 4,
+      needs_review: false,
+      behaviors: legacyClearBehaviors,
+      summary: "Historical clear result.",
+      reason: null,
+    },
+    expectedTitle: "Historical clear result.",
+    expectedChipText: "No dangerous behavior",
+    expectedDescription: "Historical clear result.",
+    expectedScore: "0%",
+    expectedRisk: "None",
+    expectedText: ["Title", "Description", "Score", "0%", "Concerns", "None"],
+  },
+  {
+    title: "success without a title falls back to the first behavior",
+    status: "success",
+    needsReview: true,
+    result: {
+      status: "success",
+      source: "preview",
+      generated_at: NOW,
+      elapsed_ms: 6000,
+      frames: 4,
+      needs_review: true,
+      behaviors: [
+        {
+          title: "Person climbing the fence",
+          confidence: 0.66,
+          evidence: "A person climbs the fence.",
+        },
+      ],
+      summary: null,
+      score: 0.66,
+      risk_level: 1,
+      reason: null,
+    },
+    expectedTitle: "Person climbing the fence",
+    expectedChipText: "Person climbing the fence",
+    expectedDescription: "A person climbs the fence.",
+    expectedScore: "66%",
+    expectedRisk: "Suspicious",
+    expectedText: [
+      "Title",
+      "Description",
+      "Score",
+      "66%",
+      "Concerns",
+      "Suspicious",
     ],
   },
   {
     title: "timeout keeps the review unchanged",
     status: "timeout",
     needsReview: false,
+    expectedChipText: "Timed out",
     result: {
       status: "timeout",
       source: "preview",
@@ -183,8 +313,11 @@ const scenarios: Scenario[] = [
       reason: "deadline_exceeded",
     },
     expectedText: [
+      "Status",
       "Timed out",
+      "Details",
       "Fast triage did not finish in time. The review is unchanged.",
+      "Reason",
       "The fast triage time budget was exhausted before the model could respond.",
     ],
   },
@@ -192,6 +325,7 @@ const scenarios: Scenario[] = [
     title: "failure keeps the review unchanged",
     status: "failed",
     needsReview: false,
+    expectedChipText: "Failed",
     result: {
       status: "failed",
       source: "preview",
@@ -203,8 +337,11 @@ const scenarios: Scenario[] = [
       reason: "model_error",
     },
     expectedText: [
+      "Status",
       "Failed",
+      "Details",
       "Fast triage could not complete. The review is unchanged.",
+      "Reason",
       "The model request failed.",
     ],
   },
@@ -212,6 +349,7 @@ const scenarios: Scenario[] = [
     title: "unavailable explains the missing model",
     status: "unavailable",
     needsReview: false,
+    expectedChipText: "Unavailable",
     result: {
       status: "unavailable",
       source: "preview",
@@ -223,8 +361,11 @@ const scenarios: Scenario[] = [
       reason: "no_descriptions_model",
     },
     expectedText: [
+      "Status",
       "Unavailable",
+      "Details",
       "Fast triage is enabled but no descriptions model is available.",
+      "Reason",
       "No descriptions model is configured for this camera.",
     ],
   },
@@ -232,6 +373,7 @@ const scenarios: Scenario[] = [
     title: "skipped explains the missing preview frames",
     status: "skipped",
     needsReview: false,
+    expectedChipText: "Skipped",
     result: {
       status: "skipped",
       source: "preview",
@@ -243,8 +385,11 @@ const scenarios: Scenario[] = [
       reason: "insufficient_frames",
     },
     expectedText: [
+      "Status",
       "Skipped",
+      "Details",
       "Fast triage was skipped because there were not enough preview frames.",
+      "Reason",
       "Not enough preview frames were available within the wait window.",
     ],
   },
@@ -301,10 +446,36 @@ test.describe("Review fast behavior triage @high @mobile", () => {
       await expect(reviewPage.alertsTab).toContainText(String(reviews.length));
       await expect(reviewPage.detectionsTab).toContainText(/0/);
       await expect(chip).toBeVisible();
+      await expect(chip).toContainText(scenario.expectedChipText);
       await chip.click();
 
       const dialog = frigateApp.page.getByTestId("fast-triage-dialog");
       await expect(dialog).toBeVisible();
+      await expect(
+        dialog.getByText("Fast behavior triage", { exact: true }),
+      ).toBeVisible();
+
+      if (scenario.status === "success") {
+        await expect(dialog.getByTestId("fast-triage-title")).toContainText(
+          scenario.expectedTitle!,
+        );
+        await expect(
+          dialog.getByTestId("fast-triage-description"),
+        ).toContainText(scenario.expectedDescription!);
+        await expect(dialog.getByTestId("fast-triage-score")).toContainText(
+          scenario.expectedScore!,
+        );
+        await expect(
+          dialog.getByTestId("fast-triage-risk-level"),
+        ).toContainText(scenario.expectedRisk!);
+        await expect(
+          dialog.getByTestId("fast-triage-risk-level"),
+        ).not.toHaveText(/^[0-2]$/);
+        await expect(dialog.getByTestId("fast-triage-status")).toHaveCount(0);
+        await expect(
+          dialog.locator('[data-testid^="fast-triage-behavior-"]'),
+        ).toHaveCount(0);
+      }
 
       for (const text of scenario.expectedText) {
         await expect(dialog.getByText(text, { exact: true })).toBeVisible();
@@ -314,17 +485,48 @@ test.describe("Review fast behavior triage @high @mobile", () => {
       await expect(dialog).not.toContainText(
         /identified person|person identified|confirmed (fall|fight|climb|fare evasion)/i,
       );
-      await expect(
-        dialog.getByText(
-          "This is an early hint, not a confirmed event. It does not change alert severity, and the full summary still runs when the review ends.",
-          { exact: true },
-        ),
-      ).toBeVisible();
+      await expect(dialog).not.toContainText(
+        "This is an early hint, not a confirmed event. It does not change alert severity, and the full summary still runs when the review ends.",
+      );
 
       await expect(item.locator(".review-item-ring")).toBeVisible();
       await expect(reviewPage.alertsTab).toContainText(String(reviews.length));
       await expect(reviewPage.detectionsTab).toContainText(/0/);
       await expect(chip).toHaveAttribute("data-status", scenario.status);
+      await expect(chip).toHaveAttribute(
+        "data-needs-review",
+        String(scenario.needsReview),
+      );
     });
   }
+
+  test("risk level follows the selected UI language", async ({
+    frigateApp,
+  }) => {
+    await frigateApp.page.addInitScript(() => {
+      window.localStorage.setItem("frigate-ui-language", "zh-CN");
+    });
+
+    const reviewRecord = reviews[0];
+    await frigateApp.goto("/review");
+
+    const item = frigateApp.page.locator(
+      `.review-item[data-start="${reviewRecord.start_time}"]`,
+    );
+    await expect(item).toBeVisible({ timeout: 10_000 });
+
+    await item.getByTestId("fast-triage-chip").click();
+
+    const dialog = frigateApp.page.getByTestId("fast-triage-dialog");
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByTestId("fast-triage-risk-level")).toContainText(
+      "风险等级",
+    );
+    await expect(dialog.getByTestId("fast-triage-risk-level")).toContainText(
+      "可疑",
+    );
+    await expect(
+      dialog.getByTestId("fast-triage-risk-level"),
+    ).not.toContainText("需要核查");
+  });
 });

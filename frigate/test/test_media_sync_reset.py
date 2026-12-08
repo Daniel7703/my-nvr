@@ -275,8 +275,15 @@ class TestMediaSyncReset(unittest.TestCase):
         active_path = self._write(active.thumb_path)
         unfinished_path = self._write(unfinished.thumb_path)
 
-        result = reset_review_thumbnails()
+        with patch("frigate.util.media.get_review_reset_publisher") as publisher_getter:
+            publisher = publisher_getter.return_value
+            result = reset_review_thumbnails()
 
+        publisher.publish.assert_called_once()
+        self.assertEqual(
+            set(publisher.publish.call_args.args[0]["review_ids"]),
+            {"completed", "active", "unfinished"},
+        )
         self.assertEqual(result.skipped, 0)
         self.assertEqual(result.files_checked, 3)
         self.assertEqual(result.files_deleted, 3)
@@ -286,6 +293,47 @@ class TestMediaSyncReset(unittest.TestCase):
         self.assertFalse(os.path.exists(unfinished_path))
         self.assertFalse(ReviewSegment.select().exists())
         self.assertFalse(UserReviewStatus.select().exists())
+
+    def test_review_reset_notification_failure_does_not_fail_reset(self):
+        now = datetime.datetime.now().timestamp()
+        review = ReviewSegment.create(
+            id="active",
+            camera="front_door",
+            start_time=now - 10,
+            end_time=now + 100,
+            severity="alert",
+            thumb_path=os.path.join(
+                self.clips_dir, "review", "thumb-front_door-active.webp"
+            ),
+            data={},
+        )
+        thumb_path = self._write(review.thumb_path)
+
+        with patch("frigate.util.media.get_review_reset_publisher") as publisher_getter:
+            publisher = publisher_getter.return_value
+            publisher.publish.side_effect = RuntimeError("maintainer offline")
+            with self.assertLogs("frigate.util.media", level="WARNING") as logs:
+                result = reset_review_thumbnails()
+
+        self.assertIsNone(result.error)
+        self.assertEqual(result.files_deleted, 1)
+        self.assertEqual(result.records_deleted, 1)
+        self.assertFalse(os.path.exists(thumb_path))
+        self.assertFalse(ReviewSegment.select().exists())
+        self.assertTrue(
+            any(
+                "Failed to notify review maintainer" in message
+                for message in logs.output
+            )
+        )
+
+    def test_review_reset_publishes_empty_ids_with_no_reviews(self):
+        with patch("frigate.util.media.get_review_reset_publisher") as publisher_getter:
+            publisher = publisher_getter.return_value
+            result = reset_review_thumbnails()
+
+        publisher.publish.assert_called_once_with({"review_ids": []})
+        self.assertEqual(result.records_deleted, 0)
 
     def test_reset_previews_deletes_files_and_rows(self):
         first = self._write(

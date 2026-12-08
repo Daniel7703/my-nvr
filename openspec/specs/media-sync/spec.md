@@ -204,3 +204,80 @@
 - **WHEN** 重置完成后人脸识别继续运行
 - **THEN** 新的识别尝试 MAY 重新写入 `clips/faces/train`
 - **AND** 重置任务 MUST NOT 持续监视或自动删除重置后新产生的记录
+
+### Requirement: 核查重置与维护器状态同步
+
+当媒体重置删除 `review_thumbnails` 时，系统 SHALL 在删除全部 Review 记录和用户 Review 状态后通知 Review maintainer。maintainer MUST 清除每个摄像头的活动 Review 段、pending detections、indefinite events 和最近分类状态，向对应摄像头发送 `review_status` 为 `NONE`，并请求 dispatcher 删除重置前活动段或待处理段对应的 Review ID。删除操作 MUST 幂等；重置完成后创建的 Review 段 MUST 保留。重置 MUST 继续删除全部 Review 记录，包括进行中的记录，MUST NOT 因活动状态保留记录。
+
+#### Scenario: 重置时存在活动 Review 段
+
+- **WHEN** 媒体重置删除 `review_thumbnails`，且某个摄像头存在活动 Review 段
+- **THEN** 系统删除全部 Review 记录、用户 Review 状态和缩略图
+- **AND** maintainer 清除该活动段和待处理状态
+- **AND** 向该摄像头发送 `review_status` 为 `NONE`
+- **AND** 该旧 Review ID 不会在重置后重新出现在数据库中
+
+#### Scenario: 重置与写库竞态
+
+- **WHEN** maintainer 在重置期间尝试更新旧 Review 段
+- **THEN** 重置完成后旧 ID 的 Review 记录 MUST 被删除
+- **AND** 重置完成后新创建的 Review 段 MUST 保留
+
+#### Scenario: 没有活动 Review 段
+
+- **WHEN** 媒体重置删除 `review_thumbnails`，且没有活动 Review 段
+- **THEN** 系统仍删除全部 Review 记录、用户 Review 状态和缩略图
+- **AND** maintainer 的清空操作成功完成且不报错
+
+### Requirement: 媒体同步状态区域仅在任务完成后显示
+
+媒体同步设置页右侧状态区域 SHALL 默认隐藏。当前任务不存在、处于排队或运行中时，页面 MUST NOT 显示状态标题、状态、起止时间、结果或错误。任务进入成功、失败或取消等终态后，页面 MUST 显示状态区域，并保留该任务的起止时间、结果或错误；提交新的同步任务后 MUST 再次隐藏，直到新任务完成。该行为 MUST 同时适用于普通同步和重置模式。
+
+#### Scenario: 从未执行同步
+
+- **WHEN** 用户打开媒体同步设置页且没有任何同步任务
+- **THEN** 右侧状态区域 MUST 完全隐藏
+- **AND** MUST NOT 显示“状态”标题或“未运行”文案
+
+#### Scenario: 任务排队中
+
+- **WHEN** 同步任务已提交并处于排队状态
+- **THEN** 右侧状态区域 MUST 保持隐藏
+- **AND** MUST NOT 显示状态、起止时间或结果
+
+#### Scenario: 任务运行中
+
+- **WHEN** 同步任务处于运行状态
+- **THEN** 右侧状态区域 MUST 保持隐藏
+- **AND** MUST NOT 提前展示未完成的同步结果
+
+#### Scenario: 任务成功完成
+
+- **WHEN** 同步任务进入成功状态
+- **THEN** 右侧状态区域 MUST 显示
+- **AND** MUST 显示状态标题、成功状态、起止时间和可用结果
+
+#### Scenario: 任务失败完成
+
+- **WHEN** 同步任务进入失败状态
+- **THEN** 右侧状态区域 MUST 显示
+- **AND** MUST 显示状态标题、失败状态、起止时间和错误信息
+- **AND** 存在部分结果时 MUST 显示部分结果
+
+#### Scenario: 任务取消完成
+
+- **WHEN** 同步任务进入取消状态
+- **THEN** 右侧状态区域 MUST 显示
+- **AND** MUST 显示状态标题、取消状态和已有起止时间
+
+#### Scenario: 新任务提交后重新隐藏
+
+- **WHEN** 用户在上一次同步完成后提交新的同步任务
+- **THEN** 右侧状态区域 MUST 在新任务排队或运行期间隐藏
+- **AND** MUST NOT 继续展示上一次任务的状态或结果
+
+#### Scenario: 重置模式任务
+
+- **WHEN** 用户在重置模式下提交同步任务
+- **THEN** 状态区域 MUST 遵循相同的完成后显示规则
+- **AND** 任务完成后 MUST 继续展示重置专用结果标签

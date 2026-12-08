@@ -229,6 +229,14 @@ def embeddings_stats(
             embeddings_metrics.object_desc_dps.value, 2
         )
 
+    if embeddings_metrics.fast_triage_speed.value > 0.0:
+        stats["fast_triage_speed"] = round(
+            embeddings_metrics.fast_triage_speed.value * 1000, 2
+        )
+        stats["fast_triage_events_per_second"] = round(
+            embeddings_metrics.fast_triage_dps.value, 2
+        )
+
     speeds = embeddings_metrics.classification_speeds.copy()
     cps = embeddings_metrics.classification_cps.copy()
 

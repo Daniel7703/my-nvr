@@ -18,6 +18,14 @@ class TestDeleteCameraRuntimeConfig(BaseTestHttp):
 
     def setUp(self):
         super().setUp(models=[Event, Recordings, ReviewSegment])
+        # The default detector model reads /labelmap.txt, which only exists in
+        # the container image; these tests never touch detection.
+        labels = patch(
+            "frigate.detectors.detector_config.load_labels",
+            return_value={0: "person"},
+        )
+        labels.start()
+        self.addCleanup(labels.stop)
         self.minimal_config = {
             "mqtt": {"host": "mqtt"},
             "cameras": {
@@ -124,6 +132,51 @@ class TestDeleteCameraRuntimeConfig(BaseTestHttp):
                 dispatcher.clear_runtime_state_for_camera.assert_called_once_with(
                     "front_door"
                 )
+        finally:
+            os.unlink(config_path)
+
+    @patch("frigate.api.local_video.cleanup_local_video_loop_path", return_value=True)
+    @patch("frigate.api.camera.requests.delete")
+    @patch("frigate.api.camera.cleanup_camera_files")
+    @patch("frigate.api.camera.cleanup_camera_db")
+    @patch("frigate.api.camera.find_config_file")
+    def test_delete_cleans_local_video_loop_artifacts(
+        self,
+        mock_find_config,
+        mock_cleanup_db,
+        mock_cleanup_files,
+        mock_go2rtc_delete,
+        mock_cleanup_loop,
+    ):
+        """Deleting a local video camera removes its generated loop playlist."""
+        playlist = "/config/.local_video_loop/front_door/loop.ffconcat"
+        self.minimal_config["cameras"]["front_door"] = {
+            "ffmpeg": {
+                "inputs": [
+                    {
+                        "path": playlist,
+                        "input_args": "-f concat -safe 0 -stream_loop -1 -re",
+                        "roles": ["detect"],
+                    }
+                ]
+            },
+            "detect": {"height": 1080, "width": 1920, "fps": 5},
+        }
+        config_path = self._write_config_file()
+        mock_find_config.return_value = config_path
+        mock_cleanup_db.return_value = ({}, [])
+
+        dispatcher = MagicMock()
+        dispatcher.comms = []
+
+        try:
+            app, _ = self._create_app_with_dispatcher(dispatcher)
+
+            with AuthTestClient(app) as client:
+                resp = client.delete("/cameras/front_door")
+
+            self.assertEqual(resp.status_code, 200)
+            mock_cleanup_loop.assert_called_once_with(playlist)
         finally:
             os.unlink(config_path)
 

@@ -29,6 +29,7 @@ from frigate.config.camera.updater import (
 )
 from frigate.const import REDACTED_CREDENTIAL_SENTINEL
 from frigate.util.builtin import (
+    ConfigUpdateError,
     clean_camera_user_pass,
     flatten_config_data,
     is_masked_camera_path,
@@ -385,6 +386,17 @@ def apply_config_set(request: Request, body: AppConfigSetBody) -> JSONResponse:
                     with open(config_file, "w") as f:
                         f.write(old_raw_config)
                     return restricted_response
+            except ConfigUpdateError as e:
+                logger.error("Error updating config at %s: %s", e.key_path, e.reason)
+                return JSONResponse(
+                    content={
+                        "success": False,
+                        "message": (
+                            f"Error updating config at {e.key_path}: {e.reason}"
+                        ),
+                    },
+                    status_code=400,
+                )
             except Exception as e:
                 logger.error("Error updating config: %s", e)
                 return JSONResponse(

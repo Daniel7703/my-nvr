@@ -14,6 +14,7 @@ from typing import Any
 from peewee import DatabaseError, Model, chunked
 from playhouse.sqliteq import SqliteQueueDatabase
 
+from frigate.comms.review_updater import get_review_reset_publisher
 from frigate.const import (
     CLIPS_DIR,
     DEFAULT_FFMPEG_VERSION,
@@ -883,6 +884,13 @@ def reset_review_thumbnails() -> SyncResult:
                     ReviewSegment.delete().where(ReviewSegment.id << batch).execute()
                 )
                 result.records_deleted += int(status_deleted) + int(review_deleted)
+
+        try:
+            get_review_reset_publisher().publish({"review_ids": review_ids})
+        except Exception as error:
+            logger.warning(
+                "Failed to notify review maintainer about media reset: %s", error
+            )
 
         logger.info(
             "Resetting %s review thumbnail files and %s review records",

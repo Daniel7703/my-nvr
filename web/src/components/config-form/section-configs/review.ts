@@ -156,6 +156,7 @@ const review: SectionConfigOverrides = {
       "genai.enabled",
       "genai.fast_triage",
       "genai.fast_triage.enabled",
+      "genai.fast_triage.prompt",
       "genai.fast_triage.required_zones",
       "genai.fast_triage.cooldown",
       "genai.fast_triage.retry_interval",
@@ -199,8 +200,18 @@ const review: SectionConfigOverrides = {
       },
       genai: {
         fast_triage: {
+          "ui:options": {
+            defaultOpen: true,
+          },
           required_zones: {
             "ui:widget": "hidden",
+          },
+          prompt: {
+            "ui:widget": "fastTriagePromptTextarea",
+            "ui:options": {
+              size: "full",
+              splitLayout: false,
+            },
           },
         },
         additional_concerns: {

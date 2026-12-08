@@ -18,7 +18,11 @@ import numpy as np
 
 from frigate.comms.detections_updater import DetectionSubscriber, DetectionTypeEnum
 from frigate.comms.inter_process import InterProcessRequestor
-from frigate.comms.review_updater import FastTriageDataSubscriber, ReviewDataPublisher
+from frigate.comms.review_updater import (
+    FastTriageDataSubscriber,
+    ReviewDataPublisher,
+    ReviewResetSubscriber,
+)
 from frigate.config import CameraConfig, FrigateConfig
 from frigate.config.camera.updater import (
     CameraConfigUpdateEnum,
@@ -27,6 +31,7 @@ from frigate.config.camera.updater import (
 from frigate.const import (
     CLEAR_ONGOING_REVIEW_SEGMENTS,
     CLIPS_DIR,
+    DELETE_REVIEW_SEGMENTS,
     UPDATE_REVIEW_FAST_TRIAGE,
     UPSERT_REVIEW_SEGMENT,
 )
@@ -313,6 +318,7 @@ class ReviewSegmentMaintainer(threading.Thread):
         self.detection_subscriber = DetectionSubscriber(DetectionTypeEnum.all.value)
         self.review_publisher = ReviewDataPublisher("")
         self.fast_triage_subscriber = FastTriageDataSubscriber()
+        self.reset_subscriber = ReviewResetSubscriber()
 
         # manual events
         self.indefinite_events: dict[str, dict[str, Any]] = {}
@@ -540,6 +546,47 @@ class ReviewSegmentMaintainer(threading.Thread):
         self.frame_manager.close_camera(camera)
         self.indefinite_events.pop(camera, None)
         self.recent_classification_state_changes.pop(camera, None)
+
+    def _handle_review_reset(self, payload: Any) -> None:
+        """Clear in-memory review state after all review records were reset.
+
+        The media reset deletes the database rows before notifying this process.
+        Any row the maintainer may have reinserted between those two steps is
+        deleted again by ID, while segments created after this message keep
+        their new IDs.
+        """
+        review_ids = {
+            review_id
+            for review_id in (
+                payload.get("review_ids", []) if isinstance(payload, dict) else []
+            )
+            if isinstance(review_id, str) and review_id
+        }
+
+        active_segments = [
+            segment
+            for segment in self.active_review_segments.values()
+            if segment is not None
+        ]
+
+        for segment in active_segments:
+            segment.pending_detections.clear()
+            review_ids.add(segment.id)
+
+        self.active_review_segments.clear()
+        self.indefinite_events.clear()
+        self.recent_classification_state_changes.clear()
+
+        logger.info("Review reset cleared %s active segments", len(active_segments))
+
+        for segment in active_segments:
+            self.requestor.send_data(f"{segment.camera}/review_status", "NONE")
+
+        if review_ids:
+            self.requestor.send_data(
+                DELETE_REVIEW_SEGMENTS,
+                {"review_ids": sorted(review_ids)},
+            )
 
     def _track_pending_detection(
         self,
@@ -794,23 +841,32 @@ class ReviewSegmentMaintainer(threading.Thread):
                     audio=set(),
                     zones=zones,
                 )
-                self._activate_segment(new_segment)
 
                 try:
                     yuv_frame = self.frame_manager.get(
                         frame_name, camera_config.frame_shape_yuv, frame_time
                     )
-
-                    if yuv_frame is None:
-                        logger.debug(f"Failed to get frame {frame_name} from SHM")
-                        return
-
-                    new_segment.update_frame(
-                        camera_config, yuv_frame, activity.get_all_objects()
-                    )
-                    self._publish_segment_start(new_segment)
                 except FileNotFoundError:
+                    logger.warning(
+                        "Failed to get frame %s from SHM, retrying on the next detection",
+                        frame_name,
+                    )
                     return
+
+                if yuv_frame is None:
+                    logger.warning(
+                        "Failed to get frame %s from SHM, retrying on the next detection",
+                        frame_name,
+                    )
+                    return
+
+                new_segment.update_frame(
+                    camera_config, yuv_frame, activity.get_all_objects()
+                )
+                # only activate after the frame is available so a missing frame
+                # cannot leave a segment that never reaches the database
+                self._activate_segment(new_segment)
+                self._publish_segment_start(new_segment)
 
     def _review_segment_data(self, review: ReviewSegment) -> dict[str, Any]:
         """Convert a stored review segment row to a broadcast payload."""
@@ -902,6 +958,11 @@ class ReviewSegmentMaintainer(threading.Thread):
 
     def run(self) -> None:
         while not self.stop_event.is_set():
+            reset_update = self.reset_subscriber.check_for_update()
+
+            if reset_update:
+                self._handle_review_reset(reset_update)
+
             fast_triage_update = self.fast_triage_subscriber.check_for_update()
 
             if fast_triage_update:
@@ -1202,4 +1263,5 @@ class ReviewSegmentMaintainer(threading.Thread):
         self.requestor.stop()
         self.detection_subscriber.stop()
         self.fast_triage_subscriber.stop()
+        self.reset_subscriber.stop()
         logger.info("Exiting review maintainer...")

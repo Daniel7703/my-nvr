@@ -1384,6 +1384,17 @@ async def delete_camera(
             status_code=409,
         )
 
+    # Best-effort cleanup of generated local video loop artifacts
+    try:
+        from frigate.api.local_video import cleanup_local_video_loop_path
+
+        for input_config in old_camera_config.ffmpeg.inputs:
+            cleanup_local_video_loop_path(input_config.path)
+    except Exception:
+        logger.warning(
+            "Failed to clean up local video loop artifacts for %s", camera_name
+        )
+
     # Clean up database entries
     counts, export_paths = await asyncio.to_thread(
         cleanup_camera_db, camera_name, delete_exports

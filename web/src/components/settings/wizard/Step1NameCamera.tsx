@@ -24,7 +24,7 @@ import { z } from "zod";
 import { useTranslation } from "react-i18next";
 import { useState, useCallback, useMemo, useRef } from "react";
 import { LuEye, LuEyeOff } from "react-icons/lu";
-import useSWR from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import { FrigateConfig } from "@/types/frigateConfig";
 import {
   WizardFormData,
@@ -36,6 +36,7 @@ import {
   CAMERA_BRAND_VALUES,
 } from "@/types/cameraWizard";
 import { fetchLocalVideos, probeLocalVideo } from "@/api/localVideos";
+import PhoneCameraPanel from "@/components/settings/phone/PhoneCameraPanel";
 import {
   Popover,
   PopoverContent,
@@ -67,6 +68,7 @@ export default function Step1NameCamera({
 }: Step1NameCameraProps) {
   const { t } = useTranslation(["views/settings"]);
   const { data: config } = useSWR<FrigateConfig>("config");
+  const { mutate } = useSWRConfig();
   const [showPassword, setShowPassword] = useState(false);
   const [probeMode, setProbeMode] = useState<boolean>(
     wizardData.probeMode ?? true,
@@ -184,12 +186,14 @@ export default function Step1NameCamera({
         !!localVideoPath &&
         !!localVideoMetadata &&
         !isProbingLocalVideo
-      : cameraNamePresent &&
-        (probeMode
-          ? hostPresent
-          : watchedBrand === "other"
-            ? customPresent
-            : hostPresent);
+      : sourceType === "phone"
+        ? cameraNamePresent
+        : cameraNamePresent &&
+          (probeMode
+            ? hostPresent
+            : watchedBrand === "other"
+              ? customPresent
+              : hostPresent);
 
   const onSubmit = (data: z.infer<typeof step1FormData>) => {
     onUpdate({ ...data, probeMode, sourceType });
@@ -203,6 +207,10 @@ export default function Step1NameCamera({
     },
     [onUpdate],
   );
+
+  const handlePhoneChanged = useCallback(() => {
+    mutate("config");
+  }, [mutate]);
 
   const handleSelectLocalVideo = useCallback(
     async (file: LocalVideoListResponse["videos"][number]) => {
@@ -259,6 +267,16 @@ export default function Step1NameCamera({
         localVideoName,
         localVideoMetadata,
       });
+      return;
+    }
+
+    if (sourceType === "phone") {
+      const isValid = await form.trigger("cameraName");
+      if (!isValid) {
+        return;
+      }
+
+      onNext({ ...form.getValues(), probeMode, sourceType });
       return;
     }
 
@@ -348,6 +366,23 @@ export default function Step1NameCamera({
                   {t("cameraWizard.step1.sourceLocalVideo")}
                 </label>
               </div>
+              <div className="flex items-center space-x-2">
+                <RadioGroupItem
+                  value="phone"
+                  id="source-phone"
+                  className={
+                    sourceType === "phone"
+                      ? "bg-selected from-selected/50 to-selected/90 text-selected"
+                      : "bg-secondary from-secondary/50 to-secondary/90 text-secondary"
+                  }
+                />
+                <label
+                  htmlFor="source-phone"
+                  className="cursor-pointer text-sm"
+                >
+                  {t("cameraWizard.step1.sourcePhone")}
+                </label>
+              </div>
             </RadioGroup>
             <FormDescription>
               {t("cameraWizard.step1.sourceDescription")}
@@ -359,6 +394,14 @@ export default function Step1NameCamera({
               <FormDescription>
                 {t("cameraWizard.step1.localVideoDescription")}
               </FormDescription>
+
+              <div
+                className="flex items-start gap-2 rounded-md border border-selected/40 bg-selected/10 p-3 text-sm"
+                data-testid="local-video-loop-notice"
+              >
+                <LuInfo className="mt-0.5 size-4 shrink-0 text-selected" />
+                <span>{t("cameraWizard.step1.localVideoLoopNotice")}</span>
+              </div>
 
               {localVideosLoading && (
                 <div className="text-sm text-muted-foreground">
@@ -455,6 +498,18 @@ export default function Step1NameCamera({
                   </div>
                 </div>
               )}
+            </div>
+          )}
+
+          {sourceType === "phone" && (
+            <div className="space-y-3" data-testid="phone-camera-picker">
+              <FormDescription>
+                {t("cameraWizard.step1.phoneDescription")}
+              </FormDescription>
+              <PhoneCameraPanel
+                showCreate={false}
+                onChanged={handlePhoneChanged}
+              />
             </div>
           )}
 

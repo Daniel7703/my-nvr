@@ -15,28 +15,31 @@ from frigate.genai.types import FastBehaviorFinding, FastTriageOutput
 
 
 def make_output(detected: bool = True) -> FastTriageOutput:
+    behaviors = (
+        [
+            FastBehaviorFinding(
+                title="Two people fighting near the yard gate",
+                confidence=0.7,
+                evidence="Two people make repeated contact.",
+            )
+        ]
+        if detected
+        else []
+    )
     return FastTriageOutput(
-        possible_fall=FastBehaviorFinding(
-            detected=False,
-            confidence=0.1,
-            evidence="No fall visible.",
+        title=(
+            "Two people fighting near the yard gate"
+            if detected
+            else "No dangerous behavior observed"
         ),
-        possible_fight=FastBehaviorFinding(
-            detected=detected,
-            confidence=0.7 if detected else 0.2,
-            evidence="Two people make repeated contact.",
+        behaviors=behaviors,
+        summary=(
+            "A person should review the footage."
+            if detected
+            else "No dangerous behavior or phenomenon was observed."
         ),
-        possible_climb=FastBehaviorFinding(
-            detected=False,
-            confidence=0.1,
-            evidence="No fence interaction visible.",
-        ),
-        possible_fare_evasion=FastBehaviorFinding(
-            detected=False,
-            confidence=0.1,
-            evidence="No fare gate visible.",
-        ),
-        summary="Possible fight, needs human review.",
+        score=0.7 if detected else 0.0,
+        risk_level=2 if detected else 0,
     )
 
 
@@ -46,6 +49,9 @@ def make_processor(client: MagicMock | None = None) -> ReviewDescriptionProcesso
     processor.genai_manager.description_client = client
     processor.requestor = MagicMock()
     processor.fast_triage_publisher = MagicMock()
+    processor.metrics = MagicMock()
+    processor.fast_triage_speed = MagicMock()
+    processor.fast_triage_dps = MagicMock()
     processor.config = MagicMock()
     processor.config.cameras.get.return_value = None
     processor._fast_triage_lock = threading.Lock()
@@ -207,6 +213,9 @@ class TestFastTriageCoordinator(FastTriageProcessorTestCase):
         client.generate_fast_behavior_triage.return_value = make_output()
         processor = self.make(client)
         camera_config = make_camera_config()
+        camera_config.review.genai.fast_triage.prompt = (
+            "Custom triage prompt for $camera."
+        )
         review = make_review()
         frames = [(b"frame", 100.0 + idx) for idx in range(4)]
 
@@ -227,6 +236,10 @@ class TestFastTriageCoordinator(FastTriageProcessorTestCase):
         call_args = client.generate_fast_behavior_triage.call_args.args
         self.assertEqual(len(call_args[1]), 4)
         self.assertGreater(call_args[4], 0)
+        self.assertEqual(
+            client.generate_fast_behavior_triage.call_args.kwargs["prompt_template"],
+            "Custom triage prompt for $camera.",
+        )
 
         payload = processor.requestor.send_data.call_args.args
         self.assertEqual(payload[0], UPDATE_REVIEW_FAST_TRIAGE)
@@ -234,10 +247,21 @@ class TestFastTriageCoordinator(FastTriageProcessorTestCase):
         self.assertEqual(result["status"], "success")
         self.assertEqual(result["frames"], 4)
         self.assertTrue(result["needs_review"])
-        self.assertIn("possible_fight", result["behaviors"])
-        self.assertIn("possible_fare_evasion", result["behaviors"])
+        self.assertEqual(result["title"], "Two people fighting near the yard gate")
+        self.assertEqual(result["score"], 0.7)
+        self.assertEqual(result["risk_level"], 2)
+        self.assertEqual(len(result["behaviors"]), 1)
+        self.assertEqual(
+            result["behaviors"][0]["title"],
+            "Two people fighting near the yard gate",
+        )
         self.assertEqual(result["reason"], None)
         processor.fast_triage_publisher.publish.assert_called_once()
+        processor.fast_triage_speed.update.assert_called_once()
+        self.assertGreaterEqual(
+            processor.fast_triage_speed.update.call_args.args[0], 0.0
+        )
+        processor.fast_triage_dps.update.assert_called_once_with()
         self.assertNotIn("front", processor._fast_triage_inflight)
 
     def test_success_without_detected_behaviors_does_not_need_review(self):
@@ -265,8 +289,10 @@ class TestFastTriageCoordinator(FastTriageProcessorTestCase):
         result = payload[1]["fast_triage"]
         self.assertEqual(result["status"], "success")
         self.assertFalse(result["needs_review"])
-        self.assertNotIn("summary", result["behaviors"])
-        self.assertEqual(len(result["behaviors"]), 4)
+        self.assertEqual(result["title"], "No dangerous behavior observed")
+        self.assertEqual(result["score"], 0.0)
+        self.assertEqual(result["risk_level"], 0)
+        self.assertEqual(result["behaviors"], [])
         processor.fast_triage_publisher.publish.assert_called_once()
         self.assertNotIn("front", processor._fast_triage_inflight)
 
@@ -296,6 +322,8 @@ class TestFastTriageCoordinator(FastTriageProcessorTestCase):
         self.assertEqual(result["reason"], "insufficient_frames")
         self.assertEqual(result["frames"], 3)
         self.assertNotIn("behaviors", result)
+        processor.fast_triage_speed.update.assert_not_called()
+        processor.fast_triage_dps.update.assert_not_called()
         self.assertNotIn("front", processor._fast_triage_inflight)
 
     def test_unavailable_without_a_descriptions_model(self):
@@ -309,6 +337,8 @@ class TestFastTriageCoordinator(FastTriageProcessorTestCase):
         self.assertEqual(result["status"], "unavailable")
         self.assertEqual(result["reason"], "no_descriptions_model")
         processor.fast_triage_publisher.publish.assert_called_once()
+        processor.fast_triage_speed.update.assert_not_called()
+        processor.fast_triage_dps.update.assert_not_called()
 
     def test_invalid_response_writes_failed(self):
         client = MagicMock()
@@ -335,6 +365,8 @@ class TestFastTriageCoordinator(FastTriageProcessorTestCase):
         self.assertEqual(result["status"], "failed")
         self.assertEqual(result["reason"], "invalid_response")
         self.assertNotIn("behaviors", result)
+        processor.fast_triage_speed.update.assert_not_called()
+        processor.fast_triage_dps.update.assert_not_called()
 
     def test_model_exception_writes_failed(self):
         client = MagicMock()
@@ -361,6 +393,8 @@ class TestFastTriageCoordinator(FastTriageProcessorTestCase):
         result = processor.requestor.send_data.call_args.args[1]["fast_triage"]
         self.assertEqual(result["status"], "failed")
         self.assertEqual(result["reason"], "model_error")
+        processor.fast_triage_speed.update.assert_not_called()
+        processor.fast_triage_dps.update.assert_not_called()
 
     def test_attempt_uses_configured_model_timeout(self):
         client = MagicMock()
@@ -392,7 +426,7 @@ class TestFastTriageCoordinator(FastTriageProcessorTestCase):
     def test_timeout_keeps_inflight_until_worker_ends(self):
         output = make_output()
 
-        def slow_call(*args):
+        def slow_call(*args, **kwargs):
             time.sleep(0.2)
             return output
 
@@ -421,6 +455,8 @@ class TestFastTriageCoordinator(FastTriageProcessorTestCase):
         result = processor.requestor.send_data.call_args.args[1]["fast_triage"]
         self.assertEqual(result["status"], "timeout")
         self.assertNotIn("behaviors", result)
+        processor.fast_triage_speed.update.assert_not_called()
+        processor.fast_triage_dps.update.assert_not_called()
         self.assertIn("front", processor._fast_triage_inflight)
 
         time.sleep(0.25)

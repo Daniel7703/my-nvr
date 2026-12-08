@@ -5,6 +5,7 @@ import logging
 import os
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from ruamel.yaml import YAML
@@ -15,6 +16,7 @@ from frigate.util.config import (
     migrate_models,
     rename_hailo_detector,
 )
+from frigate.util.local_video_loop import LOCAL_VIDEO_LOOP_MIGRATION_REPETITIONS
 
 
 class TestMigrateModels(unittest.TestCase):
@@ -368,6 +370,124 @@ class TestMigrateConfigFile(unittest.TestCase):
         )
 
         self.assertEqual(migrated["models"][0]["devices"], ["hailo:PCIe"])
+
+    def _playlist_path(self, camera: str = "local_demo") -> Path:
+        return Path(self.temp_dir.name) / ".local_video_loop" / camera / "loop.ffconcat"
+
+    def _write_standard_playlist(self, camera: str = "local_demo") -> Path:
+        playlist = self._playlist_path(camera)
+        playlist.parent.mkdir(parents=True, exist_ok=True)
+        playlist.write_text(
+            "ffconcat version 1.0\n"
+            "file '/media/frigate/source.mp4'\n"
+            "file '/config/.local_video_loop/local_demo/gap.mkv'\n",
+            encoding="utf-8",
+        )
+        return playlist
+
+    def _local_video_config(
+        self,
+        path: str,
+        input_args: str = "-f concat -safe 0 -stream_loop -1 -re",
+        camera: str = "local_demo",
+    ) -> str:
+        return (
+            "mqtt:\n"
+            "  enabled: false\n"
+            "cameras:\n"
+            f"  {camera}:\n"
+            "    ffmpeg:\n"
+            "      inputs:\n"
+            f"        - path: {path}\n"
+            f'          input_args: "{input_args}"\n'
+            f"version: {CURRENT_CONFIG_VERSION}\n"
+        )
+
+    def test_local_video_loop_args_are_removed_and_playlist_expanded(self):
+        playlist = self._write_standard_playlist()
+        migrated = self._migrate(self._local_video_config(str(playlist)))
+        camera = migrated["cameras"]["local_demo"]
+        input_config = camera["ffmpeg"]["inputs"][0]
+
+        self.assertEqual(input_config["input_args"], "-f concat -safe 0 -re")
+        file_lines = [
+            line
+            for line in playlist.read_text(encoding="utf-8").splitlines()
+            if line.startswith("file ")
+        ]
+        self.assertEqual(len(file_lines), LOCAL_VIDEO_LOOP_MIGRATION_REPETITIONS * 2)
+        self.assertEqual(file_lines[0], "file '/media/frigate/source.mp4'")
+        self.assertEqual(
+            file_lines[1],
+            "file '/config/.local_video_loop/local_demo/gap.mkv'",
+        )
+        self.assertTrue(
+            os.path.exists(os.path.join(self.temp_dir.name, "backup_config.yaml"))
+        )
+
+    def test_local_video_loop_migration_is_idempotent(self):
+        playlist = self._write_standard_playlist()
+        self._migrate(self._local_video_config(str(playlist)))
+        expanded = playlist.read_text(encoding="utf-8")
+
+        migrate_frigate_config(self.config_file)
+
+        self.assertEqual(playlist.read_text(encoding="utf-8"), expanded)
+        with open(self.config_file) as f:
+            migrated = YAML().load(f)
+        self.assertEqual(
+            migrated["cameras"]["local_demo"]["ffmpeg"]["inputs"][0]["input_args"],
+            "-f concat -safe 0 -re",
+        )
+
+    def test_non_local_video_input_is_unchanged(self):
+        migrated = self._migrate(
+            self._local_video_config(
+                "/media/frigate/custom.mp4",
+                input_args="-f concat -safe 0 -stream_loop -1 -re",
+            )
+        )
+
+        self.assertEqual(
+            migrated["cameras"]["local_demo"]["ffmpeg"]["inputs"][0]["input_args"],
+            "-f concat -safe 0 -stream_loop -1 -re",
+        )
+
+    def test_missing_local_video_playlist_only_removes_stream_loop(self):
+        playlist = self._playlist_path()
+        config = self._local_video_config(str(playlist))
+
+        with self.assertLogs("frigate.util.config", level="WARNING") as logs:
+            migrated = self._migrate(config)
+
+        self.assertEqual(
+            migrated["cameras"]["local_demo"]["ffmpeg"]["inputs"][0]["input_args"],
+            "-f concat -safe 0 -re",
+        )
+        self.assertFalse(playlist.exists())
+        self.assertTrue(any("Could not expand" in message for message in logs.output))
+
+    def test_nonstandard_local_video_playlist_only_removes_stream_loop(self):
+        playlist = self._playlist_path()
+        playlist.parent.mkdir(parents=True, exist_ok=True)
+        original = (
+            "ffconcat version 1.0\n"
+            "file '/media/frigate/source.mp4'\n"
+            "file '/config/.local_video_loop/local_demo/gap.mkv'\n"
+            "file '/media/frigate/extra.mp4'\n"
+        )
+        playlist.write_text(original, encoding="utf-8")
+        config = self._local_video_config(str(playlist))
+
+        with self.assertLogs("frigate.util.config", level="WARNING") as logs:
+            migrated = self._migrate(config)
+
+        self.assertEqual(
+            migrated["cameras"]["local_demo"]["ffmpeg"]["inputs"][0]["input_args"],
+            "-f concat -safe 0 -re",
+        )
+        self.assertEqual(playlist.read_text(encoding="utf-8"), original)
+        self.assertTrue(any("Could not expand" in message for message in logs.output))
 
 
 if __name__ == "__main__":

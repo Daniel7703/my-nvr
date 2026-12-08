@@ -192,3 +192,56 @@ test.describe("Review card without a preview: desktop @medium", () => {
     await expect(thumbnail).toHaveCSS("opacity", "1", { timeout: 3_000 });
   });
 });
+
+test.describe("Review hover playback: desktop @medium", () => {
+  test("hovering a preview does not mark the review reviewed", async ({
+    frigateApp,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== "desktop", "hover is desktop only");
+
+    await frigateApp.page.clock.install({ time: JUST_BEFORE_ROLLOVER });
+    await frigateApp.installDefaults({ reviews: [review] });
+
+    const viewedRequests: string[] = [];
+    frigateApp.page.on("request", (request) => {
+      if (
+        request.method() === "POST" &&
+        request.url().includes("/api/reviews/viewed")
+      ) {
+        viewedRequests.push(request.url());
+      }
+    });
+
+    await frigateApp.page.route(/\/api\/preview\/.+\/start\//, (route) => {
+      if (route.request().url().includes("/frames")) {
+        return route.fulfill({
+          json: [`preview_front_door-${REVIEW_START}.webp`],
+        });
+      }
+
+      return route.fulfill({ json: [] });
+    });
+
+    await frigateApp.page.route("**/thumbnail.webp", (route) =>
+      route.fulfill({ contentType: "image/png", body: PLACEHOLDER_PNG }),
+    );
+
+    await frigateApp.goto("/review");
+
+    const thumbnail = frigateApp.page.locator(
+      'img[src*="review-rollover-001-thumb"]',
+    );
+    await expect(thumbnail).toBeVisible({ timeout: 15_000 });
+
+    await thumbnail.hover();
+
+    const previewFrame = frigateApp.page.locator(
+      'img[src*="api/preview/preview_front_door"]',
+    );
+    await expect(previewFrame).toBeVisible({ timeout: 10_000 });
+    await expect(thumbnail).toHaveCSS("opacity", "0", { timeout: 5_000 });
+
+    // playback used to mark the review reviewed once it passed 50%
+    expect(viewedRequests).toHaveLength(0);
+  });
+});

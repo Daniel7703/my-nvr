@@ -133,6 +133,21 @@ class TestClassificationMetrics(unittest.TestCase):
 
         self.assertEqual(stats["breed_classification_events_per_second"], 0.0)
 
+    def test_fast_triage_stats_omitted_before_first_success(self):
+        stats = self._stats()
+
+        self.assertNotIn("fast_triage_speed", stats)
+        self.assertNotIn("fast_triage_events_per_second", stats)
+
+    def test_fast_triage_stats_report_milliseconds_and_rate(self):
+        self.metrics.fast_triage_speed.value = 0.123456
+        self.metrics.fast_triage_dps.value = 1.23456
+
+        stats = self._stats()
+
+        self.assertEqual(stats["fast_triage_speed"], 123.46)
+        self.assertEqual(stats["fast_triage_events_per_second"], 1.23)
+
 
 if __name__ == "__main__":
     unittest.main()

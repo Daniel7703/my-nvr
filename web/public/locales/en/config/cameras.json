@@ -711,7 +711,7 @@
       },
       "fast_triage": {
         "label": "Fast behavior triage",
-        "description": "Early behavior checks for falls, fights, climbing, and fare evasion while a review is still active.",
+        "description": "Early checks for dangerous behaviors or phenomena while a review is still active.",
         "enabled": {
           "label": "Enable fast behavior triage",
           "description": "Run an early, bounded GenAI behavior check while a review is still active."
@@ -746,7 +746,11 @@
         },
         "notify": {
           "label": "Fast triage review notifications",
-          "description": "Send a notification when fast triage finds a possible behavior that needs review."
+          "description": "Send a notification when fast triage finds a dangerous behavior or phenomenon that needs review."
+        },
+        "prompt": {
+          "label": "Fast triage prompt",
+          "description": "Custom prompt for fast triage. When set, it fully replaces the built-in prompt. Leave empty to use the built-in prompt."
         }
       },
       "alerts": {

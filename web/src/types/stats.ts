@@ -61,6 +61,8 @@ export type EmbeddingsStats = {
   text_embedding_speed: number;
   face_recognition_speed?: number;
   yolov9_plate_detection_speed?: number;
+  fast_triage_speed?: number;
+  fast_triage_events_per_second?: number;
   devices?: Record<string, string>;
 };
 

@@ -2932,6 +2932,25 @@ paths:
       security:
         - frigateAdminAuth: []
       x-required-role: admin
+  /genai/fast_triage_prompt:
+    get:
+      tags:
+        - App
+      summary: Get the built-in fast triage prompt
+      description: |-
+        **Access:** Admin role required.
+
+        Returns the built-in GenAI fast behavior triage prompt template and the variables it supports, so the configuration UI can show and copy the template without duplicating it.
+      operationId: genai_fast_triage_prompt_genai_fast_triage_prompt_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
   /genai/roles:
     get:
       tags:
@@ -2955,11 +2974,11 @@ paths:
     post:
       tags:
         - App
-      summary: Polish a GenAI prompt
+      summary: Polish or translate a GenAI prompt
       description: |-
         **Access:** Admin role required.
 
-        Rewrites a review activity prompt or an object caption prompt into structured Markdown with the provider assigned to the chat role. The configuration UI shows the result as a preview before the user applies it.
+        Rewrites a review activity prompt or an object caption prompt into structured Markdown, or translates a fast triage prompt into the requested language, with the provider assigned to the chat role. The configuration UI shows the result as a preview before the user applies it.
       operationId: genai_polish_genai_polish_post
       requestBody:
         required: true
@@ -10384,9 +10403,10 @@ components:
           enum:
             - activity_context
             - object_caption
+            - fast_triage
           title: Prompt Type
-          description: 'Which prompt builder to use: review activity context or object
-            caption.'
+          description: 'Which prompt builder to use: review activity context, object
+            caption, or fast triage translation.'
           default: activity_context
       type: object
       required:

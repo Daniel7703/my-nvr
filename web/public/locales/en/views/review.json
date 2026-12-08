@@ -1,8 +1,8 @@
 {
   "title": "Fast behavior triage",
   "chip": {
-    "needsReview": "Possible behavior",
-    "noBehavior": "No suspicious behavior"
+    "needsReview": "Needs review",
+    "noBehavior": "No dangerous behavior"
   },
   "status": {
     "success": "Completed",
@@ -18,15 +18,23 @@
     "unavailable": "Fast triage is enabled but no descriptions model is available.",
     "skipped": "Fast triage was skipped because there were not enough preview frames."
   },
-  "possible": "Possible behavior, needs human review.",
-  "noBehavior": "No suspicious behavior was found. This is not a confirmation that nothing happened.",
+  "needsReview": "Dangerous behavior or phenomenon found, needs human review.",
+  "noBehavior": "No dangerous behavior or phenomenon was observed. This is not a confirmation that nothing happened.",
+  "noBehaviorTitle": "No dangerous behavior or phenomenon observed",
   "behavior": {
-    "fall": "Possible fall",
-    "fight": "Possible fight",
-    "climb": "Possible climb",
-    "fareEvasion": "Possible fare evasion",
-    "detected": "Possible",
-    "notDetected": "Not detected"
+    "fall": "Fall",
+    "fight": "Fighting",
+    "climb": "Fence climbing",
+    "fareEvasion": "Fare evasion"
+  },
+  "dialog": {
+    "status": "Status",
+    "title": "Title",
+    "summary": "Summary",
+    "behaviors": "Dangerous behaviors or phenomena",
+    "details": "Details",
+    "reason": "Reason",
+    "confidence": "Confidence {{value}}%"
   },
   "reason": {
     "noDescriptionsModel": "No descriptions model is configured for this camera.",
@@ -35,6 +43,5 @@
     "modelError": "The model request failed.",
     "invalidResponse": "The model response did not match the required format."
   },
-  "scopeNote": "This is an early hint, not a confirmed event. It does not change alert severity, and the full summary still runs when the review ends.",
   "metadata": "{{frames}} preview frames analyzed."
 }

@@ -12,22 +12,22 @@ def make_payload(
     severity: str = "alert",
     status: str = "success",
     needs_review: bool = True,
-    detected: dict[str, bool] | None = None,
+    title: str | None = "Two people fighting near the yard gate",
+    summary: str | None = "A person should review the footage.",
+    behaviors: list[dict] | None = None,
 ) -> dict:
-    detected = detected or {"possible_fight": True}
-    behaviors = {}
-
-    for key in (
-        "possible_fall",
-        "possible_fight",
-        "possible_climb",
-        "possible_fare_evasion",
-    ):
-        behaviors[key] = {
-            "detected": detected.get(key, False),
-            "confidence": 0.7 if detected.get(key) else 0.1,
-            "evidence": "Visible evidence.",
-        }
+    if behaviors is None:
+        behaviors = (
+            [
+                {
+                    "title": "Two people fighting near the yard gate",
+                    "confidence": 0.7,
+                    "evidence": "Two people make repeated fast contact.",
+                }
+            ]
+            if needs_review
+            else []
+        )
 
     fast_triage = {
         "status": status,
@@ -37,9 +37,11 @@ def make_payload(
         "frames": 5,
         "needs_review": needs_review,
         "behaviors": behaviors,
-        "summary": "Possible behavior, needs human review.",
+        "summary": summary,
         "reason": None,
     }
+    if title is not None:
+        fast_triage["title"] = title
     data = {
         "objects": ["person"],
         "sub_labels": [],
@@ -97,7 +99,7 @@ def make_client(notify: bool = True) -> WebPushClient:
 
 
 class TestFastTriageNotifications(unittest.TestCase):
-    def test_sends_possible_behavior_notification(self):
+    def test_sends_dangerous_behavior_notification(self):
         client = make_client()
 
         client.send_alert(make_payload())
@@ -105,49 +107,75 @@ class TestFastTriageNotifications(unittest.TestCase):
         client.send_push_notification.assert_called_once()
         kwargs = client.send_push_notification.call_args.kwargs
         self.assertEqual(kwargs["user"], "allowed")
-        self.assertEqual(kwargs["title"], "Possible fight detected")
-        self.assertIn("Possible behavior", kwargs["message"])
+        self.assertEqual(kwargs["title"], "Two people fighting near the yard gate")
+        self.assertIn("Dangerous behavior or phenomenon", kwargs["message"])
+        self.assertIn("Front Door", kwargs["message"])
         self.assertIn("Review the footage", kwargs["message"])
         self.assertNotIn("confirmed", kwargs["message"].lower())
         self.assertEqual(kwargs["direct_url"], "/review?id=review1")
         self.assertEqual(kwargs["ttl"], 3600)
         self.assertIn("review1", client.fast_triage_notified)
 
-    def test_multiple_behaviors_are_listed(self):
-        client = make_client()
-
-        client.send_alert(
-            make_payload(detected={"possible_fall": True, "possible_fight": True})
-        )
-
-        kwargs = client.send_push_notification.call_args.kwargs
-        self.assertEqual(kwargs["title"], "Possible fall and fight detected")
-
-    def test_fare_evasion_only_title(self):
-        client = make_client()
-
-        client.send_alert(make_payload(detected={"possible_fare_evasion": True}))
-
-        kwargs = client.send_push_notification.call_args.kwargs
-        self.assertEqual(kwargs["title"], "Possible fare evasion detected")
-
-    def test_fare_evasion_combines_with_other_behaviors(self):
+    def test_uses_summary_when_title_is_missing(self):
         client = make_client()
 
         client.send_alert(
             make_payload(
-                detected={
-                    "possible_fall": True,
-                    "possible_fare_evasion": True,
-                }
+                title=None,
+                summary="Two people are fighting near the gate.",
             )
         )
 
         kwargs = client.send_push_notification.call_args.kwargs
-        self.assertEqual(
-            kwargs["title"],
-            "Possible fall and fare evasion detected",
+        self.assertEqual(kwargs["title"], "Two people are fighting near the gate.")
+
+    def test_uses_first_behavior_title_when_title_and_summary_are_missing(self):
+        client = make_client()
+
+        client.send_alert(
+            make_payload(
+                title=None,
+                summary=None,
+                behaviors=[
+                    {
+                        "title": "Person climbing the yard fence",
+                        "confidence": 0.8,
+                        "evidence": "One person is on the fence.",
+                    }
+                ],
+            )
         )
+
+        kwargs = client.send_push_notification.call_args.kwargs
+        self.assertEqual(kwargs["title"], "Person climbing the yard fence")
+
+    def test_uses_neutral_title_when_details_are_missing(self):
+        client = make_client()
+
+        client.send_alert(
+            make_payload(
+                title=None,
+                summary=None,
+                behaviors=[],
+            )
+        )
+
+        kwargs = client.send_push_notification.call_args.kwargs
+        self.assertEqual(kwargs["title"], "Fast triage result")
+
+    def test_empty_behaviors_do_not_notify(self):
+        client = make_client()
+
+        client.send_alert(
+            make_payload(
+                needs_review=False,
+                title="No dangerous behavior observed",
+                summary="No dangerous behavior or phenomenon was observed.",
+                behaviors=[],
+            )
+        )
+
+        client.send_push_notification.assert_not_called()
 
     def test_requires_camera_notify_setting(self):
         client = make_client(notify=False)

@@ -219,7 +219,6 @@ export default function PreviewThumbnailPlayer({
             relevantPreview={relevantPreview}
             timeRange={timeRange}
             defaultImageUrl={thumbnailUrl}
-            setReviewed={handleSetReviewed}
             setIgnoreClick={setIgnoreClick}
             isPlayingBack={setPlayback}
             onTimeUpdate={onTimeUpdate}
@@ -360,10 +359,12 @@ export default function PreviewThumbnailPlayer({
                   const threatLevel =
                     review.data.metadata.potential_threat_level ?? 0;
                   switch (threatLevel) {
+                    case ThreatLevel.NORMAL:
+                      return t("riskLevel.none", { ns: "views/events" });
                     case ThreatLevel.NEEDS_REVIEW:
-                      return t("needsReview", { ns: "views/events" });
+                      return t("riskLevel.suspicious", { ns: "views/events" });
                     case ThreatLevel.SECURITY_CONCERN:
-                      return t("securityConcern", { ns: "views/events" });
+                      return t("riskLevel.serious", { ns: "views/events" });
                     default:
                       return (
                         THREAT_LEVEL_LABELS[threatLevel as ThreatLevel] ||
@@ -406,7 +407,6 @@ type PreviewContentProps = {
   relevantPreview: Preview | undefined;
   timeRange: TimeRange;
   defaultImageUrl: string;
-  setReviewed: () => void;
   setIgnoreClick: (ignore: boolean) => void;
   isPlayingBack: (ended: boolean) => void;
   onTimeUpdate?: (time: number | undefined) => void;
@@ -416,7 +416,6 @@ function PreviewContent({
   relevantPreview,
   timeRange,
   defaultImageUrl,
-  setReviewed,
   setIgnoreClick,
   isPlayingBack,
   onTimeUpdate,
@@ -429,7 +428,6 @@ function PreviewContent({
         relevantPreview={relevantPreview}
         startTime={review.start_time}
         endTime={review.end_time}
-        setReviewed={setReviewed}
         setIgnoreClick={setIgnoreClick}
         isPlayingBack={isPlayingBack}
         onTimeUpdate={onTimeUpdate}
@@ -444,7 +442,6 @@ function PreviewContent({
         endTime={review.end_time}
         timeRange={timeRange}
         defaultImageUrl={defaultImageUrl}
-        setReviewed={setReviewed}
         setIgnoreClick={setIgnoreClick}
         isPlayingBack={isPlayingBack}
         onTimeUpdate={onTimeUpdate}

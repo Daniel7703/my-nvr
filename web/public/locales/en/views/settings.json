@@ -441,8 +441,11 @@
       "sourceType": "Camera source",
       "sourceNetwork": "Network camera",
       "sourceLocalVideo": "Local video",
-      "sourceDescription": "Choose a network stream or a video file stored on the Frigate server.",
+      "sourcePhone": "Phone camera",
+      "sourceDescription": "Choose a network stream, a video file stored on the Frigate server, or a phone camera.",
       "localVideoDescription": "Select a supported video from the Frigate media library. The file is played in a loop.",
+      "localVideoLoopNotice": "The video pauses for 5 seconds after each playback before it loops from the beginning. The source file is not modified.",
+      "phoneDescription": "Create and pair a phone camera from this wizard, or manage existing phone cameras below.",
       "localVideoLoading": "Loading local videos...",
       "localVideoEmpty": "No supported videos found in {{mediaRoot}}. Add a video file to that folder and try again.",
       "localVideoLoadError": "Unable to load local videos. Check that the media folder is readable.",
@@ -601,7 +604,12 @@
       "localVideoDescription": "Review the selected local video before creating the camera.",
       "localVideoTitle": "Local video",
       "localVideoDetectResolution": "Detect resolution: {{width}}x{{height}}",
-      "localVideoRestartNotice": "Restart Frigate after saving to apply all camera settings. Live view uses the built-in jsmpeg player and does not create a go2rtc stream."
+      "localVideoRestartNotice": "Restart Frigate after saving to apply all camera settings. Live view uses the built-in jsmpeg player and does not create a go2rtc stream.",
+      "localVideoLoopNotice": "Each playback pauses for 5 seconds before the video loops from the beginning. The source file is not modified.",
+      "phoneDescription": "Review the phone camera before creating it. Pairing information is shown after creation.",
+      "phoneTitle": "Phone camera",
+      "phonePairingNotice": "After creation, this wizard shows the pairing code and link. Open the pairing page on the phone and keep it in the foreground while publishing.",
+      "phoneRestartNotice": "The camera is added immediately. Restart Frigate after pairing to apply all camera settings."
     }
   },
   "cameraManagement": {
@@ -764,6 +772,7 @@
       "footer": {
         "changeCount_one": "{{count}} change will be applied",
         "changeCount_other": "{{count}} changes will be applied",
+        "noChanges": "No differences to copy. Change the source camera or selected settings.",
         "restartNeeded": "Restart will be required for some changes.",
         "liveOnly": "All changes will apply live without a restart.",
         "submit": "Clone",
@@ -778,6 +787,12 @@
         "successMultiWithRestart_other": "Settings copied to {{count}} cameras. Restart Frigate to apply all changes.",
         "partialFailure": "{{successCount}} sections applied; '{{failedSection}}' failed: {{errorMessage}}",
         "partialFailureMulti": "Copied to {{successCount}} camera(s); failed for {{failed}}: {{errorMessage}}",
+        "partialFailureSummary": "Settings were not fully copied. Succeeded: {{succeeded}}. Failed: {{failed}}.",
+        "partialFailureDetail": "{{cameraName}} - not copied: {{failedSections}}; copied: {{appliedSections}}",
+        "sectionError": "{{section}} ({{error}})",
+        "none": "none",
+        "unchanged": "No changes: {{cameras}}.",
+        "noChanges": "No differences to copy.",
         "newCameraPartialFailure": "Camera {{cameraName}} was created but some settings failed to copy: {{errorMessage}}",
         "sourceMissing": "Source camera no longer exists",
         "submitError": "Failed to clone camera: {{errorMessage}}"
@@ -822,13 +837,54 @@
     },
     "fastTriage": {
       "title": "Fast Behavior Triage",
-      "desc": "Run an optional early check for possible falls, fights, climbing, or fare evasion while a review is active. Results are possibilities only and always need human review.",
+      "desc": "Run an optional early check for dangerous behaviors or phenomena while a review is active. Normal activity is not reported. Results always need human review.",
       "limitZones": "Limit fast behavior triage to specific zones",
       "zoneTip": "Fast behavior triage can trigger when a person is in {{zone}} on {{cameraName}}.",
       "anyZoneTip": "Fast behavior triage can trigger for any person on {{cameraName}}.",
       "retryHelp": "Long-running reviews are checked again periodically. The maximum attempts value includes the first check; set it to 1 to disable retries.",
       "budgetHelp": "Each attempt has a total budget that includes preview frame collection. The total budget must be greater than the model timeout.",
-      "budgetError": "Total budget must be greater than the model timeout."
+      "budgetError": "Total budget must be greater than the model timeout.",
+      "prompt": {
+        "editorTitle": "Fast triage prompt",
+        "editorDescription": "Edit the prompt used for fast triage. A custom prompt replaces the built-in prompt completely and applies to future attempts.",
+        "usingBuiltin": "Using built-in prompt",
+        "usingCustom": "Custom prompt in use",
+        "loading": "Loading the built-in prompt...",
+        "loadFailed": "Could not load the built-in prompt. You can still edit and save a custom prompt.",
+        "retry": "Retry",
+        "translate": "Translate to local language",
+        "translating": "Translating...",
+        "restore": "Restore system built-in prompt",
+        "variablesTitle": "Supported variables",
+        "variables": {
+          "camera": "Camera name for the review.",
+          "reviewStart": "Formatted local time when the review started.",
+          "zones": "Comma-separated zones involved in the review, or None.",
+          "peopleTracked": "Number of people currently tracked.",
+          "frameTimes": "Chronological frame list with seconds after the review started.",
+          "preferredLanguage": "Sentence asking for the configured language, or an empty string."
+        },
+        "unknownVariables": "Unknown variables are sent unchanged and do not fail the request.",
+        "placeholder": "Leave empty to use the built-in prompt",
+        "characterCount": "{{current}} / {{max}} characters",
+        "tooLong": "The prompt must be at most {{max}} characters.",
+        "replacementWarning": "This custom prompt replaces the built-in prompt completely.",
+        "replacementHelp": "The fast triage dialog shows only the title, description, score, and risk level; behaviors are not shown as a separate field. Keep the dangerous behavior scope, normal activity exclusion, clear titles, visible evidence, and human review wording. The structured output schema is still enforced.",
+        "translationPreviewTitle": "Translation preview",
+        "translationPreviewStale": "The editor changed after this translation. Translate again or cancel.",
+        "applyTranslation": "Apply translation",
+        "cancelTranslation": "Cancel translation",
+        "translationApplied": "Translation applied. Save the configuration to keep it.",
+        "translationEmpty": "Enter a prompt before translating.",
+        "translationNoChatRole": "Assign a model to the chat role before translating.",
+        "translationRolesLoading": "Loading GenAI roles...",
+        "translationRolesFailed": "Could not load GenAI roles. Retry or edit manually.",
+        "translationMissingVariables": "The translation is missing required variables: {{variables}}",
+        "translationTooLong": "The translated prompt is too long ({{current}} / {{max}} characters).",
+        "translationFailed": "Translation failed: {{error}}",
+        "translationTimeout": "Translation timed out. Try again.",
+        "translationNoResult": "The translation returned no content."
+      }
     }
   },
   "masksAndZones": {
@@ -1597,6 +1653,7 @@
         "running": "Running",
         "completed": "Completed",
         "failed": "Failed",
+        "cancelled": "Cancelled",
         "notRunning": "Not Running"
       },
       "resultsFields": {
@@ -1942,7 +1999,9 @@
       "hysteresis": "Hysteresis",
       "cooldown": "Cooldown (seconds)",
       "canvasHint": "Click the image to place the two endpoints, then drag them to adjust the line. The green arrow marks the forward direction."
-    }
+    },
+    "advancedSettingsCount": "Advanced Settings ({{count}})",
+    "advancedCount": "Advanced ({{count}})"
   },
   "globalConfig": {
     "title": "Global Configuration",

@@ -107,6 +107,9 @@ class ReviewDescriptionProcessor(PostProcessorApi):
         self.review_desc_speed = InferenceSpeed(self.metrics.review_desc_speed)
         self.review_desc_dps = EventsPerSecond()
         self.review_desc_dps.start()
+        self.fast_triage_speed = InferenceSpeed(self.metrics.fast_triage_speed)
+        self.fast_triage_dps = EventsPerSecond()
+        self.fast_triage_dps.start()
 
         # one review's ffmpeg extraction at a time, as on the maintainer loop
         self._frame_extraction_lock = threading.Lock()
@@ -574,6 +577,7 @@ class ReviewDescriptionProcessor(PostProcessorApi):
             self._release_fast_triage(camera, review_id, token)
             return
 
+        model_started = time.monotonic()
         future = self._fast_triage_executor.submit(
             client.generate_fast_behavior_triage,
             review_data,
@@ -582,6 +586,7 @@ class ReviewDescriptionProcessor(PostProcessorApi):
             camera_config.review.genai.preferred_language,
             remaining,
             camera_config.review.genai.debug_save_thumbnails,
+            prompt_template=fast_config.prompt,
         )
         future.add_done_callback(
             lambda _: self._release_fast_triage(camera, review_id, token)
@@ -667,8 +672,10 @@ class ReviewDescriptionProcessor(PostProcessorApi):
             self._release_fast_triage(camera, review_id, token)
             return
 
-        behaviors = output.model_dump(exclude={"summary"})
-        needs_review = any(finding["detected"] for finding in behaviors.values())
+        self.fast_triage_speed.update(time.monotonic() - model_started)
+        self.fast_triage_dps.update()
+        behaviors = [behavior.model_dump() for behavior in output.behaviors]
+        needs_review = bool(behaviors)
         self._finish_fast_triage(
             review_id,
             camera,
@@ -676,9 +683,12 @@ class ReviewDescriptionProcessor(PostProcessorApi):
             "success",
             len(frames),
             started,
+            title=output.title,
             behaviors=behaviors,
             needs_review=needs_review,
             summary=output.summary,
+            score=output.score,
+            risk_level=output.risk_level,
         )
         self._release_fast_triage(camera, review_id, token)
 
@@ -731,9 +741,12 @@ class ReviewDescriptionProcessor(PostProcessorApi):
         status: str,
         frame_count: int,
         started: float,
-        behaviors: dict[str, Any] | None = None,
+        title: str | None = None,
+        behaviors: list[dict[str, Any]] | None = None,
         needs_review: bool = False,
         summary: str | None = None,
+        score: float | None = None,
+        risk_level: int | None = None,
         reason: str | None = None,
     ) -> None:
         """Validate the current request and publish its final result."""
@@ -756,8 +769,17 @@ class ReviewDescriptionProcessor(PostProcessorApi):
             "reason": reason,
         }
 
+        if title is not None:
+            result["title"] = title
+
         if behaviors is not None:
             result["behaviors"] = behaviors
+
+        if score is not None:
+            result["score"] = score
+
+        if risk_level is not None:
+            result["risk_level"] = risk_level
 
         payload = {
             "id": review_id,

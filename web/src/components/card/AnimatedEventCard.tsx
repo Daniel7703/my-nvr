@@ -218,7 +218,6 @@ export function AnimatedEventCard({
                       endTime={event.end_time}
                       loop
                       showProgress={false}
-                      setReviewed={() => {}}
                       setIgnoreClick={() => {}}
                       isPlayingBack={() => {}}
                       onTimeUpdate={() => {

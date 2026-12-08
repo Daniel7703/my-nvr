@@ -12,6 +12,7 @@ import {
   waitForBodyInteractive,
 } from "../helpers/overlay-interaction";
 import { systemTab } from "../helpers/system-tabs";
+import { statsFactory } from "../fixtures/mock-data/stats";
 
 async function selectTab(frigateApp: FrigateApp, name: string) {
   const kebab = frigateApp.page.getByLabel("Show all tabs");
@@ -172,6 +173,86 @@ test.describe("System — tabs @medium", () => {
     );
     await selectTab(frigateApp, "enrichments");
     await expectTabActive(frigateApp, "enrichments");
+  });
+});
+
+test.describe("System — enrichments @medium", () => {
+  const stats = statsFactory();
+  const FAST_TRIAGE_STATS = {
+    ...stats,
+    embeddings: {
+      ...stats.embeddings,
+      fast_triage_speed: 120,
+      fast_triage_events_per_second: 2.5,
+    },
+    service: { ...stats.service, last_updated: 1_700_000_000 },
+  };
+  const NO_METRICS_STATS = {
+    ...stats,
+    embeddings: {},
+    service: { ...stats.service, last_updated: 1_700_000_000 },
+  };
+
+  test("shows fast triage latency and rate charts", async ({ frigateApp }) => {
+    await frigateApp.installDefaults({
+      config: { semantic_search: { enabled: true } },
+    });
+    await frigateApp.page.route("**/api/stats/history**", (route) =>
+      route.fulfill({ json: [FAST_TRIAGE_STATS] }),
+    );
+
+    await frigateApp.goto("/system#general");
+    await expect(systemTab(frigateApp, "general")).toHaveAttribute(
+      "data-state",
+      "on",
+      { timeout: 15_000 },
+    );
+    await selectTab(frigateApp, "enrichments");
+
+    await expect(
+      frigateApp.page.getByText("Fast Triage", { exact: true }),
+    ).toBeVisible();
+    const fastTriageCard = frigateApp.page
+      .locator("div.rounded-lg")
+      .filter({ hasText: "Fast Triage" });
+    await expect(
+      fastTriageCard.getByText("Average Inference Time", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      fastTriageCard.getByText("0.12s", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      fastTriageCard.getByText("Inferences Per Second", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      fastTriageCard.getByText("2.5", { exact: true }),
+    ).toBeVisible();
+  });
+
+  test("omits fast triage metrics before the first success", async ({
+    frigateApp,
+  }) => {
+    await frigateApp.installDefaults({
+      config: { semantic_search: { enabled: true } },
+    });
+    await frigateApp.page.route("**/api/stats/history**", (route) =>
+      route.fulfill({ json: [NO_METRICS_STATS] }),
+    );
+
+    await frigateApp.goto("/system#general");
+    await expect(systemTab(frigateApp, "general")).toHaveAttribute(
+      "data-state",
+      "on",
+      { timeout: 15_000 },
+    );
+    await selectTab(frigateApp, "enrichments");
+
+    await expect(
+      frigateApp.page.getByText("Fast Triage", { exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      frigateApp.page.getByText("Average Inference Time", { exact: true }),
+    ).toHaveCount(0);
   });
 });
 

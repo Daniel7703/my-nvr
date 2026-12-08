@@ -15,16 +15,22 @@ export type FastTriageStatus =
   "success" | "timeout" | "failed" | "unavailable" | "skipped";
 
 export type FastBehaviorFinding = {
-  detected: boolean;
+  title: string;
   confidence: number;
   evidence: string;
 };
 
-export type FastTriageBehaviors = {
-  possible_fall: FastBehaviorFinding;
-  possible_fight: FastBehaviorFinding;
-  possible_climb: FastBehaviorFinding;
-  possible_fare_evasion?: FastBehaviorFinding;
+export type LegacyFastBehaviorFinding = {
+  detected?: boolean;
+  confidence?: number;
+  evidence?: string;
+};
+
+export type LegacyFastTriageBehaviors = {
+  possible_fall?: LegacyFastBehaviorFinding;
+  possible_fight?: LegacyFastBehaviorFinding;
+  possible_climb?: LegacyFastBehaviorFinding;
+  possible_fare_evasion?: LegacyFastBehaviorFinding;
 };
 
 export type FastTriageResult = {
@@ -34,8 +40,11 @@ export type FastTriageResult = {
   elapsed_ms: number;
   frames: number;
   needs_review: boolean;
-  behaviors?: FastTriageBehaviors;
+  title?: string;
+  behaviors?: FastBehaviorFinding[] | LegacyFastTriageBehaviors;
   summary?: string;
+  score?: number;
+  risk_level?: number;
   reason?: string | null;
 };
 
@@ -124,7 +133,7 @@ export enum ThreatLevel {
 }
 
 export const THREAT_LEVEL_LABELS: Record<ThreatLevel, string> = {
-  [ThreatLevel.NORMAL]: "Normal",
-  [ThreatLevel.NEEDS_REVIEW]: "Needs review",
-  [ThreatLevel.SECURITY_CONCERN]: "Security concern",
+  [ThreatLevel.NORMAL]: "None",
+  [ThreatLevel.NEEDS_REVIEW]: "Suspicious",
+  [ThreatLevel.SECURITY_CONCERN]: "Serious",
 };

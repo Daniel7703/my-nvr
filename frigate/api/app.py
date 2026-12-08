@@ -47,7 +47,10 @@ from frigate.ffmpeg_presets import FFMPEG_HWACCEL_VAAPI, _gpu_selector
 from frigate.genai import PROVIDERS, load_providers
 from frigate.genai.prompts import (
     build_activity_prompt_polish_prompt,
+    build_fast_triage_prompt_translation_prompt,
     build_object_prompt_polish_prompt,
+    fast_triage_prompt_template,
+    fast_triage_prompt_variables,
 )
 from frigate.jobs.media_sync import (
     get_current_media_sync_job,
@@ -188,6 +191,25 @@ def genai_activity_contexts():
 
 
 @router.get(
+    "/genai/fast_triage_prompt",
+    dependencies=[Depends(allow_any_authenticated())],
+    summary="Get the built-in fast triage prompt",
+    description=(
+        "Returns the built-in GenAI fast behavior triage prompt template and "
+        "the variables it supports, so the configuration UI can show and copy "
+        "the template without duplicating it."
+    ),
+)
+def genai_fast_triage_prompt():
+    return JSONResponse(
+        content={
+            "template": fast_triage_prompt_template(),
+            "placeholders": fast_triage_prompt_variables(),
+        }
+    )
+
+
+@router.get(
     "/genai/roles",
     dependencies=[Depends(allow_any_authenticated())],
     summary="Get the model assigned to each GenAI role",
@@ -224,10 +246,11 @@ GENAI_POLISH_TIMEOUT = 90.0
 @router.post(
     "/genai/polish",
     dependencies=[Depends(require_role(["admin"]))],
-    summary="Polish a GenAI prompt",
+    summary="Polish or translate a GenAI prompt",
     description=(
         "Rewrites a review activity prompt or an object caption prompt into "
-        "structured Markdown with the provider assigned to the chat role. The "
+        "structured Markdown, or translates a fast triage prompt into the "
+        "requested language, with the provider assigned to the chat role. The "
         "configuration UI shows the result as a preview before the user applies "
         "it."
     ),
@@ -261,6 +284,8 @@ async def genai_polish(request: Request, body: GenAIPolishBody):
 
     if body.prompt_type == "object_caption":
         polish_prompt = build_object_prompt_polish_prompt(body.language)
+    elif body.prompt_type == "fast_triage":
+        polish_prompt = build_fast_triage_prompt_translation_prompt(body.language)
     else:
         polish_prompt = build_activity_prompt_polish_prompt(body.language)
 

@@ -23,6 +23,7 @@ class TestFastTriageConfig(unittest.TestCase):
         self.assertEqual(config.model_timeout, 10)
         self.assertEqual(config.total_budget, 16)
         self.assertFalse(config.notify)
+        self.assertIsNone(config.prompt)
 
     def test_single_zone_string_is_normalized(self):
         config = FastTriageConfig(required_zones="yard")
@@ -118,6 +119,27 @@ class TestFastTriageConfig(unittest.TestCase):
 
         self.assertEqual(config.total_budget, 11)
 
+    def test_prompt_is_trimmed(self):
+        config = FastTriageConfig(
+            prompt="  Report dangerous behaviors only.  \n",
+        )
+
+        self.assertEqual(config.prompt, "Report dangerous behaviors only.")
+
+    def test_blank_prompt_is_normalized_to_none(self):
+        for value in ("", "   ", "\n\t "):
+            with self.subTest(value=value):
+                self.assertIsNone(FastTriageConfig(prompt=value).prompt)
+
+    def test_prompt_accepts_twenty_thousand_characters(self):
+        prompt = "a" * 20000
+
+        self.assertEqual(FastTriageConfig(prompt=prompt).prompt, prompt)
+
+    def test_prompt_rejects_more_than_twenty_thousand_characters(self):
+        with self.assertRaises(ValidationError):
+            FastTriageConfig(prompt="a" * 20001)
+
     def test_old_config_without_new_fields_uses_defaults(self):
         config = FastTriageConfig(enabled=True)
 
@@ -126,6 +148,7 @@ class TestFastTriageConfig(unittest.TestCase):
         self.assertEqual(config.max_attempts, 5)
         self.assertEqual(config.model_timeout, 10)
         self.assertEqual(config.total_budget, 16)
+        self.assertIsNone(config.prompt)
 
 
 class TestFastTriageConfigInheritance(unittest.TestCase):
@@ -164,6 +187,7 @@ class TestFastTriageConfigInheritance(unittest.TestCase):
         self.assertEqual(fast_triage.total_budget, 16)
         self.assertFalse(fast_triage.notify)
         self.assertFalse(fast_triage.enabled_in_config)
+        self.assertIsNone(fast_triage.prompt)
 
     def test_global_values_propagate_and_camera_overrides(self):
         config = deep_merge(
@@ -180,6 +204,7 @@ class TestFastTriageConfigInheritance(unittest.TestCase):
                             "model_timeout": 12,
                             "total_budget": 20,
                             "notify": True,
+                            "prompt": "Global prompt: $camera",
                         }
                     }
                 },
@@ -194,6 +219,7 @@ class TestFastTriageConfigInheritance(unittest.TestCase):
                                     "max_attempts": 2,
                                     "model_timeout": 11,
                                     "total_budget": 18,
+                                    "prompt": "Camera prompt: $camera",
                                 }
                             }
                         }
@@ -212,6 +238,7 @@ class TestFastTriageConfigInheritance(unittest.TestCase):
         self.assertEqual(fast_triage.model_timeout, 11)
         self.assertEqual(fast_triage.total_budget, 18)
         self.assertTrue(fast_triage.notify)
+        self.assertEqual(fast_triage.prompt, "Camera prompt: $camera")
 
 
 if __name__ == "__main__":

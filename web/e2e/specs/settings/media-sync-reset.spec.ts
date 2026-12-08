@@ -258,6 +258,154 @@ test.describe("Media sync reset mode @high", () => {
     });
   });
 
+  test("status stays hidden until a sync job reaches a terminal state", async ({
+    frigateApp,
+  }) => {
+    await frigateApp.installDefaults();
+    await frigateApp.goto("/settings?page=mediaSync");
+
+    const page = frigateApp.page;
+    const status = page.getByTestId("media-sync-status");
+
+    await expect(page.locator("#reset-mode")).toBeVisible();
+    await expect(status).toHaveCount(0);
+    await expect(page.getByText("Not Running", { exact: true })).toHaveCount(0);
+
+    await frigateApp.ws.send(
+      "job_state",
+      JSON.stringify({
+        media_sync: {
+          ...normalJob,
+          id: "queued-job",
+          status: "queued",
+          results: undefined,
+          end_time: undefined,
+        },
+      }),
+    );
+    await expect(status).toHaveCount(0);
+
+    await frigateApp.ws.send(
+      "job_state",
+      JSON.stringify({
+        media_sync: {
+          ...normalJob,
+          id: "running-job",
+          status: "running",
+          results: undefined,
+          end_time: undefined,
+        },
+      }),
+    );
+    await expect(status).toHaveCount(0);
+
+    await frigateApp.ws.send(
+      "job_state",
+      JSON.stringify({
+        media_sync: {
+          ...normalJob,
+          id: "failed-job",
+          status: "failed",
+          error_message: "Disk unavailable",
+        },
+      }),
+    );
+    await expect(status).toBeVisible();
+    await expect(status.getByText("Failed", { exact: true })).toBeVisible();
+    await expect(status.getByText("Disk unavailable")).toBeVisible();
+
+    await frigateApp.ws.send(
+      "job_state",
+      JSON.stringify({
+        media_sync: {
+          ...normalJob,
+          id: "cancelled-job",
+          status: "cancelled",
+          results: undefined,
+        },
+      }),
+    );
+    await expect(status.getByText("Cancelled", { exact: true })).toBeVisible();
+
+    await frigateApp.ws.send(
+      "job_state",
+      JSON.stringify({ media_sync: normalJob }),
+    );
+    await expect(status.getByText("Completed", { exact: true })).toBeVisible();
+  });
+
+  test("submitting a new sync hides the previous result until completion", async ({
+    frigateApp,
+  }) => {
+    let requests = 0;
+
+    await frigateApp.installDefaults();
+    await frigateApp.page.route("**/api/media/sync", async (route) => {
+      requests += 1;
+      await route.fulfill({
+        status: 202,
+        contentType: "application/json",
+        body: JSON.stringify({
+          job: {
+            job_type: "media_sync",
+            status: "queued",
+            id: "new-job",
+          },
+        }),
+      });
+    });
+    await frigateApp.goto("/settings?page=mediaSync");
+
+    const page = frigateApp.page;
+    const status = page.getByTestId("media-sync-status");
+
+    await expect(page.locator("#reset-mode")).toBeVisible();
+    await frigateApp.ws.send(
+      "job_state",
+      JSON.stringify({ media_sync: normalJob }),
+    );
+    await expect(status.getByText("Completed", { exact: true })).toBeVisible();
+
+    await page.getByRole("button", { name: "Start Sync" }).click();
+    await expect.poll(() => requests).toBe(1);
+    await expect(status).toHaveCount(0);
+
+    await frigateApp.ws.send(
+      "job_state",
+      JSON.stringify({
+        media_sync: {
+          ...normalJob,
+          id: "new-job",
+          status: "queued",
+          results: undefined,
+          end_time: undefined,
+        },
+      }),
+    );
+    await expect(status).toHaveCount(0);
+
+    await frigateApp.ws.send(
+      "job_state",
+      JSON.stringify({
+        media_sync: {
+          ...normalJob,
+          id: "new-job",
+          start_time: 1_700_001_000,
+          end_time: 1_700_001_010,
+          results: {
+            ...normalJob.results,
+            totals: {
+              ...normalJob.results.totals,
+              files_checked: 3,
+            },
+          },
+        },
+      }),
+    );
+    await expect(status).toBeVisible();
+    await expect(status.getByText("Completed", { exact: true })).toBeVisible();
+  });
+
   test("reset and normal results use different labels", async ({
     frigateApp,
   }) => {
@@ -271,27 +419,29 @@ test.describe("Media sync reset mode @high", () => {
       JSON.stringify({ media_sync: resetJob }),
     );
 
+    const status = page.getByTestId("media-sync-status");
+    await expect(status).toBeVisible();
     await expect(
-      page.getByText("Deleted Files", { exact: true }).first(),
+      status.getByText("Deleted Files", { exact: true }).first(),
     ).toBeVisible();
     await expect(
-      page.getByText("Deleted Records", { exact: true }).first(),
+      status.getByText("Deleted Records", { exact: true }).first(),
     ).toBeVisible();
     await expect(
-      page.getByText("Skipped", { exact: true }).first(),
+      status.getByText("Skipped", { exact: true }).first(),
     ).toBeVisible();
     await expect(
-      page.getByText("Space Reclaimed", { exact: true }).first(),
+      status.getByText("Space Reclaimed", { exact: true }).first(),
     ).toBeVisible();
     await expect(
-      page.getByText("Tracked Object Records", { exact: true }).last(),
+      status.getByText("Tracked Object Records", { exact: true }).last(),
     ).toBeVisible();
     await expect(
-      page.getByText("Recent Face Recognitions", { exact: true }).last(),
+      status.getByText("Recent Face Recognitions", { exact: true }).last(),
     ).toBeVisible();
-    await expect(page.getByText("Files Checked", { exact: true })).toHaveCount(
-      0,
-    );
+    await expect(
+      status.getByText("Files Checked", { exact: true }),
+    ).toHaveCount(0);
 
     await frigateApp.ws.send(
       "job_state",
@@ -299,16 +449,16 @@ test.describe("Media sync reset mode @high", () => {
     );
 
     await expect(
-      page.getByText("Files Checked", { exact: true }).first(),
+      status.getByText("Files Checked", { exact: true }).first(),
     ).toBeVisible();
     await expect(
-      page.getByText("Orphans Found", { exact: true }).first(),
+      status.getByText("Orphans Found", { exact: true }).first(),
     ).toBeVisible();
     await expect(
-      page.getByText("Orphans Deleted", { exact: true }).first(),
+      status.getByText("Orphans Deleted", { exact: true }).first(),
     ).toBeVisible();
     await expect(
-      page.getByText("Deleted Records", { exact: true }),
+      status.getByText("Deleted Records", { exact: true }),
     ).toHaveCount(0);
   });
 });

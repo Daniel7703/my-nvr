@@ -1,3 +1,4 @@
+import { AnalysisField } from "@/components/overlay/AnalysisField";
 import { Dialog, DialogContent, DialogTrigger } from "@/components/ui/dialog";
 import { Drawer, DrawerContent, DrawerTrigger } from "@/components/ui/drawer";
 import { cn } from "@/lib/utils";
@@ -57,7 +58,7 @@ export function GenAISummaryDialog({
       !aiAnalysis ||
       (!aiAnalysis.potential_threat_level && !aiAnalysis.other_concerns)
     ) {
-      return t("label.none", { ns: "common" });
+      return t("riskLevel.none", { ns: "views/events" });
     }
 
     let concerns = "";
@@ -68,10 +69,10 @@ export function GenAISummaryDialog({
 
       switch (threatLevel) {
         case ThreatLevel.NEEDS_REVIEW:
-          label = t("needsReview", { ns: "views/events" });
+          label = t("riskLevel.suspicious", { ns: "views/events" });
           break;
         case ThreatLevel.SECURITY_CONCERN:
-          label = t("securityConcern", { ns: "views/events" });
+          label = t("riskLevel.serious", { ns: "views/events" });
           break;
         default:
           label =
@@ -85,7 +86,7 @@ export function GenAISummaryDialog({
       concerns += `• ${c}\n`;
     });
 
-    return concerns || t("label.none", { ns: "common" });
+    return concerns || t("riskLevel.none", { ns: "views/events" });
   }, [aiAnalysis, t]);
 
   // layout
@@ -120,20 +121,18 @@ export function GenAISummaryDialog({
         )}
       >
         {t("aiAnalysis.title")}
-        <div className="text-sm text-primary/40">
-          {t("details.title.label")}
-        </div>
-        <div className="text-sm">{aiAnalysis.title}</div>
-        <div className="text-sm text-primary/40">
-          {t("details.description.label")}
-        </div>
-        <div className="text-sm">{aiAnalysis.scene}</div>
-        <div className="text-sm text-primary/40">
-          {t("details.score.label")}
-        </div>
-        <div className="text-sm">{aiAnalysis.confidence * 100}%</div>
-        <div className="text-sm text-primary/40">{t("concerns.label")}</div>
-        <div className="text-sm">{aiThreatLevel}</div>
+        <AnalysisField label={t("details.title.label")}>
+          {aiAnalysis.title}
+        </AnalysisField>
+        <AnalysisField label={t("details.description.label")}>
+          {aiAnalysis.scene}
+        </AnalysisField>
+        <AnalysisField label={t("details.score.label")}>
+          {aiAnalysis.confidence * 100}%
+        </AnalysisField>
+        <AnalysisField label={t("concerns.label")}>
+          {aiThreatLevel}
+        </AnalysisField>
       </Content>
     </Overlay>
   );

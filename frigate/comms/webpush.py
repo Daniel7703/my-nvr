@@ -631,32 +631,16 @@ class WebPushClient(Communicator):
         ended = state == "end" or state == "genai" or state == "fast_triage"
 
         if state == "fast_triage":
-            behavior_names = {
-                "possible_fall": "fall",
-                "possible_fight": "fight",
-                "possible_climb": "climb",
-                "possible_fare_evasion": "fare evasion",
-            }
-            detected = [
-                name
-                for key, name in behavior_names.items()
-                if (payload["after"]["data"].get("fast_triage") or {})
-                .get("behaviors", {})
-                .get(key, {})
-                .get("detected")
-            ]
-
-            if len(detected) == 1:
-                behavior_text = detected[0]
-            elif len(detected) == 2:
-                behavior_text = " and ".join(detected)
-            elif len(detected) > 2:
-                behavior_text = f"{', '.join(detected[:-1])}, and {detected[-1]}"
-            else:
-                behavior_text = "behavior"
-
-            title = f"Possible {behavior_text} detected"
-            message = f"Possible behavior on {camera_name}. Review the footage."
+            fast_triage = payload["after"]["data"].get("fast_triage") or {}
+            behaviors = fast_triage.get("behaviors") or []
+            first_behavior = behaviors[0] if behaviors else {}
+            title = (
+                fast_triage.get("title")
+                or fast_triage.get("summary")
+                or first_behavior.get("title")
+                or "Fast triage result"
+            )
+            message = f"Dangerous behavior or phenomenon on {camera_name}. Review the footage."
         elif state == "genai" and payload["after"]["data"]["metadata"]:
             base_title = payload["after"]["data"]["metadata"]["title"]
             threat_level = payload["after"]["data"]["metadata"].get(

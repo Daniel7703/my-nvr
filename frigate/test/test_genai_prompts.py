@@ -5,16 +5,20 @@ import unittest
 from frigate.activity_contexts import ACTIVITY_CONTEXTS
 from frigate.config.camera.review import ReviewResponseStyleEnum
 from frigate.genai.prompts import (
-    FAST_TRIAGE_BEHAVIORS,
+    FAST_TRIAGE_PROMPT_TEMPLATE,
+    FAST_TRIAGE_PROMPT_VARIABLES,
     REVIEW_DESCRIPTION_FIELD_GUIDELINES,
     REVIEW_RESPONSE_STYLES,
     build_activity_prompt_polish_prompt,
     build_fast_behavior_triage_prompt,
     build_fast_behavior_triage_response_format,
+    build_fast_triage_prompt_translation_prompt,
     build_object_prompt_polish_prompt,
     build_review_description_prompt,
     build_review_description_response_format,
     build_review_summary_prompt,
+    fast_triage_prompt_template,
+    fast_triage_prompt_variables,
     get_review_field_guidelines,
 )
 
@@ -262,8 +266,35 @@ class TestObjectPromptPolishPrompt(unittest.TestCase):
         self.assertNotIn("activity context", prompt)
 
 
+class TestFastTriagePromptTranslationPrompt(unittest.TestCase):
+    def test_preserves_variables_and_original_content(self):
+        prompt = build_fast_triage_prompt_translation_prompt()
+        self.assertIn("variable placeholder", prompt)
+        self.assertIn("leading `$`", prompt)
+        self.assertIn("structure", prompt)
+        self.assertIn("thresholds", prompt)
+        self.assertIn("time windows", prompt)
+
+    def test_states_the_requested_language(self):
+        prompt = build_fast_triage_prompt_translation_prompt("Chinese (Simplified)")
+        self.assertIn("Chinese (Simplified)", prompt)
+
+    def test_omits_the_language_sentence_when_unknown(self):
+        prompt = build_fast_triage_prompt_translation_prompt()
+        self.assertNotIn("Write the translated prompt in", prompt)
+
+    def test_does_not_append_builtin_rules(self):
+        prompt = build_fast_triage_prompt_translation_prompt("English")
+        self.assertIn("Do not append built-in behavior definitions", prompt)
+        self.assertNotIn("Report dangerous behaviors or phenomena", prompt)
+
+
 class TestFastBehaviorTriagePrompt(unittest.TestCase):
-    def _prompt(self, preferred_language: str | None = None) -> str:
+    def _prompt(
+        self,
+        preferred_language: str | None = None,
+        prompt_template: str | None = None,
+    ) -> str:
         return build_fast_behavior_triage_prompt(
             {
                 "id": "review-id",
@@ -277,54 +308,187 @@ class TestFastBehaviorTriagePrompt(unittest.TestCase):
             },
             [1796367001.0, 1796367002.5, 1796367004.0],
             preferred_language,
+            prompt_template,
         )
 
-    def test_names_all_four_behaviors(self):
+    def test_reports_generic_dangerous_behaviors_and_phenomena(self):
         prompt = self._prompt()
 
-        for behavior in FAST_TRIAGE_BEHAVIORS:
-            self.assertIn(f"`{behavior}`", prompt)
+        self.assertIn("Report only visible actions or phenomena", prompt)
+        self.assertIn("dangerous behaviors or phenomena", prompt)
+        self.assertIn("personal injury", prompt)
+        self.assertIn("property loss", prompt)
+        self.assertIn("operational safety risk", prompt)
+        self.assertIn("access or fare rules", prompt)
+        self.assertIn("climbing a fence, gate, or barrier", prompt)
+        self.assertIn("fare evasion", prompt)
+        self.assertIn("fighting or struggling", prompt)
+        self.assertIn("falling or collapsing", prompt)
+        self.assertIn("crowd gathering", prompt)
+        self.assertIn("fire", prompt)
+        self.assertIn("explosion", prompt)
 
-    def test_explains_fare_evasion_boundaries(self):
+    def test_examples_are_not_exhaustive(self):
+        self.assertIn("Examples, not exhaustive:", self._prompt())
+
+    def test_excludes_normal_activity(self):
         prompt = self._prompt()
 
-        self.assertIn("fare-controlled area", prompt)
-        self.assertIn("tailgating", prompt)
-        self.assertIn("wide or accessible gate", prompt)
-        self.assertIn("using another person's ticket", prompt)
-        self.assertIn("without swiping, tapping, or paying", prompt)
-        self.assertIn("set it to not detected", prompt)
-        self.assertIn("still belongs to `possible_climb`", prompt)
-        self.assertIn("intended to avoid paying", prompt)
+        self.assertIn(
+            "Do not report normal walking, standing, talking, queuing, playing, "
+            "routine work, or normal vehicle traffic.",
+            prompt,
+        )
+        self.assertIn("Use an empty list for normal activity.", prompt)
+
+    def test_requires_clear_direct_titles(self):
+        prompt = self._prompt()
+
+        self.assertIn("Use direct wording", prompt)
+        self.assertIn("max 80 characters", prompt)
+        self.assertIn("headline shown on the review card and alert video", prompt)
+        self.assertIn("most important visible action or phenomenon", prompt)
+        self.assertIn("people, vehicles, objects, or place", prompt)
+        self.assertIn(
+            "never use possible, suspected, abnormal, anomaly, unusual, "
+            "疑似, 异常, or 可疑.",
+            prompt,
+        )
+
+    def test_maps_output_fields_to_review_ui(self):
+        prompt = self._prompt()
+
+        self.assertIn("headline shown on the review card and alert video", prompt)
+        self.assertIn("fast-triage dialog description", prompt)
+        self.assertIn("reportable dangerous behaviors or phenomena", prompt)
+
+    def test_requests_empty_list_when_only_normal_activity_is_visible(self):
+        prompt = self._prompt()
+
+        self.assertIn("Use an empty list for normal activity.", prompt)
+        self.assertIn("never exceed 8", prompt)
 
     def test_states_chronological_frames_and_offsets(self):
         prompt = self._prompt()
 
-        self.assertIn("chronological order", prompt)
+        self.assertIn("Review these chronological camera frames.", prompt)
         self.assertIn("Frame 1: 1.0 seconds after the review started", prompt)
         self.assertIn("Frame 2: 2.5 seconds after the review started", prompt)
         self.assertIn("Frame 3: 4.0 seconds after the review started", prompt)
 
-    def test_requires_human_review_and_forbids_confirmation(self):
+    def test_requires_review_when_needed_and_forbids_identity_or_intent(self):
         prompt = self._prompt()
 
-        self.assertIn("needs human review", prompt)
-        self.assertIn("not state or imply that a behavior is confirmed", prompt)
-        self.assertIn("do not identify any person", prompt)
+        self.assertIn("including whether review is needed", prompt)
+        self.assertIn("Do not identify people or infer intent.", prompt)
 
-    def test_detected_confidence_thresholds_are_explicit(self):
+    def test_confidence_range_is_explicit(self):
+        self.assertIn("confidence 0.5-1.0", self._prompt())
+
+    def test_score_is_overall_urgency(self):
         prompt = self._prompt()
 
-        self.assertIn("at least 0.5", prompt)
-        self.assertIn("at most 0.5", prompt)
+        self.assertIn("`score` is overall urgency from 0 to 1", prompt)
+        self.assertIn("is 0 when `behaviors` is empty", prompt)
+
+    def test_risk_level_uses_no_risk_suspicious_and_serious_levels(self):
+        prompt = self._prompt()
+
+        self.assertIn(
+            "`risk_level` is 0 for no risk only when `behaviors` is empty",
+            prompt,
+        )
+        self.assertIn("1 for a suspicious behavior/phenomenon", prompt)
+        self.assertIn("2 for a serious behavior/phenomenon", prompt)
+        self.assertIn("If any example is identified, use 2", prompt)
+        self.assertIn(
+            "use 1 only for an unlisted reportable suspicious behavior/phenomenon",
+            prompt,
+        )
 
     def test_states_requested_language(self):
         prompt = self._prompt("Chinese (Simplified)")
 
-        self.assertIn("Chinese (Simplified)", prompt)
+        self.assertIn(
+            "Write titles, evidence, and summary text in Chinese (Simplified).",
+            prompt,
+        )
 
     def test_omits_language_sentence_when_unknown(self):
-        self.assertNotIn("Write the evidence and summary text in", self._prompt())
+        prompt = self._prompt()
+
+        self.assertNotIn("Write titles, evidence, and summary text in", prompt)
+
+    def test_substitutes_dynamic_values(self):
+        prompt = self._prompt()
+
+        self.assertIn("Camera: Front Door", prompt)
+        self.assertIn("Zones: yard", prompt)
+        self.assertIn("People tracked: 2", prompt)
+
+    def test_custom_template_fully_replaces_the_built_in_prompt(self):
+        prompt = self._prompt(
+            prompt_template=(
+                "Custom camera=$camera zones=$zones people=$people_tracked "
+                "frames=$frame_times language=$preferred_language"
+            )
+        )
+
+        self.assertTrue(prompt.startswith("Custom camera=Front Door"))
+        self.assertIn("zones=yard", prompt)
+        self.assertIn("people=2", prompt)
+        self.assertIn("Frame 1: 1.0 seconds after the review started", prompt)
+        self.assertNotIn("Review these chronological camera frames.", prompt)
+        self.assertNotIn("## Rules", prompt)
+
+    def test_custom_template_keeps_unknown_variables(self):
+        prompt = self._prompt(prompt_template="Keep $unknown and use $camera.")
+
+        self.assertEqual(prompt, "Keep $unknown and use Front Door.")
+
+    def test_blank_custom_template_falls_back_to_the_built_in_prompt(self):
+        for template in (None, "", "   \n\t "):
+            with self.subTest(template=template):
+                self.assertIn(
+                    "Review these chronological camera frames.",
+                    self._prompt(prompt_template=template),
+                )
+
+    def test_literal_dollar_sign_in_custom_template(self):
+        prompt = self._prompt(prompt_template="Cost is $$5 on $camera.")
+
+        self.assertEqual(prompt, "Cost is $5 on Front Door.")
+
+
+class TestFastBehaviorTriagePromptCatalog(unittest.TestCase):
+    def test_template_accessor_returns_the_built_in_template(self):
+        self.assertEqual(fast_triage_prompt_template(), FAST_TRIAGE_PROMPT_TEMPLATE)
+
+    def test_variable_accessor_lists_supported_variables(self):
+        variables = fast_triage_prompt_variables()
+
+        self.assertEqual(variables, FAST_TRIAGE_PROMPT_VARIABLES)
+        self.assertEqual(
+            {variable["name"] for variable in variables},
+            {
+                "camera",
+                "review_start",
+                "zones",
+                "people_tracked",
+                "frame_times",
+                "preferred_language",
+            },
+        )
+
+        for variable in variables:
+            self.assertTrue(variable["description"])
+
+    def test_template_contains_every_documented_variable(self):
+        for variable in FAST_TRIAGE_PROMPT_VARIABLES:
+            self.assertIn(f"${variable['name']}", FAST_TRIAGE_PROMPT_TEMPLATE)
+
+    def test_built_in_template_is_at_most_2000_characters(self):
+        self.assertLessEqual(len(FAST_TRIAGE_PROMPT_TEMPLATE), 2000)
 
 
 class TestFastBehaviorTriageResponseFormat(unittest.TestCase):
@@ -335,20 +499,47 @@ class TestFastBehaviorTriageResponseFormat(unittest.TestCase):
         self.assertTrue(response_format["json_schema"]["strict"])
         self.assertEqual(response_format["json_schema"]["name"], "fast_behavior_triage")
 
-    def test_requires_all_four_behaviors(self):
+    def test_requires_a_title_and_summary(self):
         schema = build_fast_behavior_triage_response_format()["json_schema"]["schema"]
 
         self.assertEqual(
             set(schema["properties"]),
-            {
-                "possible_fall",
-                "possible_fight",
-                "possible_climb",
-                "possible_fare_evasion",
-                "summary",
-            },
+            {"title", "behaviors", "summary", "score", "risk_level"},
         )
-        self.assertEqual(set(schema["properties"]), set(schema["required"]))
+        self.assertEqual(
+            set(schema["required"]),
+            {"title", "summary", "score", "risk_level"},
+        )
+        self.assertFalse(schema["additionalProperties"])
+
+    def test_describes_overall_score_and_risk_level(self):
+        schema = build_fast_behavior_triage_response_format()["json_schema"]["schema"]
+        score = schema["properties"]["score"]
+        risk_level = schema["properties"]["risk_level"]
+
+        self.assertEqual(score["minimum"], 0.0)
+        self.assertEqual(score["maximum"], 1.0)
+        self.assertEqual(risk_level["minimum"], 0)
+        self.assertEqual(risk_level["maximum"], 2)
+        self.assertIn("normal", risk_level["description"])
+        self.assertIn("needs review", risk_level["description"])
+        self.assertIn("security concern", risk_level["description"])
+
+    def test_describes_generic_behavior_items(self):
+        schema = build_fast_behavior_triage_response_format()["json_schema"]["schema"]
+        behavior = schema["$defs"]["FastBehaviorFinding"]
+
+        self.assertEqual(
+            set(behavior["properties"]),
+            {"title", "confidence", "evidence"},
+        )
+        self.assertEqual(
+            set(behavior["required"]),
+            {"title", "confidence", "evidence"},
+        )
+        self.assertEqual(behavior["properties"]["confidence"]["minimum"], 0.5)
+        self.assertEqual(behavior["properties"]["confidence"]["maximum"], 1.0)
+        self.assertEqual(schema["properties"]["behaviors"]["maxItems"], 8)
 
 
 if __name__ == "__main__":

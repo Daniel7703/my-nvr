@@ -5,7 +5,10 @@ import logging
 import math
 import os
 import re
+import shutil
 import stat
+import subprocess as sp
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -19,7 +22,8 @@ from frigate.api.config_write import apply_config_set
 from frigate.api.defs.request.app_body import AppConfigSetBody
 from frigate.api.defs.tags import Tags
 from frigate.config import FfmpegConfig
-from frigate.const import BASE_DIR, REGEX_CAMERA_NAME
+from frigate.const import BASE_DIR, CONFIG_DIR, REGEX_CAMERA_NAME
+from frigate.util import local_video_loop
 from frigate.util.services import ffprobe_stream
 
 logger = logging.getLogger(__name__)
@@ -41,6 +45,10 @@ LOCAL_VIDEO_EXTENSIONS = frozenset(
 )
 
 MEDIA_ROOT = Path(BASE_DIR)
+
+LOCAL_VIDEO_LOOP_ROOT = Path(CONFIG_DIR) / ".local_video_loop"
+LOCAL_VIDEO_LOOP_INPUT_ARGS = local_video_loop.LOCAL_VIDEO_LOOP_INPUT_ARGS
+LOCAL_VIDEO_GAP_SECONDS = local_video_loop.LOCAL_VIDEO_GAP_SECONDS
 
 
 class LocalVideoError(Exception):
@@ -271,6 +279,415 @@ def calculate_detect_fps(fps: float | None) -> int:
     return max(1, min(10, round(fps)))
 
 
+_VIDEO_ENCODERS: dict[str, tuple[str, ...]] = {
+    "h264": ("libx264",),
+    "hevc": ("libx265",),
+    "mpeg4": ("mpeg4",),
+    "mpeg2video": ("mpeg2video",),
+    "vp8": ("libvpx",),
+    "vp9": ("libvpx-vp9",),
+    "av1": ("libsvtav1", "libaom-av1"),
+    "prores": ("prores",),
+    "mjpeg": ("mjpeg",),
+    "theora": ("libtheora",),
+}
+
+_AUDIO_ENCODERS: dict[str, str] = {
+    "aac": "aac",
+    "mp3": "libmp3lame",
+    "ac3": "ac3",
+    "eac3": "eac3",
+    "opus": "libopus",
+    "vorbis": "libvorbis",
+    "flac": "flac",
+    "alac": "alac",
+    "pcm_s16le": "pcm_s16le",
+    "pcm_s24le": "pcm_s24le",
+    "pcm_f32le": "pcm_f32le",
+    "mp2": "mp2",
+}
+
+
+def _loop_dir(camera: str) -> Path:
+    return LOCAL_VIDEO_LOOP_ROOT / camera
+
+
+def _validate_loop_camera(camera: str) -> None:
+    if not isinstance(camera, str) or not re.fullmatch(REGEX_CAMERA_NAME, camera):
+        raise LocalVideoError(
+            "invalid_name",
+            "Camera names must use letters, numbers, dashes, or underscores.",
+        )
+
+
+def _video_encoder_candidates(codec: str | None) -> tuple[str, ...]:
+    if not codec:
+        return ()
+
+    return _VIDEO_ENCODERS.get(codec.lower(), ())
+
+
+def _audio_encoder(codec: str | None) -> str | None:
+    if not codec:
+        return None
+
+    return _AUDIO_ENCODERS.get(codec.lower())
+
+
+def _gap_container(codec: str) -> tuple[str, str]:
+    codec = codec.lower()
+
+    if codec == "prores":
+        return ".mov", "mov"
+    if codec == "theora":
+        return ".ogv", "ogg"
+    if codec in ("vp8", "vp9"):
+        return ".webm", "webm"
+
+    return ".mkv", "matroska"
+
+
+def _concat_quote(value: str) -> str:
+    try:
+        return local_video_loop.quote_concat_path(value)
+    except ValueError:
+        raise LocalVideoError(
+            "invalid_path",
+            "Video paths cannot contain line breaks.",
+        ) from None
+
+
+def _write_loop_playlist(
+    destination: Path,
+    source_path: Path,
+    gap_path: Path,
+    repetitions: int,
+) -> None:
+    try:
+        local_video_loop.write_loop_playlist(
+            destination,
+            source_path,
+            gap_path,
+            repetitions,
+        )
+    except ValueError:
+        raise LocalVideoError(
+            "invalid_path",
+            "Video paths cannot contain line breaks.",
+        ) from None
+
+
+def _safe_fps(value: Any) -> float:
+    try:
+        fps = float(value)
+    except (TypeError, ValueError):
+        return 10.0
+
+    if not math.isfinite(fps) or fps <= 0:
+        return 10.0
+
+    return max(1.0, fps)
+
+
+def _build_gap_command(
+    ffmpeg: FfmpegConfig,
+    metadata: dict,
+    destination: Path,
+    encoder: str,
+) -> list[str]:
+    video = metadata["video"]
+    width = int(video["width"])
+    height = int(video["height"])
+    fps = _safe_fps(video.get("fps"))
+    pixel_format = video.get("pixel_format") or "yuv420p"
+
+    if encoder == "prores":
+        pixel_format = "yuv422p10le"
+    elif encoder == "mjpeg":
+        pixel_format = "yuvj420p"
+
+    audio = metadata.get("audio") or {}
+    has_audio = bool(audio.get("has_audio"))
+    command = [
+        ffmpeg.ffmpeg_path,
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        f"color=c=black:s={width}x{height}:r={fps}:d={LOCAL_VIDEO_GAP_SECONDS}",
+    ]
+
+    if has_audio:
+        sample_rate = _as_int(audio.get("sample_rate")) or 44100
+        channels = _as_int(audio.get("channels")) or 2
+        layout = audio.get("channel_layout") or ("stereo" if channels >= 2 else "mono")
+        command += [
+            "-f",
+            "lavfi",
+            "-i",
+            f"anullsrc=channel_layout={layout}:sample_rate={sample_rate}",
+        ]
+
+    command += [
+        "-t",
+        str(LOCAL_VIDEO_GAP_SECONDS),
+        "-c:v",
+        encoder,
+        "-pix_fmt",
+        pixel_format,
+        "-g",
+        str(max(1, round(fps))),
+    ]
+
+    if encoder in ("libx264", "libx265"):
+        command += ["-preset", "ultrafast"]
+        if encoder == "libx265":
+            command += ["-x265-params", "log-level=error"]
+    elif encoder in ("libvpx", "libvpx-vp9"):
+        command += ["-deadline", "realtime", "-cpu-used", "8", "-b:v", "0"]
+    elif encoder == "libsvtav1":
+        command += ["-preset", "8"]
+    elif encoder == "libaom-av1":
+        command += ["-cpu-used", "8", "-row-mt", "1"]
+
+    if has_audio:
+        audio_encoder = _audio_encoder(audio.get("codec"))
+        if not audio_encoder:
+            raise LocalVideoError(
+                "unsupported_audio_codec",
+                "Loop gaps are not supported for this audio codec.",
+            )
+
+        command += [
+            "-c:a",
+            audio_encoder,
+            "-ar",
+            str(sample_rate),
+            "-ac",
+            str(channels),
+            "-shortest",
+        ]
+    else:
+        command += ["-an"]
+
+    command.append(str(destination))
+    return command
+
+
+def _verify_gap_media(
+    ffmpeg: FfmpegConfig,
+    destination: Path,
+    metadata: dict,
+) -> bool:
+    completed = ffprobe_stream(ffmpeg, str(destination), detailed=True)
+    if completed.returncode != 0:
+        return False
+
+    output = completed.stdout
+    if isinstance(output, bytes):
+        output = output.decode("utf-8", errors="replace")
+
+    try:
+        payload = json.loads(output or "{}")
+    except (TypeError, ValueError):
+        return False
+
+    streams = payload.get("streams") or []
+    gap_video = next(
+        (stream for stream in streams if stream.get("codec_type") == "video"),
+        None,
+    )
+    if not gap_video:
+        return False
+
+    expected_codec = (metadata.get("video") or {}).get("codec")
+    if expected_codec and gap_video.get("codec_name") != expected_codec:
+        return False
+
+    duration = _as_float(gap_video.get("duration"))
+    if duration is None:
+        duration = _as_float((payload.get("format") or {}).get("duration"))
+    if duration is None or duration < LOCAL_VIDEO_GAP_SECONDS - 0.5:
+        return False
+
+    audio = metadata.get("audio") or {}
+    gap_audio = next(
+        (stream for stream in streams if stream.get("codec_type") == "audio"),
+        None,
+    )
+
+    if audio.get("has_audio"):
+        if gap_audio is None:
+            return False
+        if audio.get("codec") and gap_audio.get("codec_name") != audio.get("codec"):
+            return False
+        if audio.get("channels") and _as_int(gap_audio.get("channels")) != _as_int(
+            audio.get("channels")
+        ):
+            return False
+        if audio.get("sample_rate") and _as_int(
+            gap_audio.get("sample_rate")
+        ) != _as_int(audio.get("sample_rate")):
+            return False
+    elif gap_audio is not None:
+        return False
+
+    return True
+
+
+def generate_gap_media(
+    ffmpeg: FfmpegConfig,
+    metadata: dict,
+    destination: Path,
+) -> Path:
+    codec = (metadata.get("video") or {}).get("codec") or ""
+    candidates = _video_encoder_candidates(codec)
+
+    if not candidates:
+        raise LocalVideoError(
+            "unsupported_video_codec",
+            f"Loop gaps are not supported for the {codec or 'unknown'} video codec.",
+        )
+
+    audio = metadata.get("audio") or {}
+    if audio.get("has_audio") and not _audio_encoder(audio.get("codec")):
+        raise LocalVideoError(
+            "unsupported_audio_codec",
+            "Loop gaps are not supported for this audio codec.",
+        )
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    video = metadata["video"]
+    timeout = 180 if int(video["width"]) * int(video["height"]) > 1920 * 1080 else 90
+    last_error: Any = None
+
+    for encoder in candidates:
+        try:
+            command = _build_gap_command(ffmpeg, metadata, destination, encoder)
+            completed = sp.run(command, capture_output=True, timeout=timeout)
+        except (OSError, sp.TimeoutExpired) as error:
+            last_error = error
+            destination.unlink(missing_ok=True)
+            continue
+
+        if completed.returncode != 0:
+            last_error = completed.stderr
+            destination.unlink(missing_ok=True)
+            continue
+
+        if _verify_gap_media(ffmpeg, destination, metadata):
+            return destination
+
+        last_error = "gap verification failed"
+        destination.unlink(missing_ok=True)
+
+    logger.error("Unable to generate local video loop gap: %s", last_error)
+    raise LocalVideoError(
+        "gap_generation_failed",
+        "The 5 second loop gap could not be generated for this video.",
+    )
+
+
+def prepare_local_video_loop(
+    ffmpeg: FfmpegConfig,
+    camera: str,
+    source_path: Path,
+    metadata: dict,
+) -> Path:
+    _validate_loop_camera(camera)
+
+    try:
+        LOCAL_VIDEO_LOOP_ROOT.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        raise LocalVideoError(
+            "gap_generation_failed",
+            "The loop gap directory could not be created.",
+        ) from error
+
+    final_dir = _loop_dir(camera)
+    try:
+        temp_dir = Path(
+            tempfile.mkdtemp(
+                prefix=f".{camera}-",
+                dir=str(LOCAL_VIDEO_LOOP_ROOT),
+            )
+        )
+    except OSError as error:
+        raise LocalVideoError(
+            "gap_generation_failed",
+            "The loop gap directory could not be created.",
+        ) from error
+
+    try:
+        codec = (metadata.get("video") or {}).get("codec") or ""
+        suffix, _ = _gap_container(codec)
+        gap_path = temp_dir / f"gap{suffix}"
+        generate_gap_media(ffmpeg, metadata, gap_path)
+
+        final_gap = final_dir / gap_path.name
+        playlist_path = temp_dir / "loop.ffconcat"
+        source_duration = (metadata.get("container") or {}).get("duration") or (
+            metadata.get("video") or {}
+        ).get("duration")
+        repetitions = local_video_loop.calculate_loop_repetitions(source_duration)
+        _write_loop_playlist(playlist_path, source_path, final_gap, repetitions)
+
+        if final_dir.is_symlink():
+            final_dir.unlink()
+        elif final_dir.exists():
+            shutil.rmtree(final_dir)
+
+        os.replace(temp_dir, final_dir)
+        return final_dir / "loop.ffconcat"
+    except Exception:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        raise
+
+
+def cleanup_local_video_loop(camera: str) -> None:
+    try:
+        _validate_loop_camera(camera)
+    except LocalVideoError:
+        return
+
+    target = _loop_dir(camera)
+
+    if target.is_symlink():
+        target.unlink(missing_ok=True)
+    elif target.exists():
+        shutil.rmtree(target, ignore_errors=True)
+
+
+def cleanup_local_video_loop_path(input_path: str | Path) -> bool:
+    try:
+        raw_path = Path(input_path)
+    except (TypeError, ValueError):
+        return False
+
+    candidate = raw_path.parent if raw_path.name == "loop.ffconcat" else raw_path
+
+    try:
+        loop_root = LOCAL_VIDEO_LOOP_ROOT.resolve()
+        candidate_parent = candidate.parent.resolve()
+    except (OSError, RuntimeError):
+        return False
+
+    if candidate_parent != loop_root:
+        return False
+
+    if candidate.is_symlink():
+        candidate.unlink(missing_ok=True)
+    elif candidate.is_dir():
+        shutil.rmtree(candidate, ignore_errors=True)
+    elif candidate.exists():
+        candidate.unlink(missing_ok=True)
+
+    return True
+
+
 def build_camera_config(
     name: str,
     path: Path,
@@ -288,7 +705,7 @@ def build_camera_config(
             "inputs": [
                 {
                     "path": str(path),
-                    "input_args": "-stream_loop -1 -re",
+                    "input_args": LOCAL_VIDEO_LOOP_INPUT_ARGS,
                     "roles": ["detect", "record"],
                 }
             ]
@@ -356,6 +773,11 @@ def probe_local_video(ffmpeg: FfmpegConfig, path: Path) -> dict:
     container = payload.get("format") or {}
     duration = _as_float(container.get("duration")) or _as_float(video.get("duration"))
 
+    audio = next(
+        (stream for stream in streams if stream.get("codec_type") == "audio"),
+        None,
+    )
+
     return {
         "video": {
             "codec": video.get("codec_name") or video.get("codec_long_name") or "",
@@ -366,6 +788,13 @@ def probe_local_video(ffmpeg: FfmpegConfig, path: Path) -> dict:
             ),
             "duration": duration,
             "pixel_format": video.get("pix_fmt"),
+        },
+        "audio": {
+            "has_audio": audio is not None,
+            "codec": audio.get("codec_name") if audio else None,
+            "sample_rate": _as_int(audio.get("sample_rate")) if audio else None,
+            "channel_layout": audio.get("channel_layout") if audio else None,
+            "channels": _as_int(audio.get("channels")) if audio else None,
         },
         "container": {
             "format": container.get("format_name") or "",
@@ -437,6 +866,9 @@ def _validate_camera_name(name: str) -> str:
     ),
 )
 def create_local_video_camera(request: Request, body: LocalVideoCameraBody):
+    playlist_path: Path | None = None
+    cleanup_camera: str | None = None
+
     try:
         name = _validate_camera_name(body.name)
 
@@ -449,13 +881,22 @@ def create_local_video_camera(request: Request, body: LocalVideoCameraBody):
 
         path = validate_local_video_path(body.path)
         metadata = probe_local_video(request.app.frigate_config.ffmpeg, path)
-        config_data = build_camera_config(
+        playlist_path = prepare_local_video_loop(
+            request.app.frigate_config.ffmpeg,
             name,
             path,
+            metadata,
+        )
+        cleanup_camera = name
+        config_data = build_camera_config(
+            name,
+            playlist_path,
             metadata,
             friendly_name=body.friendly_name.strip() if body.friendly_name else None,
         )
     except LocalVideoError as error:
+        if cleanup_camera:
+            cleanup_local_video_loop(cleanup_camera)
         return local_video_error_response(error)
 
     config_body = AppConfigSetBody(
@@ -468,6 +909,8 @@ def create_local_video_camera(request: Request, body: LocalVideoCameraBody):
         response = apply_config_set(request, config_body)
     except Exception:
         logger.exception("Failed to save local video camera config")
+        if cleanup_camera:
+            cleanup_local_video_loop(cleanup_camera)
         return JSONResponse(
             status_code=500,
             content={
@@ -478,12 +921,16 @@ def create_local_video_camera(request: Request, body: LocalVideoCameraBody):
         )
 
     if response.status_code != 200:
+        if cleanup_camera:
+            cleanup_local_video_loop(cleanup_camera)
         return response
 
     payload: dict[str, Any] = {
         "success": True,
         "name": name,
         "path": str(path),
+        "playlist": str(playlist_path),
+        "loop_gap_seconds": LOCAL_VIDEO_GAP_SECONDS,
         "restart_required": True,
         "message": "Camera created. Restart Frigate to apply all changes.",
     }

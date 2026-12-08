@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 from functools import cache
+from pathlib import Path
 from typing import Any
 
 from ruamel.yaml import YAML
@@ -22,6 +23,7 @@ from frigate.const import (
     INCLUDED_FFMPEG_VERSIONS,
     REDACTED_CREDENTIAL_SENTINEL,
 )
+from frigate.util import local_video_loop
 from frigate.util.builtin import deep_merge
 from frigate.util.services import get_video_properties
 
@@ -248,6 +250,87 @@ def _write_config(config_file: str, yaml: YAML, config: dict[str, Any]) -> None:
         os.remove(tmp_file)
 
 
+def _local_video_loop_targets(
+    config: dict[str, Any],
+) -> list[tuple[str, dict[str, Any], str]]:
+    """Return managed local video inputs that still use stream looping."""
+    targets: list[tuple[str, dict[str, Any], str]] = []
+    loop_root = Path(CONFIG_DIR) / ".local_video_loop"
+    cameras = config.get("cameras")
+
+    if not isinstance(cameras, dict):
+        return targets
+
+    for camera_name, camera_config in cameras.items():
+        if not isinstance(camera_name, str) or not isinstance(camera_config, dict):
+            continue
+
+        ffmpeg = camera_config.get("ffmpeg")
+
+        if not isinstance(ffmpeg, dict):
+            continue
+
+        inputs = ffmpeg.get("inputs")
+
+        if not isinstance(inputs, list):
+            continue
+
+        for input_config in inputs:
+            if not isinstance(input_config, dict):
+                continue
+
+            path = input_config.get("path")
+            input_args = input_config.get("input_args")
+
+            if not isinstance(path, str) or not isinstance(input_args, str):
+                continue
+
+            if local_video_loop.managed_loop_camera(path, loop_root) != camera_name:
+                continue
+
+            if not local_video_loop.has_stream_loop_arg(input_args):
+                continue
+
+            targets.append((camera_name, input_config, path))
+
+    return targets
+
+
+def needs_local_video_migration(config: dict[str, Any]) -> bool:
+    """Return whether any managed local video input still uses stream looping."""
+    return bool(_local_video_loop_targets(config))
+
+
+def migrate_local_video_cameras(config: dict[str, Any]) -> bool:
+    """Remove stream looping from managed local video cameras.
+
+    Returns True when the configuration was modified.
+    """
+    targets = _local_video_loop_targets(config)
+
+    if not targets:
+        return False
+
+    for camera_name, input_config, path in targets:
+        if local_video_loop.expand_standard_playlist(
+            Path(path),
+            local_video_loop.LOCAL_VIDEO_LOOP_MIGRATION_REPETITIONS,
+        ):
+            logger.info("Expanded local video loop playlist for %s", camera_name)
+        else:
+            logger.warning(
+                "Could not expand local video loop playlist for %s, "
+                "keeping the existing playlist",
+                camera_name,
+            )
+
+        input_config["input_args"] = local_video_loop.remove_stream_loop_arg(
+            input_config["input_args"]
+        )
+
+    return True
+
+
 def migrate_frigate_config(config_file: str):
     """handle migrating the frigate config."""
     logger.info("Checking if frigate config needs migration...")
@@ -280,10 +363,13 @@ def migrate_frigate_config(config_file: str):
         for device in (model.get("devices") or [])
     )
 
+    needs_local_video = needs_local_video_migration(config)
+
     if (
         previous_version == CURRENT_CONFIG_VERSION
         and not needs_models
         and not needs_detector_rename
+        and not needs_local_video
     ):
         logger.info("frigate config does not need migration...")
         return
@@ -354,6 +440,11 @@ def migrate_frigate_config(config_file: str):
         logger.info("Migrating renamed frigate detectors...")
         new_config = rename_hailo_detector(new_config)
         _write_config(config_file, yaml, new_config)
+
+    if needs_local_video:
+        logger.info("Migrating local video loop playlists...")
+        if migrate_local_video_cameras(new_config):
+            _write_config(config_file, yaml, new_config)
 
     logger.info("Finished frigate config migration...")
 

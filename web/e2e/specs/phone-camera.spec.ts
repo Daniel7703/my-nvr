@@ -34,13 +34,17 @@ function pairingResponse(code = "123456") {
   };
 }
 
-async function openPhoneCameraDialog(page: Page) {
+async function openPhoneCameraWizard(page: Page) {
   await page.goto("/settings?page=cameraManagement");
   await expect(
     page.getByRole("heading", { name: /Manage Cameras/i }),
   ).toBeVisible();
-  await page.getByRole("button", { name: /Add Phone Camera/i }).click();
-  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.getByRole("button", { name: /Add New Camera/i }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("radio", { name: /Phone camera/i }).click();
+  await expect(dialog.getByTestId("phone-camera-picker")).toBeVisible();
+  return dialog;
 }
 
 async function installLoopbackAnswerer(page: Page) {
@@ -109,20 +113,35 @@ async function installStoredCredential(page: Page) {
 }
 
 test.describe("Phone camera settings @medium @mobile", () => {
-  test("opens the phone camera wizard from camera management", async ({
+  test("opens the phone camera source from the camera wizard", async ({
     frigateApp,
   }) => {
-    await openPhoneCameraDialog(frigateApp.page);
+    const page = frigateApp.page;
+    await page.route(/\/api\/phone_camera$/, (route) =>
+      route.fulfill({ json: { cameras: [] } }),
+    );
 
-    const dialog = frigateApp.page.getByRole("dialog");
     await expect(
-      dialog.getByRole("heading", { name: /^Phone Camera$/i }),
-    ).toBeVisible();
-    await expect(dialog.getByText(/Important limitations/i)).toBeVisible();
+      page.getByRole("button", { name: /Add Phone Camera/i }),
+    ).toHaveCount(0);
+
+    const dialog = await openPhoneCameraWizard(page);
+
     await expect(
-      dialog.getByText(/Keep the phone browser in the foreground/i),
-    ).toBeVisible();
-    await expect(dialog.getByText(/port 8555 over TCP and UDP/i)).toBeVisible();
+      dialog.getByRole("radio", { name: /Phone camera/i }),
+    ).toBeChecked();
+    await expect(dialog.getByTestId("phone-camera-picker")).toContainText(
+      /Important limitations/i,
+    );
+    await expect(dialog.getByTestId("phone-camera-picker")).toContainText(
+      /Keep the phone browser in the foreground/i,
+    );
+    await expect(dialog.getByTestId("phone-camera-picker")).toContainText(
+      /port 8555 over TCP and UDP/i,
+    );
+    await expect(dialog.getByTestId("phone-camera-empty")).toContainText(
+      /No phone cameras configured/i,
+    );
   });
 
   test("creates a camera and shows a copyable pairing code and link", async ({
@@ -149,13 +168,16 @@ test.describe("Phone camera settings @medium @mobile", () => {
       return route.fallback();
     });
 
-    await openPhoneCameraDialog(page);
-    const dialog = page.getByRole("dialog");
+    const dialog = await openPhoneCameraWizard(page);
+    await dialog.getByPlaceholder(/front_door/i).fill("phone");
+    await dialog.getByRole("button", { name: /^Continue$/i }).click();
 
-    await dialog.getByRole("button", { name: /Add Phone Camera/i }).click();
-    await dialog.getByLabel(/Camera name/i).fill("phone");
+    await expect(dialog.getByTestId("phone-camera-summary")).toContainText(
+      "phone",
+    );
     await dialog.getByRole("button", { name: /^Create$/i }).click();
 
+    await expect(dialog.getByTestId("phone-pairing-view")).toBeVisible();
     await expect(
       dialog.getByRole("heading", { name: /Pair your phone/i }),
     ).toBeVisible();
@@ -166,7 +188,7 @@ test.describe("Phone camera settings @medium @mobile", () => {
     expect(created).toEqual([{ name: "phone" }]);
   });
 
-  test("shows a name conflict without leaving the create form", async ({
+  test("shows a name conflict without leaving the wizard", async ({
     frigateApp,
   }) => {
     const page = frigateApp.page;
@@ -191,21 +213,21 @@ test.describe("Phone camera settings @medium @mobile", () => {
       return route.fallback();
     });
 
-    await openPhoneCameraDialog(page);
-    const dialog = page.getByRole("dialog");
-
-    await dialog.getByRole("button", { name: /Add Phone Camera/i }).click();
-    await dialog.getByLabel(/Camera name/i).fill("phone");
+    const dialog = await openPhoneCameraWizard(page);
+    await dialog.getByPlaceholder(/front_door/i).fill("phone");
+    await dialog.getByRole("button", { name: /^Continue$/i }).click();
     await dialog.getByRole("button", { name: /^Create$/i }).click();
 
     await expect(
       page.getByText(/Unable to create phone camera/i),
     ).toBeVisible();
     await expect(page.getByText(/Camera already exists/i)).toBeVisible();
-    await expect(dialog.getByLabel(/Camera name/i)).toHaveValue("phone");
+    await expect(dialog.getByTestId("phone-camera-summary")).toContainText(
+      "phone",
+    );
   });
 
-  test("re-pairs and revokes a camera from the detail view", async ({
+  test("re-pairs and revokes a camera from the wizard", async ({
     frigateApp,
   }) => {
     const page = frigateApp.page;
@@ -240,10 +262,11 @@ test.describe("Phone camera settings @medium @mobile", () => {
       return route.fallback();
     });
 
-    await openPhoneCameraDialog(page);
-    const dialog = page.getByRole("dialog");
-
-    await dialog.getByRole("button", { name: /^Manage$/i }).click();
+    const dialog = await openPhoneCameraWizard(page);
+    await dialog
+      .getByTestId("phone-camera-item-phone")
+      .getByRole("button", { name: /^Manage$/i })
+      .click();
     await expect(dialog.getByText(/^Online$/i)).toBeVisible();
     await expect(dialog.getByText(/Credential version/i)).toBeVisible();
 
@@ -290,10 +313,11 @@ test.describe("Phone camera settings @medium @mobile", () => {
       return route.fallback();
     });
 
-    await openPhoneCameraDialog(page);
-    const dialog = page.getByRole("dialog");
-
-    await dialog.getByRole("button", { name: /^Manage$/i }).click();
+    const dialog = await openPhoneCameraWizard(page);
+    await dialog
+      .getByTestId("phone-camera-item-phone")
+      .getByRole("button", { name: /^Manage$/i })
+      .click();
     await dialog
       .getByRole("button", { name: /^Delete phone camera$/i })
       .click();
@@ -306,9 +330,9 @@ test.describe("Phone camera settings @medium @mobile", () => {
       .click();
 
     await expect(page.getByText(/Phone camera deleted/i)).toBeVisible();
-    await expect(
-      dialog.getByText(/No phone cameras configured/i),
-    ).toBeVisible();
+    await expect(dialog.getByTestId("phone-camera-empty")).toContainText(
+      /No phone cameras configured/i,
+    );
     expect(deleted).toBe(true);
   });
 
@@ -316,6 +340,9 @@ test.describe("Phone camera settings @medium @mobile", () => {
     frigateApp,
   }) => {
     const page = frigateApp.page;
+    await page.route(/\/api\/phone_camera$/, (route) =>
+      route.fulfill({ json: { cameras: [] } }),
+    );
     await page.addInitScript(() => {
       localStorage.setItem("frigate-ui-language", "zh-CN");
     });
@@ -324,19 +351,32 @@ test.describe("Phone camera settings @medium @mobile", () => {
     await expect(
       page.getByRole("heading", { name: "管理摄像头" }),
     ).toBeVisible();
-    await page.getByRole("button", { name: "添加手机摄像头" }).click();
+    await expect(
+      page.getByRole("button", { name: "添加手机摄像头" }),
+    ).toHaveCount(0);
+    await page.getByRole("button", { name: "添加新摄像头" }).click();
 
     const dialog = page.getByRole("dialog");
-    await expect(dialog.getByText("重要限制")).toBeVisible();
-    await expect(
-      dialog.getByText("推流期间保持手机浏览器在前台并让屏幕常亮。", {
-        exact: true,
-      }),
-    ).toBeVisible();
-    await expect(dialog.getByText(/不支持后台和 7x24/)).toBeVisible();
-    await expect(dialog.getByText(/HTTPS/)).toBeVisible();
-    await expect(dialog.getByText(/8555/)).toBeVisible();
-    await expect(dialog.getByText(/H\.264/)).toBeVisible();
+    await dialog.getByRole("radio", { name: "手机摄像头" }).click();
+    await expect(dialog.getByTestId("phone-camera-picker")).toBeVisible();
+    await expect(dialog.getByTestId("phone-camera-picker")).toContainText(
+      "重要限制",
+    );
+    await expect(dialog.getByTestId("phone-camera-picker")).toContainText(
+      "推流期间保持手机浏览器在前台并让屏幕常亮。",
+    );
+    await expect(dialog.getByTestId("phone-camera-picker")).toContainText(
+      /不支持后台和 7x24/,
+    );
+    await expect(dialog.getByTestId("phone-camera-picker")).toContainText(
+      /HTTPS/,
+    );
+    await expect(dialog.getByTestId("phone-camera-picker")).toContainText(
+      /8555/,
+    );
+    await expect(dialog.getByTestId("phone-camera-picker")).toContainText(
+      /H\.264/,
+    );
   });
 });
 

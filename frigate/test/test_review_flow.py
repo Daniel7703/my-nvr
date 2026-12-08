@@ -73,6 +73,8 @@ class ReviewFlowTestCase(unittest.TestCase):
         maintainer.review_publisher = MagicMock()
         maintainer.fast_triage_subscriber = MagicMock()
         maintainer.fast_triage_subscriber.check_for_update.return_value = None
+        maintainer.reset_subscriber = MagicMock()
+        maintainer.reset_subscriber.check_for_update.return_value = None
         maintainer.config_subscriber = MagicMock()
         maintainer.config_subscriber.check_for_updates.return_value = {}
         maintainer.detection_subscriber = MagicMock()
@@ -198,6 +200,41 @@ class TestReviewSeverity(ReviewFlowTestCase):
         self.feed((1, []), (2, []))
 
         self.assert_no_review()
+
+
+class TestMissingFrame(ReviewFlowTestCase):
+    def test_missing_frame_does_not_leave_active_segment(self) -> None:
+        self.maintainer.frame_manager.get.side_effect = lambda *args: None
+
+        self.feed((1, [self.tracked("p1", "person", 1)]))
+
+        self.assert_no_review()
+
+    def test_file_not_found_does_not_leave_active_segment(self) -> None:
+        self.maintainer.frame_manager.get.side_effect = FileNotFoundError
+
+        self.feed((1, [self.tracked("p1", "person", 1)]))
+
+        self.assert_no_review()
+
+    def test_segment_starts_after_a_missing_frame(self) -> None:
+        calls = []
+
+        def get_frame(name: str, shape: tuple[int, ...], _time: float = 0):
+            calls.append(name)
+            if len(calls) == 1:
+                return None
+            return np.zeros(shape, np.uint8)
+
+        self.maintainer.frame_manager.get.side_effect = get_frame
+
+        self.feed(
+            (1, [self.tracked("p1", "person", 1)]),
+            (2, [self.tracked("p1", "person", 2)]),
+        )
+
+        self.assertEqual(self.review_summary(), [("new", "alert")])
+        self.assertIsNotNone(self.maintainer.active_review_segments[CAMERA])
 
 
 class TestIgnoredObjects(ReviewFlowTestCase):

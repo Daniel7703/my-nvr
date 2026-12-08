@@ -76,6 +76,11 @@
   "normalActivity": "Normal",
   "needsReview": "Needs review",
   "securityConcern": "Security concern",
+  "riskLevel": {
+    "none": "None",
+    "suspicious": "Suspicious",
+    "serious": "Serious"
+  },
   "motionSearch": {
     "menuItem": "Motion Search",
     "openMenu": "Camera options"

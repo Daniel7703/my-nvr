@@ -39,6 +39,7 @@ import { OnvifProfileWidget } from "./widgets/OnvifProfileWidget";
 import { PTZPresetsWidget } from "./widgets/PTZPresetsWidget";
 import { DefaultRoleWidget } from "./widgets/DefaultRoleWidget";
 import { ActivityPromptTextareaWidget } from "./widgets/ActivityPromptTextareaWidget";
+import { FastTriagePromptWidget } from "./widgets/FastTriagePromptWidget";
 
 import { FieldTemplate } from "./templates/FieldTemplate";
 import { ObjectFieldTemplate } from "./templates/ObjectFieldTemplate";
@@ -104,6 +105,7 @@ export const frigateTheme: FrigateTheme = {
     ptzPresets: PTZPresetsWidget,
     defaultRole: DefaultRoleWidget,
     activityPromptTextarea: ActivityPromptTextareaWidget,
+    fastTriagePromptTextarea: FastTriagePromptWidget,
   },
   templates: {
     FieldTemplate: FieldTemplate as React.ComponentType<FieldTemplateProps>,

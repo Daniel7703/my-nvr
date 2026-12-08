@@ -563,7 +563,7 @@ function ReviewGroup({
                       }
                     }}
                   >
-                    <FastTriageChip review={review} />
+                    <FastTriageChip review={review} showTitle />
                   </FastTriageDialog>
                 </div>
               )}

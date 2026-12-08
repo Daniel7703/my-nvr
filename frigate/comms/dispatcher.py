@@ -7,7 +7,7 @@ import logging
 from collections.abc import Callable, Iterable
 from typing import Any, cast
 
-from peewee import IntegrityError
+from peewee import IntegrityError, chunked
 
 from frigate.camera import PTZMetrics
 from frigate.camera.activity_manager import AudioActivityManager, CameraActivityManager
@@ -29,6 +29,7 @@ from frigate.config.config import RuntimeFilterConfig, RuntimeMotionConfig
 from frigate.config.profile_manager import ProfileManager
 from frigate.const import (
     CLEAR_ONGOING_REVIEW_SEGMENTS,
+    DELETE_REVIEW_SEGMENTS,
     EXPIRE_AUDIO_ACTIVITY,
     INSERT_MANY_RECORDINGS,
     INSERT_PREVIEW,
@@ -47,7 +48,13 @@ from frigate.const import (
     UPDATE_REVIEW_FAST_TRIAGE,
     UPSERT_REVIEW_SEGMENT,
 )
-from frigate.models import Event, Previews, Recordings, ReviewSegment
+from frigate.models import (
+    Event,
+    Previews,
+    Recordings,
+    ReviewSegment,
+    UserReviewStatus,
+)
 from frigate.notices.registry import NoticeRegistry
 from frigate.ptz.onvif import OnvifCommandEnum, OnvifController
 from frigate.types import ModelStatusTypesEnum, TrackedObjectUpdateTypesEnum
@@ -314,6 +321,20 @@ class Dispatcher:
                 ReviewSegment.end_time.is_null(True)
             ).execute()
 
+        def handle_delete_review_segments() -> None:
+            review_ids = (
+                payload.get("review_ids") if isinstance(payload, dict) else None
+            )
+
+            if not review_ids:
+                return
+
+            for batch in chunked(review_ids, 100):
+                UserReviewStatus.delete().where(
+                    UserReviewStatus.review_segment << batch
+                ).execute()
+                ReviewSegment.delete().where(ReviewSegment.id << batch).execute()
+
         def handle_update_camera_activity() -> None:
             self.camera_activity.update_activity(payload)
 
@@ -480,6 +501,7 @@ class Dispatcher:
             REQUEST_REGION_GRID: handle_request_region_grid,
             INSERT_PREVIEW: handle_insert_preview,
             UPSERT_REVIEW_SEGMENT: handle_upsert_review_segment,
+            DELETE_REVIEW_SEGMENTS: handle_delete_review_segments,
             CLEAR_ONGOING_REVIEW_SEGMENTS: handle_clear_ongoing_review_segments,
             UPDATE_CAMERA_ACTIVITY: handle_update_camera_activity,
             UPDATE_AUDIO_ACTIVITY: handle_update_audio_activity,

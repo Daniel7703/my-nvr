@@ -407,7 +407,11 @@ export default function Events() {
   );
 
   useEffect(() => {
-    if (reviewUpdate?.type === "end" && reviews) {
+    if (!reviewUpdate || !reviews) {
+      return;
+    }
+
+    if (reviewUpdate.type === "end") {
       updateSegments(
         (data) => {
           if (!data) return data;
@@ -420,6 +424,32 @@ export default function Events() {
       setEndedReviews((prev) =>
         new Map(prev).set(reviewUpdate.after.id, reviewUpdate.after),
       );
+      return;
+    }
+
+    if (reviewUpdate.type === "new") {
+      // A new segment starts after the current "before" cursor was captured.
+      // Advance the cursor so the revalidation includes it instead of fetching
+      // the old range without the new alert.
+      setBeforeTs(Date.now() / 1000);
+      updateSegments();
+      return;
+    }
+
+    if (reviewUpdate.type === "update") {
+      // Severity and detection data change while a segment is active. Replace
+      // the cached item so a detection that becomes an alert moves to the
+      // alert tab immediately.
+      updateSegments(
+        (data) => {
+          if (!data) return data;
+          return data.map((seg) =>
+            seg.id === reviewUpdate.after.id ? reviewUpdate.after : seg,
+          );
+        },
+        { revalidate: false, populateCache: true },
+      );
+      return;
     }
     // reviews is intentionally excluded - only used to guard against
     // updating the SWR cache before data has loaded
@@ -448,9 +478,7 @@ export default function Events() {
     } else {
       return current;
     }
-    // only refresh when severity or filter changes
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [severity, reviewFilter, showReviewed, reviewItems?.all.length]);
+  }, [severity, reviewFilter, showReviewed, reviewItems]);
 
   // overlay end_time updates onto currentItems without re-running
   // the has_been_reviewed filter, so hover-reviewed items stay visible
@@ -528,45 +556,42 @@ export default function Events() {
       currentItems: ReviewSegment[],
       itemsToMarkReviewed: ReviewSegment[] | undefined = undefined,
     ) => {
-      if (currentItems.length == 0) {
+      const candidates = itemsToMarkReviewed ?? currentItems;
+      const reviewList = Array.from(
+        new Set(
+          candidates
+            .filter((seg) => seg.end_time && !seg.has_been_reviewed)
+            .map((seg) => seg.id),
+        ),
+      );
+
+      if (reviewList.length == 0) {
         return;
       }
 
-      const severity = currentItems[0].severity;
+      await axios.post(`reviews/viewed`, {
+        ids: reviewList,
+        reviewed: true,
+      });
+
+      const reviewedIds = new Set(reviewList);
       updateSegments(
         (data: ReviewSegment[] | undefined) => {
           if (!data) {
             return data;
           }
 
-          const newData = [...data];
-
-          newData.forEach((seg) => {
-            if (seg.end_time && seg.severity == severity) {
-              seg.has_been_reviewed = true;
-            }
-          });
-
-          return newData;
+          return data.map((seg) =>
+            reviewedIds.has(seg.id) ? { ...seg, has_been_reviewed: true } : seg,
+          );
         },
         { revalidate: false, populateCache: true },
       );
 
-      const reviewList =
-        itemsToMarkReviewed?.map((seg) => seg.id) ||
-        currentItems?.filter((seg) => seg.end_time)?.map((seg) => seg.id) ||
-        [];
+      reloadData();
 
-      if (reviewList.length > 0) {
-        await axios.post(`reviews/viewed`, {
-          ids: reviewList,
-          reviewed: true,
-        });
-        reloadData();
-
-        if (reviewSearchParams["after"] != undefined) {
-          updateSegments();
-        }
+      if (reviewSearchParams["after"] != undefined) {
+        updateSegments();
       }
     },
     [reloadData, updateSegments, reviewSearchParams],

@@ -314,3 +314,130 @@ test.describe("Review select all @high @mobile", () => {
     );
   });
 });
+
+test.describe("Review bulk marking @high", () => {
+  const now = Date.now() / 1000;
+  const activeReview = {
+    id: "bulk-active-alert",
+    camera: "front_door",
+    start_time: now - 60,
+    end_time: null,
+    has_been_reviewed: false,
+    severity: "alert",
+    thumb_path: "/clips/front_door/bulk-active-alert-thumb.jpg",
+    data: {
+      audio: [],
+      detections: ["person-active"],
+      objects: ["person"],
+      sub_labels: [],
+      significant_motion_areas: [],
+      zones: ["front_yard"],
+    },
+  };
+  const endedReviews = Array.from({ length: 2 }, (_, i) => ({
+    ...activeReview,
+    id: `bulk-ended-alert-${i}`,
+    start_time: now - 600 - i * 300,
+    end_time: now - 580 - i * 300,
+    thumb_path: `/clips/front_door/bulk-ended-alert-${i}-thumb.jpg`,
+    data: {
+      ...activeReview.data,
+      detections: [`person-ended-${i}`],
+    },
+  }));
+
+  let currentReviews: Array<typeof activeReview>;
+  let reviewedIds: Set<string>;
+
+  test.beforeEach(async ({ frigateApp }) => {
+    currentReviews = [];
+    reviewedIds = new Set();
+
+    await frigateApp.page.route(/\/api\/review\/summary/, (route) =>
+      route.fulfill({
+        json: {
+          last24Hours: {
+            reviewed_alert: reviewedIds.size,
+            reviewed_detection: 0,
+            total_alert: currentReviews.length,
+            total_detection: 0,
+          },
+        },
+      }),
+    );
+    await frigateApp.page.route(/\/api\/review(\?|$)/, (route) =>
+      route.fulfill({
+        json: currentReviews.map((review) =>
+          reviewedIds.has(review.id)
+            ? { ...review, has_been_reviewed: true }
+            : review,
+        ),
+      }),
+    );
+    await frigateApp.page.route("**/api/reviews/viewed", async (route) => {
+      const body = route.request().postDataJSON() as { ids: string[] };
+      body.ids.forEach((id) => reviewedIds.add(id));
+      await route.fulfill({ json: { success: true } });
+    });
+  });
+
+  test("bulk mark only includes ended reviews", async ({ frigateApp }) => {
+    currentReviews = [activeReview, ...endedReviews];
+
+    await frigateApp.goto("/review");
+    const review = new ReviewPage(frigateApp.page, !frigateApp.isMobile);
+    await expect(review.reviewItems).toHaveCount(3, { timeout: 10_000 });
+
+    const requestPromise = frigateApp.page.waitForRequest(
+      (request) =>
+        request.method() === "POST" &&
+        request.url().includes("/api/reviews/viewed"),
+    );
+    await frigateApp.page
+      .getByRole("button", { name: "Mark these items as reviewed" })
+      .click();
+    const request = await requestPromise;
+    const body = request.postDataJSON() as { ids: string[] };
+
+    expect(body.ids.sort()).toEqual(
+      endedReviews.map((review) => review.id).sort(),
+    );
+    expect(body.ids).not.toContain(activeReview.id);
+    await expect(review.reviewItems).toHaveCount(1, { timeout: 10_000 });
+  });
+
+  test("active review bulk shortcut sends no request", async ({
+    frigateApp,
+  }) => {
+    test.skip(frigateApp.isMobile, "Ctrl selection is desktop-only");
+    currentReviews = [activeReview];
+
+    const viewedRequests: string[] = [];
+    frigateApp.page.on("request", (request) => {
+      if (
+        request.method() === "POST" &&
+        request.url().includes("/api/reviews/viewed")
+      ) {
+        viewedRequests.push(request.url());
+      }
+    });
+
+    await frigateApp.goto("/review");
+    const review = new ReviewPage(frigateApp.page, true);
+    const activeItem = review.reviewItems.first();
+    await expect(activeItem).toBeVisible({ timeout: 10_000 });
+
+    await activeItem.click({ modifiers: ["Meta"] });
+    await expect(frigateApp.page.getByText(/1.*selected/i)).toBeVisible({
+      timeout: 5_000,
+    });
+
+    await frigateApp.page.keyboard.press("r");
+    await expect(frigateApp.page.getByText(/1.*selected/i)).toBeHidden({
+      timeout: 5_000,
+    });
+
+    expect(viewedRequests).toHaveLength(0);
+    await expect(review.reviewItems).toHaveCount(1);
+  });
+});

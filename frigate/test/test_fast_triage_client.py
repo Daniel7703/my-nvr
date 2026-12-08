@@ -1,8 +1,10 @@
 """Tests for the fast behavior triage client entry point."""
 
 import json
+import os
+import tempfile
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from frigate.genai import GenAIClient
 
@@ -28,27 +30,22 @@ def _review_data() -> dict:
 def _valid_response() -> str:
     return json.dumps(
         {
-            "possible_fall": {
-                "detected": False,
-                "confidence": 0.1,
-                "evidence": "No fall visible.",
-            },
-            "possible_fight": {
-                "detected": True,
-                "confidence": 0.72,
-                "evidence": "Two people make repeated fast contact.",
-            },
-            "possible_climb": {
-                "detected": False,
-                "confidence": 0.05,
-                "evidence": "No fence interaction visible.",
-            },
-            "possible_fare_evasion": {
-                "detected": False,
-                "confidence": 0.05,
-                "evidence": "No fare gate visible.",
-            },
-            "summary": "Possible fight, needs human review.",
+            "title": "Two people fighting near the yard gate",
+            "behaviors": [
+                {
+                    "title": "Two people fighting near the yard gate",
+                    "confidence": 0.72,
+                    "evidence": "Two people make repeated fast contact.",
+                },
+                {
+                    "title": "Person climbing the yard fence",
+                    "confidence": 0.81,
+                    "evidence": "A person is halfway over the fence.",
+                },
+            ],
+            "summary": "A person should review the footage.",
+            "score": 0.72,
+            "risk_level": 2,
         }
     )
 
@@ -64,9 +61,33 @@ class TestFastBehaviorTriageClient(unittest.TestCase):
         )
 
         self.assertIsNotNone(result)
-        self.assertTrue(result.possible_fight.detected)
-        self.assertEqual(result.possible_fight.confidence, 0.72)
-        self.assertFalse(result.possible_fare_evasion.detected)
+        self.assertEqual(result.title, "Two people fighting near the yard gate")
+        self.assertEqual(len(result.behaviors), 2)
+        self.assertEqual(result.behaviors[0].confidence, 0.72)
+        self.assertEqual(result.behaviors[1].title, "Person climbing the yard fence")
+        self.assertEqual(result.summary, "A person should review the footage.")
+
+    def test_accepts_an_empty_behavior_list(self):
+        client = _FakeClient(
+            json.dumps(
+                {
+                    "title": "No dangerous behavior observed",
+                    "behaviors": [],
+                    "summary": "No dangerous behavior or phenomenon was observed.",
+                    "score": 0.0,
+                    "risk_level": 0,
+                }
+            )
+        )
+
+        result = client.generate_fast_behavior_triage(
+            _review_data(),
+            [b"a"],
+            [1796367001.0],
+        )
+
+        self.assertIsNotNone(result)
+        self.assertEqual(result.behaviors, [])
 
     def test_forwards_timeout_and_frame_times_to_prompt(self):
         client = _FakeClient(_valid_response())
@@ -83,6 +104,57 @@ class TestFastBehaviorTriageClient(unittest.TestCase):
         self.assertEqual(kwargs["timeout"], 3.5)
         self.assertIn("Chinese (Simplified)", args[0])
         self.assertIn("Frame 1: 1.0 seconds", args[0])
+
+    def test_forwards_a_custom_prompt_template(self):
+        client = _FakeClient(_valid_response())
+
+        client.generate_fast_behavior_triage(
+            _review_data(),
+            [b"a"],
+            [1796367001.0],
+            prompt_template="Custom prompt for $camera.",
+        )
+
+        args, _ = client.send.call_args
+        self.assertEqual(args[0], "Custom prompt for front.")
+
+    def test_custom_prompt_template_replaces_the_builtin_prompt(self):
+        client = _FakeClient(_valid_response())
+
+        client.generate_fast_behavior_triage(
+            _review_data(),
+            [b"a"],
+            [1796367001.0],
+            prompt_template="Custom prompt for $camera.",
+        )
+
+        args, _ = client.send.call_args
+        self.assertEqual(args[0], "Custom prompt for front.")
+
+    def test_debug_save_writes_the_effective_prompt(self):
+        client = _FakeClient(_valid_response())
+
+        with tempfile.TemporaryDirectory() as clips_dir:
+            with patch("frigate.genai.CLIPS_DIR", clips_dir):
+                client.generate_fast_behavior_triage(
+                    _review_data(),
+                    [b"a"],
+                    [1796367001.0],
+                    prompt_template="Custom prompt for $camera.",
+                    debug_save=True,
+                )
+
+            prompt_path = os.path.join(
+                clips_dir,
+                "genai-requests",
+                "fast-triage-review-id",
+                "prompt.txt",
+            )
+            with open(prompt_path) as f:
+                saved_prompt = f.read()
+
+        self.assertEqual(saved_prompt, "Custom prompt for front.")
+        self.assertNotIn("$camera", saved_prompt)
 
     def test_strips_markdown_code_fences(self):
         client = _FakeClient(f"```json\n{_valid_response()}\n```")
@@ -118,7 +190,7 @@ class TestFastBehaviorTriageClient(unittest.TestCase):
         )
 
     def test_schema_mismatch_returns_none(self):
-        client = _FakeClient(_valid_response().replace('"possible_fall"', '"fall"'))
+        client = _FakeClient(_valid_response().replace('"behaviors"', '"events"'))
 
         self.assertIsNone(
             client.generate_fast_behavior_triage(

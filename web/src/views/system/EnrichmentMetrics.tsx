@@ -78,7 +78,7 @@ export default function EnrichmentMetrics({
   }, [isActive]);
 
   const getThreshold = useCallback((key: string) => {
-    if (key.includes("description")) {
+    if (key.includes("description") || key.startsWith("fast_triage")) {
       return GenAIThreshold;
     }
 
@@ -122,15 +122,21 @@ export default function EnrichmentMetrics({
         const key = rawKey.replaceAll("_", " ");
         if (!(key in series)) {
           const classificationIndex = rawKey.indexOf("_classification_");
-          const seriesName =
-            classificationIndex === -1
-              ? t("enrichments.embeddings." + rawKey)
-              : t(
-                  `enrichments.embeddings.${rawKey.substring(classificationIndex + 1)}`,
-                  {
-                    name: rawKey.substring(0, classificationIndex),
-                  },
-                );
+          let seriesName: string;
+          if (classificationIndex === -1) {
+            if (rawKey.startsWith("fast_triage")) {
+              seriesName = t("enrichments.embeddings.fast_triage");
+            } else {
+              seriesName = t("enrichments.embeddings." + rawKey);
+            }
+          } else {
+            seriesName = t(
+              `enrichments.embeddings.${rawKey.substring(classificationIndex + 1)}`,
+              {
+                name: rawKey.substring(0, classificationIndex),
+              },
+            );
+          }
           series[key] = {
             rawKey,
             name: seriesName,
@@ -141,7 +147,11 @@ export default function EnrichmentMetrics({
 
         series[key].data.push({
           x: statsIdx + 1,
-          y: rawKey.includes("description_speed") ? stat / 1000 : stat,
+          y:
+            rawKey.includes("description_speed") ||
+            rawKey === "fast_triage_speed"
+              ? stat / 1000
+              : stat,
         });
       });
     });
@@ -180,7 +190,9 @@ export default function EnrichmentMetrics({
 
       let categoryName: string;
       // Get translated category name
-      if (categoryKey.endsWith("_classification")) {
+      if (categoryKey === "fast_triage") {
+        categoryName = t("enrichments.embeddings.fast_triage");
+      } else if (categoryKey.endsWith("_classification")) {
         const name = categoryKey.replace("_classification", "");
         categoryName = t("enrichments.embeddings.classification", { name });
       } else {
@@ -190,7 +202,10 @@ export default function EnrichmentMetrics({
       if (!(categoryKey in grouped)) {
         grouped[categoryKey] = {
           categoryName,
-          unit: categoryKey.includes("description") ? "s" : "ms",
+          unit:
+            categoryKey.includes("description") || categoryKey === "fast_triage"
+              ? "s"
+              : "ms",
           speedSeries: undefined,
           eventsSeries: undefined,
         };
@@ -203,7 +218,15 @@ export default function EnrichmentMetrics({
       }
     });
 
-    return Object.values(grouped);
+    // Fast Triage is a derived detector rather than an enrichment source, so
+    // keep its card last regardless of the order the stats payload uses.
+    return Object.entries(grouped)
+      .sort(([a], [b]) => {
+        if (a === "fast_triage") return 1;
+        if (b === "fast_triage") return -1;
+        return 0;
+      })
+      .map(([, group]) => group);
   }, [statsHistory, t, getThreshold]);
 
   return (

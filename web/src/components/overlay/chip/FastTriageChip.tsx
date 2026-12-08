@@ -1,29 +1,13 @@
+import { AnalysisField } from "@/components/overlay/AnalysisField";
 import { Dialog, DialogContent, DialogTrigger } from "@/components/ui/dialog";
 import { Drawer, DrawerContent, DrawerTrigger } from "@/components/ui/drawer";
 import { cn } from "@/lib/utils";
-import {
-  FastBehaviorFinding,
-  FastTriageStatus,
-  ReviewSegment,
-} from "@/types/review";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import { FastTriageStatus, ReviewSegment } from "@/types/review";
+import { normalizeFastTriageResult } from "@/utils/fastTriage";
+import React, { useEffect, useRef, useState } from "react";
 import { isDesktop } from "react-device-detect";
 import { useTranslation } from "react-i18next";
 import { LuShieldAlert } from "react-icons/lu";
-
-const BEHAVIORS: {
-  key:
-    | "possible_fall"
-    | "possible_fight"
-    | "possible_climb"
-    | "possible_fare_evasion";
-  labelKey: string;
-}[] = [
-  { key: "possible_fall", labelKey: "behavior.fall" },
-  { key: "possible_fight", labelKey: "behavior.fight" },
-  { key: "possible_climb", labelKey: "behavior.climb" },
-  { key: "possible_fare_evasion", labelKey: "behavior.fareEvasion" },
-];
 
 const REASON_KEYS: Record<string, string> = {
   no_descriptions_model: "reason.noDescriptionsModel",
@@ -42,6 +26,7 @@ function StatusBadge({ status }: { status: FastTriageStatus }) {
 
   return (
     <span
+      data-testid="fast-triage-status"
       className={cn(
         "rounded-full px-2 py-0.5 text-xs",
         status === "success"
@@ -56,20 +41,28 @@ function StatusBadge({ status }: { status: FastTriageStatus }) {
 
 type FastTriageChipProps = {
   review: ReviewSegment;
+  showTitle?: boolean;
 };
 
-export function FastTriageChip({ review }: FastTriageChipProps) {
+export function FastTriageChip({
+  review,
+  showTitle = false,
+}: FastTriageChipProps) {
   const { t } = useTranslation(["views/review"]);
-  const result = review.data.fast_triage;
 
-  if (!result) {
+  if (!review.data.fast_triage) {
     return null;
   }
 
+  const result = normalizeFastTriageResult(review.data.fast_triage);
+  const title =
+    result.title ?? (result.titleKey ? t(result.titleKey) : undefined);
   const label =
     result.status === "success"
       ? result.needs_review
-        ? t("chip.needsReview")
+        ? showTitle && title
+          ? title
+          : t("chip.needsReview")
         : t("chip.noBehavior")
       : t(statusLabelKey(result.status));
 
@@ -86,30 +79,65 @@ export function FastTriageChip({ review }: FastTriageChipProps) {
   );
 }
 
-type FastBehaviorRowProps = {
-  label: string;
-  finding?: FastBehaviorFinding;
+type FastTriageSummaryChipProps = {
+  review?: ReviewSegment;
 };
 
-function FastBehaviorRow({ label, finding }: FastBehaviorRowProps) {
+/**
+ * Fast triage title shown at the top of an alert video.
+ *
+ * The full GenAI summary title takes priority, so this chip renders only when
+ * that title is absent and fast triage found something that needs review.
+ */
+export function FastTriageSummaryChip({ review }: FastTriageSummaryChipProps) {
   const { t } = useTranslation(["views/review"]);
+  const normalized = review?.data.fast_triage
+    ? normalizeFastTriageResult(review.data.fast_triage)
+    : undefined;
+  const hasSummaryTitle = Boolean(review?.data.metadata?.title);
+
+  const title =
+    normalized?.title ??
+    (normalized?.titleKey ? t(normalized.titleKey) : undefined);
+
+  if (
+    !normalized ||
+    normalized.status !== "success" ||
+    !normalized.needs_review ||
+    !title ||
+    hasSummaryTitle
+  ) {
+    return null;
+  }
 
   return (
-    <div className="flex flex-col gap-1 rounded bg-secondary/40 p-2">
-      <div className="flex items-center justify-between gap-2">
-        <div className="text-sm font-medium">{label}</div>
-        <div className="text-xs text-muted-foreground">
-          {finding?.detected
-            ? t("behavior.detected")
-            : t("behavior.notDetected")}
-          {finding ? ` · ${Math.round(finding.confidence * 100)}%` : ""}
-        </div>
-      </div>
-      {finding?.evidence && (
-        <div className="text-xs text-muted-foreground">{finding.evidence}</div>
+    <div
+      data-testid="fast-triage-video-title"
+      className={cn(
+        "absolute left-1/2 top-8 z-30 flex max-w-[90vw] -translate-x-[50%] cursor-pointer select-none items-center gap-2 rounded-full p-2 text-sm transition-all duration-500",
+        isDesktop
+          ? "bg-card text-primary"
+          : "bg-secondary-foreground text-white",
       )}
+    >
+      <LuShieldAlert className="shrink-0" />
+      <span className="truncate">{title}</span>
     </div>
   );
+}
+
+function FastTriageRiskLevel({ riskLevel }: { riskLevel: number }) {
+  const { t } = useTranslation();
+
+  if (riskLevel === 2) {
+    return <>{t("riskLevel.serious", { ns: "views/events" })}</>;
+  }
+
+  if (riskLevel === 1) {
+    return <>{t("riskLevel.suspicious", { ns: "views/events" })}</>;
+  }
+
+  return <>{t("riskLevel.none", { ns: "views/events" })}</>;
 }
 
 type FastTriageDialogProps = {
@@ -123,9 +151,11 @@ export function FastTriageDialog({
   onOpen,
   children,
 }: FastTriageDialogProps) {
-  const { t } = useTranslation(["views/review"]);
+  const { t } = useTranslation(["views/review", "views/explore"]);
   const [open, setOpen] = useState(false);
-  const result = useMemo(() => review.data.fast_triage, [review]);
+  const result = review.data.fast_triage
+    ? normalizeFastTriageResult(review.data.fast_triage)
+    : undefined;
   const Overlay = isDesktop ? Dialog : Drawer;
   const Trigger = isDesktop ? DialogTrigger : DrawerTrigger;
   const Content = isDesktop ? DialogContent : DrawerContent;
@@ -137,11 +167,13 @@ export function FastTriageDialog({
     onOpenRef.current?.(open);
   }, [open]);
 
-  const reasonKey = result?.reason ? REASON_KEYS[result.reason] : undefined;
-
   if (!result) {
     return null;
   }
+
+  const reasonKey = result.reason ? REASON_KEYS[result.reason] : undefined;
+  const title =
+    result.title ?? (result.titleKey ? t(result.titleKey) : undefined);
 
   return (
     <Overlay open={open} onOpenChange={setOpen}>
@@ -157,52 +189,58 @@ export function FastTriageDialog({
             : "mx-4 rounded-lg px-4 pb-4 md:rounded-2xl",
         )}
       >
-        <div className="flex items-center justify-between gap-2">
-          <div className="text-base font-medium">{t("title")}</div>
-          <StatusBadge status={result.status} />
-        </div>
+        <div className="text-base font-medium">{t("title")}</div>
 
-        {result.status === "success" && result.behaviors ? (
+        {result.status === "success" ? (
           <>
-            <div
-              className={cn(
-                "rounded p-2 text-sm",
-                result.needs_review
-                  ? "bg-severity_alert/20 text-primary"
-                  : "bg-secondary text-muted-foreground",
-              )}
+            <AnalysisField
+              label={t("details.title.label", { ns: "views/explore" })}
+              testId="fast-triage-title"
             >
-              {result.needs_review ? t("possible") : t("noBehavior")}
-            </div>
-            {result.summary && (
-              <div className="text-sm text-muted-foreground">
-                {result.summary}
-              </div>
-            )}
-            <div className="flex flex-col gap-2">
-              {BEHAVIORS.map(({ key, labelKey }) => (
-                <FastBehaviorRow
-                  key={key}
-                  label={t(labelKey)}
-                  finding={result.behaviors?.[key]}
-                />
-              ))}
-            </div>
+              {title ?? t("noBehaviorTitle")}
+            </AnalysisField>
+            <AnalysisField
+              label={t("details.description.label", { ns: "views/explore" })}
+              testId="fast-triage-description"
+            >
+              {result.description ?? t("noBehavior")}
+            </AnalysisField>
+            <AnalysisField
+              label={t("details.score.label", { ns: "views/explore" })}
+              testId="fast-triage-score"
+            >
+              {Math.round(result.score * 100)}%
+            </AnalysisField>
+            <AnalysisField
+              label={t("concerns.label", { ns: "views/explore" })}
+              testId="fast-triage-risk-level"
+            >
+              <FastTriageRiskLevel riskLevel={result.risk_level} />
+            </AnalysisField>
           </>
         ) : (
-          <div className="flex flex-col gap-2 text-sm">
-            <div className="text-muted-foreground">
-              {t(`statusDescription.${result.status}`)}
-            </div>
-            {reasonKey && (
-              <div className="text-xs text-muted-foreground">
-                {t(reasonKey)}
+          <>
+            <AnalysisField label={t("dialog.status")}>
+              <StatusBadge status={result.status} />
+            </AnalysisField>
+            <AnalysisField
+              label={t("dialog.details")}
+              testId="fast-triage-details"
+            >
+              <div className="text-muted-foreground">
+                {t(`statusDescription.${result.status}`)}
               </div>
+            </AnalysisField>
+            {reasonKey && (
+              <AnalysisField label={t("dialog.reason")}>
+                <div className="text-xs text-muted-foreground">
+                  {t(reasonKey)}
+                </div>
+              </AnalysisField>
             )}
-          </div>
+          </>
         )}
 
-        <div className="text-xs text-muted-foreground">{t("scopeNote")}</div>
         <div className="text-xs text-muted-foreground">
           {t("metadata", { frames: result.frames })}
         </div>

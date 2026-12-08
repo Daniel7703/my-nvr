@@ -104,7 +104,7 @@ export type CandidateTestMap = Record<
   TestResult | { success: false; error: string }
 >;
 
-export type CameraSourceType = "network" | "local_video";
+export type CameraSourceType = "network" | "local_video" | "phone";
 
 export type LocalVideoFile = {
   name: string;
@@ -131,6 +131,13 @@ export type LocalVideoProbeResponse = {
     duration?: number;
     pixel_format?: string;
   };
+  audio?: {
+    has_audio: boolean;
+    codec?: string | null;
+    sample_rate?: number | null;
+    channel_layout?: string | null;
+    channels?: number | null;
+  };
   container?: {
     format?: string;
     duration?: number;
@@ -148,6 +155,8 @@ export type LocalVideoCreateResponse = {
   success: boolean;
   name: string;
   path: string;
+  playlist?: string;
+  loop_gap_seconds?: number;
   restart_required: boolean;
   message: string;
 };

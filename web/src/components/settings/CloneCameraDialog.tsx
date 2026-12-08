@@ -54,13 +54,17 @@ import {
 import { LuArrowRight, LuChevronDown, LuTriangleAlert } from "react-icons/lu";
 import {
   CLONE_CATEGORIES,
+  type CloneCameraOutcome,
   type CloneCategoryKey,
   type CloneCategoryGroup,
   type RawCameraPaths,
+  categoryKeyForPayload,
   getCategoryDefaults,
+  isCloneCategoryKey,
   resolutionsMatch,
   buildClonedCameraPayloads,
   buildClonePreviewItems,
+  hasMeaningfulOverrides,
 } from "@/utils/cameraClone";
 import { buildConfigDataForPath } from "@/utils/configUtil";
 import { useConfigSchema } from "@/hooks/use-config-schema";
@@ -335,7 +339,9 @@ export default function CloneCameraDialog({
           fullConfig: config,
           fullSchema,
           rawPaths,
-        }),
+        }).filter((payload) =>
+          hasMeaningfulOverrides(payload.sanitizedOverrides),
+        ),
       }));
   }, [
     config,
@@ -369,13 +375,7 @@ export default function CloneCameraDialog({
     async (values: CloneFormValues) => {
       if (!config || !srcCfg || !fullSchema) return;
       if (previewPayloads.length === 0) {
-        toast.error(
-          t("cameraManagement.clone.toast.submitError", {
-            errorMessage: t("cameraManagement.clone.footer.changeCount", {
-              count: 0,
-            }),
-          }),
-        );
+        toast.error(t("cameraManagement.clone.toast.noChanges"));
         return;
       }
 
@@ -386,6 +386,11 @@ export default function CloneCameraDialog({
         (axios.isAxiosError(error) &&
           (error.response?.data?.message || error.response?.data?.detail)) ||
         (error instanceof Error ? error.message : "Unknown error");
+
+      const categoryLabel = (categoryKey: string) =>
+        isCloneCategoryKey(categoryKey)
+          ? t(`cameraManagement.clone.categories.items.${categoryKey}`)
+          : categoryKey;
 
       const restartAction = (
         <a onClick={() => setRestartDialogOpen(true)}>
@@ -471,15 +476,21 @@ export default function CloneCameraDialog({
         return;
       }
 
-      // One or more existing cameras: keep going if a camera fails, summarize.
-      const succeeded: string[] = [];
-      const failed: string[] = [];
-      let lastError: string | undefined;
+      // One or more existing cameras: apply every payload independently so a
+      // failed section doesn't hide the result of the remaining sections.
+      const outcomes: CloneCameraOutcome[] = [];
 
       try {
         for (const { target, payloads } of targetPayloads) {
-          let cameraError: string | undefined;
+          const outcome: CloneCameraOutcome = {
+            target: friendlyName(target),
+            applied: [],
+            failed: [],
+            unchanged: payloads.length === 0,
+          };
+
           for (const payload of payloads) {
+            const categoryKey = categoryKeyForPayload(payload);
             try {
               await axios.put("config/set", {
                 requires_restart: payload.needsRestart ? 1 : 0,
@@ -489,35 +500,83 @@ export default function CloneCameraDialog({
                   payload.sanitizedOverrides,
                 ),
               });
+              outcome.applied.push(categoryKey);
             } catch (error) {
-              cameraError = extractError(error);
-              break;
+              outcome.failed.push({
+                categoryKey,
+                error: extractError(error),
+              });
             }
           }
-          if (cameraError) {
-            failed.push(friendlyName(target));
-            lastError = cameraError;
-          } else {
-            succeeded.push(friendlyName(target));
-          }
+
+          outcomes.push(outcome);
         }
       } finally {
         await swrMutate("config");
         setIsSubmitting(false);
       }
 
-      if (failed.length > 0) {
-        toast.error(
-          t("cameraManagement.clone.toast.partialFailureMulti", {
-            successCount: succeeded.length,
-            failed: failed.join(", "),
-            errorMessage: lastError,
-          }),
-          { position: "top-center", duration: 10000 },
+      const failedOutcomes = outcomes.filter(
+        (outcome) => outcome.failed.length > 0,
+      );
+
+      if (failedOutcomes.length > 0) {
+        const succeeded = outcomes.filter(
+          (outcome) =>
+            outcome.applied.length > 0 && outcome.failed.length === 0,
         );
+        const unchanged = outcomes.filter((outcome) => outcome.unchanged);
+
+        const failedDetails = failedOutcomes
+          .map((outcome) => {
+            const failedSections = outcome.failed
+              .map(({ categoryKey, error }) =>
+                t("cameraManagement.clone.toast.sectionError", {
+                  section: categoryLabel(categoryKey),
+                  error,
+                }),
+              )
+              .join("; ");
+            const appliedSections =
+              outcome.applied.length > 0
+                ? outcome.applied.map(categoryLabel).join(", ")
+                : t("cameraManagement.clone.toast.none");
+
+            return t("cameraManagement.clone.toast.partialFailureDetail", {
+              cameraName: outcome.target,
+              failedSections,
+              appliedSections,
+            });
+          })
+          .join(" | ");
+
+        const summary = t(
+          "cameraManagement.clone.toast.partialFailureSummary",
+          {
+            succeeded:
+              succeeded.length > 0
+                ? succeeded.map((outcome) => outcome.target).join(", ")
+                : t("cameraManagement.clone.toast.none"),
+            failed: failedOutcomes.map((outcome) => outcome.target).join(", "),
+          },
+        );
+        const unchangedNote =
+          unchanged.length > 0
+            ? ` ${t("cameraManagement.clone.toast.unchanged", {
+                cameras: unchanged.map((outcome) => outcome.target).join(", "),
+              })}`
+            : "";
+
+        toast.error(`${summary} ${failedDetails}${unchangedNote}`, {
+          position: "top-center",
+          duration: 10000,
+        });
         return;
       }
 
+      const succeeded = outcomes
+        .filter((outcome) => outcome.applied.length > 0)
+        .map((outcome) => outcome.target);
       const singleLabel = succeeded.length === 1 ? succeeded[0] : undefined;
 
       if (anyNeedsRestart) {
@@ -979,7 +1038,7 @@ export default function CloneCameraDialog({
 
             <DialogFooter variant="split">
               <div className="flex flex-col gap-1 text-sm text-muted-foreground">
-                {changeCount > 0 && (
+                {changeCount > 0 ? (
                   <>
                     <div className="flex items-center gap-1">
                       <span>
@@ -987,15 +1046,13 @@ export default function CloneCameraDialog({
                           count: changeCount,
                         })}
                       </span>
-                      {changeCount > 0 && (
-                        <SaveAllPreviewPopover
-                          items={previewItems}
-                          className="h-7 w-7"
-                          align="start"
-                          side="top"
-                          disablePortal
-                        />
-                      )}
+                      <SaveAllPreviewPopover
+                        items={previewItems}
+                        className="h-7 w-7"
+                        align="start"
+                        side="top"
+                        disablePortal
+                      />
                     </div>
                     <span className="text-xs">
                       {anyNeedsRestart
@@ -1003,6 +1060,8 @@ export default function CloneCameraDialog({
                         : t("cameraManagement.clone.footer.liveOnly")}
                     </span>
                   </>
+                ) : (
+                  <span>{t("cameraManagement.clone.footer.noChanges")}</span>
                 )}
               </div>
               <div className="flex w-full flex-col-reverse gap-2 sm:w-auto sm:flex-row">

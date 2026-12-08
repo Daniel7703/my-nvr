@@ -28,6 +28,10 @@ from frigate.comms.event_metadata_updater import EventMetadataPublisher
 from frigate.comms.inter_process import InterProcessCommunicator
 from frigate.comms.mqtt import MqttClient
 from frigate.comms.object_detector_signaler import DetectorProxy
+from frigate.comms.review_updater import (
+    get_review_reset_publisher,
+    stop_review_reset_publisher,
+)
 from frigate.comms.webpush import WebPushClient
 from frigate.comms.ws import WebSocketClient
 from frigate.comms.zmq_proxy import ZmqProxy
@@ -376,6 +380,8 @@ class FrigateApp:
         self.inter_config_updater = CameraConfigUpdatePublisher()
         self.event_metadata_updater = EventMetadataPublisher()
         self.inter_zmq_proxy = ZmqProxy()
+        # connect the review reset publisher before any reset can be requested
+        get_review_reset_publisher()
         self.detection_proxy = DetectorProxy()
 
     def init_onvif(self) -> None:
@@ -902,6 +908,7 @@ class FrigateApp:
         self.inter_process_communicator.stop()
         self.inter_config_updater.stop()
         self.event_metadata_updater.stop()
+        stop_review_reset_publisher()
         self.inter_zmq_proxy.stop()
         self.detection_proxy.stop()
 

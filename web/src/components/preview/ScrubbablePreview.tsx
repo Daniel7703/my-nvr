@@ -19,7 +19,6 @@ type VideoPreviewProps = {
   endTime?: number;
   showProgress?: boolean;
   loop?: boolean;
-  setReviewed: () => void;
   setIgnoreClick: (ignore: boolean) => void;
   isPlayingBack: (ended: boolean) => void;
   onTimeUpdate?: (time: number | undefined) => void;
@@ -31,7 +30,6 @@ export function VideoPreview({
   endTime,
   showProgress = true,
   loop = false,
-  setReviewed,
   setIgnoreClick,
   isPlayingBack,
   onTimeUpdate,
@@ -61,7 +59,6 @@ export function VideoPreview({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
-  const [lastPercent, setLastPercent] = useState(0.0);
 
   // initialize player correctly
 
@@ -101,15 +98,7 @@ export function VideoPreview({
     // end with a bit of padding
     const playerPercent = (playerProgress / playerDuration) * 100;
 
-    if (setReviewed && lastPercent < 50 && playerPercent > 50) {
-      setReviewed();
-    }
-
-    setLastPercent(playerPercent);
-
     if (playerPercent > 100) {
-      setReviewed();
-
       if (loop && playerRef.current) {
         if (playbackMode != "auto") {
           setPlaybackMode("auto");
@@ -138,7 +127,7 @@ export function VideoPreview({
 
     // we know that these deps are correct
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [setProgress, lastPercent, windowVisible]);
+  }, [setProgress, windowVisible]);
 
   // manual playback
   // safari is incapable of playing at a speed > 2x
@@ -180,10 +169,6 @@ export function VideoPreview({
 
       if (playerRef.current.paused == false) {
         playerRef.current.pause();
-      }
-
-      if (setReviewed) {
-        setReviewed();
       }
 
       setProgress(value);
@@ -292,7 +277,6 @@ type InProgressPreviewProps = {
   showProgress?: boolean;
   loop?: boolean;
   defaultImageUrl?: string;
-  setReviewed: () => void;
   setIgnoreClick: (ignore: boolean) => void;
   isPlayingBack: (ended: boolean) => void;
   onTimeUpdate?: (time: number | undefined) => void;
@@ -306,7 +290,6 @@ export function InProgressPreview({
   showProgress = true,
   loop = false,
   defaultImageUrl,
-  setReviewed,
   setIgnoreClick,
   isPlayingBack,
   onTimeUpdate,
@@ -339,8 +322,6 @@ export function InProgressPreview({
     }
 
     if (key == previewFrames.length - 1) {
-      setReviewed();
-
       if (loop) {
         setKey(0);
         return;
@@ -358,10 +339,6 @@ export function InProgressPreview({
     }
 
     setTimeout(() => {
-      if (setReviewed && key == Math.floor(previewFrames.length / 2)) {
-        setReviewed();
-      }
-
       if (previewFrames[key + 1]) {
         setKey(key + 1);
       }
@@ -380,7 +357,6 @@ export function InProgressPreview({
   const onManualSeek = useCallback(
     (values: number[]) => {
       const value = values[0];
-      setReviewed();
       setKey(value);
     },
 

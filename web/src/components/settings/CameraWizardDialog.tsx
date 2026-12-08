@@ -21,6 +21,9 @@ import type {
   ConfigSetBody,
 } from "@/types/cameraWizard";
 import { createLocalVideoCamera } from "@/api/localVideos";
+import PhonePairingPanel from "@/components/settings/phone/PhonePairingPanel";
+import { errorMessage } from "@/components/settings/phone/phoneUtils";
+import type { PhoneCameraPairingResponse } from "@/types/phoneCamera";
 import {
   processCameraName,
   calculateDetectDimensions,
@@ -89,6 +92,8 @@ export default function CameraWizardDialog({
   const { mutate: updateConfig } = useSWR("config");
   const [currentStep, setCurrentStep] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
+  const [phonePairing, setPhonePairing] =
+    useState<PhoneCameraPairingResponse | null>(null);
   const [state, dispatch] = useReducer(wizardReducer, {
     wizardData: { streams: [] },
     shouldNavigateNext: false,
@@ -98,12 +103,14 @@ export default function CameraWizardDialog({
   useEffect(() => {
     if (open) {
       setCurrentStep(0);
+      setPhonePairing(null);
       dispatch({ type: "RESET_ALL" });
     }
   }, [open]);
 
   const handleClose = useCallback(() => {
     setCurrentStep(0);
+    setPhonePairing(null);
     dispatch({ type: "RESET_ALL" });
     onClose();
   }, [onClose]);
@@ -159,7 +166,8 @@ export default function CameraWizardDialog({
   const handleBack = () => {
     if (currentStep > 0) {
       if (
-        state.wizardData.sourceType === "local_video" &&
+        (state.wizardData.sourceType === "local_video" ||
+          state.wizardData.sourceType === "phone") &&
         currentStep === STEPS.length - 1
       ) {
         setCurrentStep(0);
@@ -172,7 +180,11 @@ export default function CameraWizardDialog({
   // Handle navigation after atomic update
   useEffect(() => {
     if (state.shouldNavigateNext) {
-      if (state.wizardData.sourceType === "local_video" && currentStep === 0) {
+      if (
+        (state.wizardData.sourceType === "local_video" ||
+          state.wizardData.sourceType === "phone") &&
+        currentStep === 0
+      ) {
         setCurrentStep(STEPS.length - 1);
       } else if (currentStep < STEPS.length - 1 && canProceedToNext()) {
         setCurrentStep((s) => s + 1);
@@ -189,6 +201,39 @@ export default function CameraWizardDialog({
   // Handle wizard save
   const handleSave = useCallback(
     (wizardData: WizardFormData) => {
+      if (wizardData.sourceType === "phone") {
+        if (!wizardData.cameraName) {
+          toast.error(t("cameraWizard.save.localInvalid"));
+          return;
+        }
+
+        const { finalCameraName } = processCameraName(wizardData.cameraName);
+        setIsLoading(true);
+
+        axios
+          .post<PhoneCameraPairingResponse>("phone_camera", {
+            name: finalCameraName,
+          })
+          .then((response) => {
+            setPhonePairing(response.data);
+            onCameraAdded?.({ name: finalCameraName });
+            toast.success(t("phoneCamera.createSuccess"), {
+              position: "top-center",
+            });
+            updateConfig();
+          })
+          .catch((error) => {
+            toast.error(t("phoneCamera.createError"), {
+              description: errorMessage(error),
+              position: "top-center",
+            });
+          })
+          .finally(() => {
+            setIsLoading(false);
+          });
+        return;
+      }
+
       if (wizardData.sourceType === "local_video") {
         if (!wizardData.cameraName || !wizardData.localVideoPath) {
           toast.error(t("cameraWizard.save.localInvalid"));
@@ -495,22 +540,26 @@ export default function CameraWizardDialog({
           e.preventDefault();
         }}
       >
-        <StepIndicator
-          steps={STEPS}
-          currentStep={currentStep}
-          variant="dots"
-          className="mb-4 justify-start"
-        />
+        {!phonePairing && (
+          <StepIndicator
+            steps={STEPS}
+            currentStep={currentStep}
+            variant="dots"
+            className="mb-4 justify-start"
+          />
+        )}
         <DialogHeader>
-          <DialogTitle>{t("cameraWizard.title")}</DialogTitle>
-          {currentStep === 0 && (
+          <DialogTitle>
+            {phonePairing ? t("phoneCamera.title") : t("cameraWizard.title")}
+          </DialogTitle>
+          {!phonePairing && currentStep === 0 && (
             <DialogDescription>
               {t("cameraWizard.description")}
             </DialogDescription>
           )}
         </DialogHeader>
 
-        {currentStep > 0 && state.wizardData.cameraName && (
+        {!phonePairing && currentStep > 0 && state.wizardData.cameraName && (
           <div className="text-center text-primary-variant md:text-start">
             {state.wizardData.cameraName}
           </div>
@@ -518,41 +567,56 @@ export default function CameraWizardDialog({
 
         <div className="pb-4">
           <div className="size-full">
-            {currentStep === 0 && (
-              <Step1NameCamera
-                wizardData={state.wizardData}
-                onUpdate={onUpdate}
-                onNext={handleNext}
-                onCancel={handleClose}
-                canProceed={canProceedToNext()}
-              />
-            )}
-            {currentStep === 1 && (
-              <Step2ProbeOrSnapshot
-                wizardData={state.wizardData}
-                onUpdate={onUpdate}
-                onNext={handleNext}
-                onBack={handleBack}
-                probeMode={state.wizardData.probeMode ?? true}
-              />
-            )}
-            {currentStep === 2 && (
-              <Step3StreamConfig
-                wizardData={state.wizardData}
-                onUpdate={onUpdate}
-                onBack={handleBack}
-                onNext={handleNext}
-                canProceed={canProceedToNext()}
-              />
-            )}
-            {currentStep === 3 && (
-              <Step4Validation
-                wizardData={state.wizardData}
-                onUpdate={onUpdate}
-                onSave={handleSave}
-                onBack={handleBack}
-                isLoading={isLoading}
-              />
+            {phonePairing ? (
+              <div data-testid="phone-pairing-view">
+                <PhonePairingPanel
+                  pairing={phonePairing}
+                  onDone={handleClose}
+                  onManage={() => {
+                    setPhonePairing(null);
+                    setCurrentStep(0);
+                  }}
+                />
+              </div>
+            ) : (
+              <>
+                {currentStep === 0 && (
+                  <Step1NameCamera
+                    wizardData={state.wizardData}
+                    onUpdate={onUpdate}
+                    onNext={handleNext}
+                    onCancel={handleClose}
+                    canProceed={canProceedToNext()}
+                  />
+                )}
+                {currentStep === 1 && (
+                  <Step2ProbeOrSnapshot
+                    wizardData={state.wizardData}
+                    onUpdate={onUpdate}
+                    onNext={handleNext}
+                    onBack={handleBack}
+                    probeMode={state.wizardData.probeMode ?? true}
+                  />
+                )}
+                {currentStep === 2 && (
+                  <Step3StreamConfig
+                    wizardData={state.wizardData}
+                    onUpdate={onUpdate}
+                    onBack={handleBack}
+                    onNext={handleNext}
+                    canProceed={canProceedToNext()}
+                  />
+                )}
+                {currentStep === 3 && (
+                  <Step4Validation
+                    wizardData={state.wizardData}
+                    onUpdate={onUpdate}
+                    onSave={handleSave}
+                    onBack={handleBack}
+                    isLoading={isLoading}
+                  />
+                )}
+              </>
             )}
           </div>
         </div>

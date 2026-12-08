@@ -627,6 +627,55 @@ class TestConfigSetWildcardPropagation(BaseTestHttp):
         finally:
             os.unlink(config_path)
 
+    @patch("frigate.api.app.find_config_file")
+    def test_unappliable_path_returns_400_with_path(self, mock_find_config):
+        """A path that cannot be applied returns 400 and names the path."""
+        config_path = self._write_config_file()
+        mock_find_config.return_value = config_path
+        old_raw, _ = self._read_config_file(config_path)
+
+        try:
+            app, _ = self._create_app_with_publisher()
+
+            with AuthTestClient(app) as client:
+                resp = self._save(
+                    client,
+                    {"cameras": {"front_door": {"detect": {"fps": {"nested": 1}}}}},
+                )
+
+                self.assertEqual(resp.status_code, 400, resp.text)
+                message = resp.json()["message"]
+                self.assertIn("cameras.front_door.detect.fps.nested", message)
+                self.assertIn("invalid type at path", message)
+
+            raw, _ = self._read_config_file(config_path)
+            self.assertEqual(raw, old_raw)
+        finally:
+            os.unlink(config_path)
+
+    @patch("frigate.api.app.find_config_file")
+    def test_empty_update_returns_400_without_writing(self, mock_find_config):
+        """An update that flattens to nothing leaves the file untouched."""
+        config_path = self._write_config_file()
+        mock_find_config.return_value = config_path
+        old_raw, _ = self._read_config_file(config_path)
+
+        try:
+            app, _ = self._create_app_with_publisher()
+
+            with AuthTestClient(app) as client:
+                resp = self._save(client, {})
+
+                self.assertEqual(resp.status_code, 400, resp.text)
+                self.assertEqual(
+                    resp.json()["message"], "No configuration data provided"
+                )
+
+            raw, _ = self._read_config_file(config_path)
+            self.assertEqual(raw, old_raw)
+        finally:
+            os.unlink(config_path)
+
     def _save(self, client, config_data):
         return client.put(
             "/config/set",

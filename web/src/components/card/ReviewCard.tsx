@@ -252,7 +252,7 @@ export default function ReviewCard({
       )}
       {event.data.fast_triage && (
         <FastTriageDialog review={event}>
-          <FastTriageChip review={event} />
+          <FastTriageChip review={event} showTitle />
         </FastTriageDialog>
       )}
     </div>
