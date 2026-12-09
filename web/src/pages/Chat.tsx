@@ -13,8 +13,14 @@ import { ChatStartingState } from "@/components/chat/ChatStartingState";
 import { ChatComposer } from "@/components/chat/ChatComposer";
 import ChatSettings from "@/components/chat/ChatSettings";
 import type {
+  AlwaysAllowResponse,
+  ChatAgentType,
+  ChatConversationResponse,
   ChatMessage,
+  ChatNotice,
+  ChatPermissionMode,
   ChatStats,
+  ChatTraceBlock,
   GenAIModelsResponse,
   PendingToolCall,
   ShowStatsMode,
@@ -22,9 +28,11 @@ import type {
 } from "@/types/chat";
 import { usePersistence } from "@/hooks/use-persistence";
 import {
+  applyTraceChunk,
   getEventIdsFromToolCalls,
   getFindSimilarObjectsFromToolCalls,
   prependAttachment,
+  restoreConversation,
   streamChatCompletion,
   toolCallsForMessage,
   toolResponsesById,
@@ -40,14 +48,13 @@ type StreamingTurn = {
   content: string;
   reasoning: string;
   chain: ChatMessage[];
+  /** The blocks of the model call that is still in flight. */
+  blocks: ChatTraceBlock[];
   stats?: ChatStats;
 };
 
 const hasText = (content: unknown): content is string =>
   typeof content === "string" && content.trim().length > 0;
-
-const toWire = (messages: ChatMessage[]): ChatMessage[] =>
-  messages.map(({ reasoning: _r, stats: _s, ...rest }) => rest);
 
 // Stable default so usePersistence does not reload on every render.
 const NO_TOOLS: string[] = [];
@@ -63,6 +70,9 @@ export default function ChatPage() {
   const [streaming, setStreaming] = useState<StreamingTurn | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Something the server told the user about this turn, such as agent mode
+  // being unavailable. A notice never fails the turn and never blocks input.
+  const [notice, setNotice] = useState<ChatNotice | null>(null);
   const [attachedEventId, setAttachedEventId] = useState<string | null>(null);
   // Write tool calls the backend paused on, plus the user's decisions so far.
   const [pendingApprovals, setPendingApprovals] = useState<
@@ -71,14 +81,24 @@ export default function ChatPage() {
   const [approvalDecisions, setApprovalDecisions] = useState<
     Record<string, ToolDecision>
   >({});
-  // Tools the user chose to always allow. Kept only in this browser; the
-  // backend never sees the list, the client just answers for them.
-  const [alwaysAllowTools, setAlwaysAllowTools] = usePersistence<string[]>(
-    "chat-always-allow-tools",
-    NO_TOOLS,
+  // Blocks the user opened or closed by hand. Kept here, above both the
+  // streaming turn and the committed messages, so a block keeps its state
+  // when the turn moves from one to the other. An entry always wins over the
+  // automatic open and close behavior.
+  const [blockOpenState, setBlockOpenState] = useState<Record<string, boolean>>(
+    {},
   );
+  const handleBlockOpenChange = useCallback(
+    (blockId: string, open: boolean) =>
+      setBlockOpenState((previous) => ({ ...previous, [blockId]: open })),
+    [],
+  );
+  // The tools this user always allows. The server owns that policy, so this
+  // page only reads it and asks the server to change it: the list then holds
+  // for every browser the user is signed in on, and a refresh keeps it.
+  const [alwaysAllowTools, setAlwaysAllowTools] = useState<string[]>(NO_TOOLS);
   const alwaysAllowRef = useRef<string[]>(NO_TOOLS);
-  alwaysAllowRef.current = alwaysAllowTools ?? NO_TOOLS;
+  alwaysAllowRef.current = alwaysAllowTools;
   const [showStats, setShowStats] = usePersistence<ShowStatsMode>(
     "chat-show-stats",
     "while_generating",
@@ -91,9 +111,29 @@ export default function ChatPage() {
     "chat-thinking-enabled",
     false,
   );
+  // Which agent answers and what it may do are choices of this browser, sent
+  // with every request so the run matches what the settings dialog shows. The
+  // server falls back to its own configuration when a request omits them.
+  const [agentType, setAgentType] = usePersistence<ChatAgentType>(
+    "chat-agent",
+    "react",
+  );
+  const [permissionMode, setPermissionMode] =
+    usePersistence<ChatPermissionMode>("chat-permission-mode", "readonly");
   const scrollRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const loadingRef = useRef(false);
+  // The server owns the conversation, so it hands back the id of the chat it
+  // created or continued. Every follow-up request sends that id instead of
+  // the whole chain. The id is kept in this browser so a refresh can ask the
+  // server for the same conversation again.
+  const conversationIdRef = useRef<string | null>(null);
+  const [
+    storedConversationId,
+    setStoredConversationId,
+    conversationIdLoaded,
+    clearStoredConversationId,
+  ] = usePersistence<string | null>("chat-conversation-id", null);
 
   const { data: genaiInfo } = useSWR<GenAIModelsResponse>("genai/models", {
     revalidateOnFocus: false,
@@ -111,6 +151,72 @@ export default function ChatPage() {
   useEffect(() => {
     document.title = t("documentTitle");
   }, [t]);
+
+  // Read the always allow policy of this user from the server. The server owns
+  // that policy, so the list holds on every browser the user is signed in on
+  // and a refresh keeps it.
+  useEffect(() => {
+    let cancelled = false;
+    axios
+      .get<AlwaysAllowResponse>(
+        `${axios.defaults.baseURL ?? ""}chat/always-allow`,
+      )
+      .then((response) => {
+        if (cancelled) return;
+        setAlwaysAllowTools(response.data?.tools ?? NO_TOOLS);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        // Without the list the server still asks before every write tool, so
+        // an unreadable policy only means this page cannot show it.
+        setAlwaysAllowTools(NO_TOOLS);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Reopen the conversation this browser was last on. The server owns the
+  // transcript, the reasoning, and the tool calls it paused on, so a refresh
+  // has to ask it for them instead of keeping a copy here.
+  useEffect(() => {
+    if (!conversationIdLoaded) return;
+    const id = storedConversationId;
+    if (!id) return;
+    // Already open (this page load created or restored it), or a turn is in
+    // flight that will hand back its own id.
+    if (conversationIdRef.current === id) return;
+    if (loadingRef.current || abortRef.current) return;
+
+    let cancelled = false;
+    axios
+      .get<ChatConversationResponse>(
+        `${axios.defaults.baseURL ?? ""}chat/conversations/${id}`,
+      )
+      .then((response) => {
+        if (cancelled || loadingRef.current || abortRef.current) return;
+        const restored = restoreConversation(response.data);
+        conversationIdRef.current = id;
+        setMessages(restored.messages);
+        setError(null);
+        setApprovalDecisions({});
+        setPendingApprovals(
+          restored.pendingApprovals.length ? restored.pendingApprovals : null,
+        );
+      })
+      .catch(() => {
+        if (cancelled) return;
+        // The conversation is gone (deleted, or owned by someone else), so
+        // start fresh rather than keep pointing at an id the server rejects.
+        conversationIdRef.current = null;
+        clearStoredConversationId();
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [clearStoredConversationId, conversationIdLoaded, storedConversationId]);
 
   // Auto-scroll to bottom when messages change, but only if near bottom
   useEffect(() => {
@@ -140,10 +246,11 @@ export default function ChatPage() {
       }
 
       setError(null);
+      setNotice(null);
       setPendingApprovals(null);
       setApprovalDecisions({});
       setMessages(messagesToSend);
-      setStreaming({ content: "", reasoning: "", chain: [] });
+      setStreaming({ content: "", reasoning: "", chain: [], blocks: [] });
       loadingRef.current = true;
       setIsLoading(true);
 
@@ -160,19 +267,22 @@ export default function ChatPage() {
       let chain: ChatMessage[] = [];
       let hadError = false;
       let approvals: PendingToolCall[] | null = null;
-      // Reasoning and stats for the current model call, attached to the
-      // assistant message it produces once that message shows up in the chain.
+      // Reasoning, stats and blocks for the current model call, attached to
+      // the assistant message it produces once that message shows up in the
+      // chain.
       let segmentReasoning = "";
       let segmentStats: ChatStats | undefined;
+      let segmentBlocks: ChatTraceBlock[] = [];
       let seenChainLength = 0;
       const extrasByIndex = new Map<
         number,
-        Pick<ChatMessage, "reasoning" | "stats">
+        Pick<ChatMessage, "reasoning" | "stats" | "trace_blocks">
       >();
 
-      // The backend never sees reasoning or stats, so the chain it returns
-      // lacks them. Restore them from earlier turns and from this turn's
-      // model calls. The backend prepends a system message on the first turn.
+      // The backend never sees reasoning, stats or blocks, so the chain it
+      // returns lacks them. Restore them from earlier turns and from this
+      // turn's model calls. The backend prepends a system message on the
+      // first turn.
       const decorate = (raw: ChatMessage[]): ChatMessage[] => {
         const offset =
           raw[0]?.role === "system" && messagesToSend[0]?.role !== "system"
@@ -183,7 +293,10 @@ export default function ChatPage() {
           const extras = extrasByIndex.get(i);
           const reasoning = extras?.reasoning ?? prior?.reasoning;
           const stats = extras?.stats ?? prior?.stats;
-          return reasoning || stats ? { ...m, reasoning, stats } : m;
+          const traceBlocks = extras?.trace_blocks ?? prior?.trace_blocks;
+          return reasoning || stats || traceBlocks
+            ? { ...m, reasoning, stats, trace_blocks: traceBlocks }
+            : m;
         });
       };
 
@@ -192,11 +305,23 @@ export default function ChatPage() {
       // onDone that follows an abort) must not touch the current chat.
       const owns = () => abortRef.current === controller;
 
+      // Only the new message goes to the server; it holds the history. A
+      // resume sends the decisions for the paused calls and nothing else.
+      const message = resume ? null : last;
+
       await streamChatCompletion(
         url,
         headers,
-        toWire(messagesToSend),
         {
+          onConversation: (id) => {
+            if (!owns()) return;
+            conversationIdRef.current = id;
+            setStoredConversationId(id);
+          },
+          onNotice: (next) => {
+            if (!owns()) return;
+            setNotice(next);
+          },
           onContentDelta: (delta) => {
             if (!owns()) return;
             setStreaming((s) => (s ? { ...s, content: s.content + delta } : s));
@@ -208,20 +333,30 @@ export default function ChatPage() {
               s ? { ...s, reasoning: s.reasoning + delta } : s,
             );
           },
+          onTraceChunk: (chunk) => {
+            if (!owns()) return;
+            segmentBlocks = applyTraceChunk(segmentBlocks, chunk);
+            setStreaming((s) => (s ? { ...s, blocks: segmentBlocks } : s));
+          },
           onChain: (fullChain) => {
             if (!owns()) return;
-            // Credit the current call's reasoning to the newest assistant
-            // message added since the last chain, then start a new segment.
+            // Credit the current call's reasoning and blocks to the newest
+            // assistant message added since the last chain, then start a new
+            // segment.
             for (let i = fullChain.length - 1; i >= seenChainLength; i--) {
               if (fullChain[i].role !== "assistant") continue;
-              if (segmentReasoning || segmentStats) {
+              if (segmentReasoning || segmentStats || segmentBlocks.length) {
                 extrasByIndex.set(i, {
                   reasoning: segmentReasoning || undefined,
                   stats: segmentStats,
+                  trace_blocks: segmentBlocks.length
+                    ? segmentBlocks
+                    : undefined,
                 });
               }
               segmentReasoning = "";
               segmentStats = undefined;
+              segmentBlocks = [];
               break;
             }
             seenChainLength = fullChain.length;
@@ -234,6 +369,7 @@ export default function ChatPage() {
                     chain: decorated,
                     content: "",
                     reasoning: segmentReasoning,
+                    blocks: segmentBlocks,
                     stats: segmentStats,
                   }
                 : s,
@@ -287,12 +423,23 @@ export default function ChatPage() {
         },
         controller.signal,
         {
+          conversationId: conversationIdRef.current,
+          message,
           ...(supportsThinking ? { enableThinking: !!thinkingEnabled } : {}),
           toolDecisions: resume?.toolDecisions,
+          agent: agentType ?? "react",
+          mode: permissionMode ?? "readonly",
         },
       );
     },
-    [supportsThinking, t, thinkingEnabled],
+    [
+      agentType,
+      permissionMode,
+      setStoredConversationId,
+      supportsThinking,
+      t,
+      thinkingEnabled,
+    ],
   );
 
   // Resume the paused turn once every pending call has a decision.
@@ -318,28 +465,44 @@ export default function ChatPage() {
 
   const handleAlwaysAllow = useCallback(
     (id: string, name: string) => {
-      const current = alwaysAllowTools ?? NO_TOOLS;
-      const allowed = current.includes(name) ? current : [...current, name];
-      setAlwaysAllowTools(allowed);
+      // Approve this call and every pending call of the same tool now, so the
+      // paused turn continues without waiting for the server round trip.
       const next = { ...approvalDecisions, [id]: "approve" as const };
       for (const tc of pendingApprovals ?? []) {
         if (tc.name === name) next[tc.id] = "approve";
       }
       applyDecisions(next);
+
+      // Then let the server remember the choice for the following turns.
+      axios
+        .post<AlwaysAllowResponse>(
+          `${axios.defaults.baseURL ?? ""}chat/always-allow`,
+          { tool: name },
+        )
+        .then((response) => {
+          setAlwaysAllowTools(response.data?.tools ?? NO_TOOLS);
+        })
+        .catch(() => {
+          // Keep what the server last reported: a failed write must not make
+          // this page believe the tool is allowed.
+          setAlwaysAllowTools(alwaysAllowRef.current);
+        });
     },
-    [
-      alwaysAllowTools,
-      applyDecisions,
-      approvalDecisions,
-      pendingApprovals,
-      setAlwaysAllowTools,
-    ],
+    [applyDecisions, approvalDecisions, pendingApprovals],
   );
 
-  const clearAlwaysAllowTools = useCallback(
-    () => setAlwaysAllowTools(NO_TOOLS),
-    [setAlwaysAllowTools],
-  );
+  const clearAlwaysAllowTools = useCallback(() => {
+    axios
+      .delete<AlwaysAllowResponse>(
+        `${axios.defaults.baseURL ?? ""}chat/always-allow`,
+      )
+      .then((response) => {
+        setAlwaysAllowTools(response.data?.tools ?? NO_TOOLS);
+      })
+      .catch(() => {
+        setAlwaysAllowTools(alwaysAllowRef.current);
+      });
+  }, []);
 
   const recentEventIds = useMemo(() => {
     const responses = toolResponsesById(messages);
@@ -394,17 +557,20 @@ export default function ChatPage() {
     setInput("");
     setAttachedEventId(null);
     setError(null);
+    setNotice(null);
     setPendingApprovals(null);
     setApprovalDecisions({});
-  }, []);
+    setBlockOpenState({});
+    conversationIdRef.current = null;
+    clearStoredConversationId();
+  }, [clearStoredConversationId]);
 
   const handleEditSubmit = useCallback(
-    (messageIndex: number, newContent: string) => {
-      const newList: ChatMessage[] = [
-        ...messages.slice(0, messageIndex),
-        { role: "user", content: newContent },
-      ];
-      submitConversation(newList);
+    (_messageIndex: number, newContent: string) => {
+      // The server owns the history and refuses a replayed chain, so an edit
+      // is sent as a new message on the same conversation instead of
+      // rewriting the turns that came before it.
+      submitConversation([...messages, { role: "user", content: newContent }]);
     },
     [messages, submitConversation],
   );
@@ -450,11 +616,18 @@ export default function ChatPage() {
 
     return (
       <div key={i} className="flex flex-col gap-2">
-        {/* Messages in the chain are finished model calls, so their
-            reasoning is complete even when they ended in tool calls. */}
-        {hasText(msg.reasoning) && (
-          <ReasoningBubble reasoning={msg.reasoning} answerStarted />
-        )}
+        {/* Messages in the chain are finished model calls, so their reasoning
+            is complete even when they ended in tool calls. When the turn came
+            with blocks, they carry the same reasoning, so only they render. */}
+        {(msg.trace_blocks?.length ?? 0) > 0 || hasText(msg.reasoning) ? (
+          <ReasoningBubble
+            reasoning={msg.reasoning ?? ""}
+            answerStarted
+            blocks={msg.trace_blocks}
+            openState={blockOpenState}
+            onOpenStateChange={handleBlockOpenChange}
+          />
+        ) : null}
         {calls.length > 0 && <ToolCallsGroup toolCalls={calls} />}
         {contentText && (
           <MessageBubble
@@ -509,8 +682,12 @@ export default function ChatPage() {
           setShowStats={setShowStats}
           autoScroll={autoScroll ?? true}
           setAutoScroll={setAutoScroll}
-          alwaysAllowTools={alwaysAllowTools ?? NO_TOOLS}
+          alwaysAllowTools={alwaysAllowTools}
           clearAlwaysAllowTools={clearAlwaysAllowTools}
+          agent={agentType ?? "react"}
+          setAgent={setAgentType}
+          mode={permissionMode ?? "readonly"}
+          setMode={setPermissionMode}
         />
       </div>
       <div
@@ -538,12 +715,18 @@ export default function ChatPage() {
                 )}
                 {streaming &&
                   !finalShown &&
-                  (streaming.content || streaming.reasoning ? (
+                  (streaming.content ||
+                  streaming.reasoning ||
+                  streaming.blocks.length ? (
                     <div className="flex flex-col gap-2">
-                      {hasText(streaming.reasoning) && (
+                      {(streaming.blocks.length > 0 ||
+                        hasText(streaming.reasoning)) && (
                         <ReasoningBubble
                           reasoning={streaming.reasoning}
                           answerStarted={!!streaming.content}
+                          blocks={streaming.blocks}
+                          openState={blockOpenState}
+                          onOpenStateChange={handleBlockOpenChange}
                         />
                       )}
                       {streaming.content && (
@@ -567,6 +750,17 @@ export default function ChatPage() {
                   >
                     <LuCircleAlert className="size-3.5 shrink-0" />
                     {error}
+                  </p>
+                )}
+                {notice && (
+                  <p
+                    className="flex items-center gap-1.5 self-start text-sm text-muted-foreground"
+                    role="status"
+                  >
+                    <LuCircleAlert className="size-3.5 shrink-0" />
+                    {notice.code === "harness_unavailable"
+                      ? t("notice.harness_unavailable")
+                      : notice.message}
                   </p>
                 )}
               </div>

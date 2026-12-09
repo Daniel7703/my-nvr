@@ -42,9 +42,24 @@ class ToolCall(BaseModel):
     )
 
 
+class ChatNotice(BaseModel):
+    """A readable notice about how an answer was produced."""
+
+    code: str = Field(
+        description="Stable identifier of the notice, for example 'harness_unavailable'"
+    )
+    message: str = Field(description="Human readable explanation of the notice")
+
+
 class ChatCompletionResponse(BaseModel):
     """Response from chat completion."""
 
+    conversation_id: str = Field(
+        description=(
+            "The conversation this completion belongs to. Send it back with the "
+            "next message to continue the same conversation."
+        )
+    )
     message: ChatMessageResponse = Field(description="The assistant's message")
     finish_reason: str = Field(
         description="Reason generation stopped: 'stop', 'tool_calls', 'length', 'error'"
@@ -56,12 +71,19 @@ class ChatCompletionResponse(BaseModel):
         default_factory=list,
         description="List of tool calls that were executed during this completion",
     )
+    notice: ChatNotice | None = Field(
+        default=None,
+        description=(
+            "Set when the answer did not come from the configured path, for "
+            "example when the agent harness was unavailable and the built-in "
+            "tool loop answered instead."
+        ),
+    )
     messages: list[dict[str, Any]] = Field(
         default_factory=list,
         description=(
-            "The full conversation chain, including the system message. Persist "
-            "and replay this verbatim on the next request so the prompt prefix "
-            "stays byte-identical and the model server's prompt cache keeps "
-            "hitting."
+            "The full conversation chain, including the system message, for "
+            "rendering only. The server owns the conversation, so do not send "
+            "this back; send the conversation_id and the new message instead."
         ),
     )

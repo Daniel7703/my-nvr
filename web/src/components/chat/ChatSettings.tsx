@@ -15,7 +15,11 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { useTranslation } from "react-i18next";
-import type { ShowStatsMode } from "@/types/chat";
+import type {
+  ChatAgentType,
+  ChatPermissionMode,
+  ShowStatsMode,
+} from "@/types/chat";
 import { formatToolName } from "@/utils/chatUtil";
 
 type ChatSettingsProps = {
@@ -25,6 +29,10 @@ type ChatSettingsProps = {
   setAutoScroll: (enabled: boolean) => void;
   alwaysAllowTools: string[];
   clearAlwaysAllowTools: () => void;
+  agent: ChatAgentType;
+  setAgent: (agent: ChatAgentType) => void;
+  mode: ChatPermissionMode;
+  setMode: (mode: ChatPermissionMode) => void;
 };
 
 export default function ChatSettings({
@@ -34,6 +42,10 @@ export default function ChatSettings({
   setAutoScroll,
   alwaysAllowTools,
   clearAlwaysAllowTools,
+  agent,
+  setAgent,
+  mode,
+  setMode,
 }: ChatSettingsProps) {
   const { t } = useTranslation(["views/chat"]);
   const [open, setOpen] = useState(false);
@@ -94,6 +106,70 @@ export default function ChatSettings({
           checked={autoScroll}
           onCheckedChange={setAutoScroll}
         />
+      </div>
+      <DropdownMenuSeparator />
+      <div className="space-y-3">
+        <div className="space-y-0.5">
+          <div>{t("settings.permission_mode.title")}</div>
+          <div className="text-xs text-muted-foreground">
+            {t("settings.permission_mode.desc")}
+          </div>
+        </div>
+        <Select
+          value={mode}
+          onValueChange={(v) => setMode(v as ChatPermissionMode)}
+        >
+          <SelectTrigger
+            className="w-full"
+            aria-label={t("settings.permission_mode.title")}
+          >
+            {mode === "full"
+              ? t("settings.permission_mode.full")
+              : t("settings.permission_mode.readonly")}
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              <SelectItem className="cursor-pointer" value="readonly">
+                {t("settings.permission_mode.readonly")}
+              </SelectItem>
+              <SelectItem className="cursor-pointer" value="full">
+                {t("settings.permission_mode.full")}
+              </SelectItem>
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      </div>
+      <DropdownMenuSeparator />
+      <div className="space-y-3">
+        <div className="space-y-0.5">
+          <div>{t("settings.agent.title")}</div>
+          <div className="text-xs text-muted-foreground">
+            {t("settings.agent.desc")}
+          </div>
+        </div>
+        <Select
+          value={agent}
+          onValueChange={(v) => setAgent(v as ChatAgentType)}
+        >
+          <SelectTrigger
+            className="w-full"
+            aria-label={t("settings.agent.title")}
+          >
+            {agent === "deep"
+              ? t("settings.agent.deep")
+              : t("settings.agent.react")}
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              <SelectItem className="cursor-pointer" value="react">
+                {t("settings.agent.react")}
+              </SelectItem>
+              <SelectItem className="cursor-pointer" value="deep">
+                {t("settings.agent.deep")}
+              </SelectItem>
+            </SelectGroup>
+          </SelectContent>
+        </Select>
       </div>
       <DropdownMenuSeparator />
       <div className="space-y-3">

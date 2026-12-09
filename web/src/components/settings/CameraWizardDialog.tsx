@@ -257,9 +257,15 @@ export default function CameraWizardDialog({
 
             onCameraAdded?.({ name: finalCameraName });
             toast.success(
-              t("cameraWizard.save.localSuccess", {
-                cameraName: friendlyName || finalCameraName,
-              }),
+              t(
+                response.source_type === "directory"
+                  ? "cameraWizard.save.localDirectorySuccess"
+                  : "cameraWizard.save.localSuccess",
+                {
+                  cameraName: friendlyName || finalCameraName,
+                  fileCount: response.file_count ?? 0,
+                },
+              ),
               { position: "top-center" },
             );
 

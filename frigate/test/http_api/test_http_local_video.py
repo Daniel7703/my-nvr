@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
 from frigate.test.http_api.base_http_test import AuthTestClient, BaseTestHttp
+from frigate.util import local_video_directory
 
 
 class TestHttpLocalVideo(BaseTestHttp):
@@ -60,6 +61,7 @@ class TestHttpLocalVideo(BaseTestHttp):
             )
 
         self.assertEqual(response.status_code, 403)
+        self.assertNotIn(str(self.media_root), response.text)
 
     def test_lists_videos_for_admin(self):
         with AuthTestClient(self.app) as client:
@@ -70,6 +72,68 @@ class TestHttpLocalVideo(BaseTestHttp):
         self.assertTrue(payload["success"])
         self.assertEqual(payload["media_root"], str(self.media_root.resolve()))
         self.assertEqual([video["name"] for video in payload["videos"]], ["demo.mp4"])
+
+    def test_lists_directories_for_admin(self):
+        (self.media_root / "clips2").mkdir()
+        (self.media_root / "clips2" / "a.mp4").write_bytes(b"video")
+        (self.media_root / "clips2" / "b.mp4").write_bytes(b"video")
+        (self.media_root / "clips10").mkdir()
+        (self.media_root / "clips10" / "c.mp4").write_bytes(b"video")
+
+        with AuthTestClient(self.app) as client:
+            response = client.get("/local_videos")
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(
+            [directory["name"] for directory in payload["directories"]],
+            ["clips2", "clips10"],
+        )
+        self.assertEqual(
+            [directory["video_count"] for directory in payload["directories"]],
+            [2, 1],
+        )
+        self.assertEqual(
+            [directory["path"] for directory in payload["directories"]],
+            [
+                str(self.media_root / "clips2"),
+                str(self.media_root / "clips10"),
+            ],
+        )
+        self.assertEqual([video["name"] for video in payload["videos"]], ["demo.mp4"])
+
+    def test_excludes_empty_and_unsupported_directories(self):
+        (self.media_root / "empty").mkdir()
+        (self.media_root / "unsupported").mkdir()
+        (self.media_root / "unsupported" / "notes.txt").write_text("not a video")
+
+        with AuthTestClient(self.app) as client:
+            response = client.get("/local_videos")
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["directories"], [])
+
+    def test_excludes_hidden_and_symlink_directories(self):
+        (self.media_root / ".hidden").mkdir()
+        (self.media_root / ".hidden" / "hidden.mp4").write_bytes(b"video")
+        valid = self.media_root / "clips"
+        valid.mkdir()
+        (valid / "a.mp4").write_bytes(b"video")
+        (valid / "nested").mkdir()
+        (valid / "nested" / "b.mp4").write_bytes(b"video")
+        (self.media_root / "linked").symlink_to(valid)
+
+        with AuthTestClient(self.app) as client:
+            response = client.get("/local_videos")
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(
+            [directory["name"] for directory in payload["directories"]],
+            ["clips"],
+        )
+        self.assertEqual(payload["directories"][0]["video_count"], 1)
 
     def test_probe_returns_video_metadata(self):
         probe = SimpleNamespace(
@@ -108,6 +172,7 @@ class TestHttpLocalVideo(BaseTestHttp):
         self.assertEqual(response.status_code, 200)
         payload = response.json()
         self.assertTrue(payload["success"])
+        self.assertEqual(payload["source_type"], "file")
         self.assertEqual(payload["video"]["width"], 1920)
         self.assertEqual(payload["video"]["height"], 1080)
         self.assertEqual(payload["video"]["fps"], 25.0)
@@ -152,6 +217,106 @@ class TestHttpLocalVideo(BaseTestHttp):
         self.assertIsNone(payload["audio"]["sample_rate"])
         self.assertIsNone(payload["audio"]["channel_layout"])
         self.assertIsNone(payload["audio"]["channels"])
+
+    def test_probe_returns_directory_metadata(self):
+        directory = self.media_root / "clips"
+        directory.mkdir()
+        for name in ("clip2.mp4", "clip10.mp4", "clip1.mp4"):
+            (directory / name).write_bytes(b"video")
+
+        dimensions = {
+            "clip1.mp4": (640, 480, "10"),
+            "clip2.mp4": (1280, 720, "20"),
+            "clip10.mp4": (320, 240, "30"),
+        }
+
+        def fake_probe(ffmpeg, path, detailed=True):
+            width, height, duration = dimensions[Path(path).name]
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps(
+                    {
+                        "streams": [
+                            {
+                                "codec_type": "video",
+                                "codec_name": "h264",
+                                "width": width,
+                                "height": height,
+                                "avg_frame_rate": "10/1",
+                                "pix_fmt": "yuv420p",
+                            }
+                        ],
+                        "format": {
+                            "format_name": "mov,mp4",
+                            "duration": duration,
+                            "size": "1024",
+                        },
+                    }
+                ),
+                stderr=b"",
+            )
+
+        with patch("frigate.api.local_video.ffprobe_stream", side_effect=fake_probe):
+            with AuthTestClient(self.app) as client:
+                response = client.post(
+                    "/local_videos/probe",
+                    json={"path": str(directory.resolve())},
+                )
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertTrue(payload["success"])
+        self.assertEqual(payload["source_type"], "directory")
+        self.assertEqual(payload["directory"]["video_count"], 3)
+        self.assertEqual(
+            [entry["name"] for entry in payload["files"]],
+            ["clip1.mp4", "clip2.mp4", "clip10.mp4"],
+        )
+        self.assertEqual(payload["video"]["width"], 640)
+        self.assertEqual(payload["total_duration"], 60.0)
+
+    def test_probe_directory_reports_failing_file(self):
+        directory = self.media_root / "clips"
+        directory.mkdir()
+        for name in ("clip1.mp4", "clip10.mp4"):
+            (directory / name).write_bytes(b"video")
+
+        def fake_probe(ffmpeg, path, detailed=True):
+            if Path(path).name == "clip10.mp4":
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=b"bad")
+
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps(
+                    {
+                        "streams": [
+                            {
+                                "codec_type": "video",
+                                "codec_name": "h264",
+                                "width": 640,
+                                "height": 480,
+                                "avg_frame_rate": "10/1",
+                                "pix_fmt": "yuv420p",
+                            }
+                        ],
+                        "format": {"duration": "10", "size": "1024"},
+                    }
+                ),
+                stderr=b"",
+            )
+
+        with patch("frigate.api.local_video.ffprobe_stream", side_effect=fake_probe):
+            with AuthTestClient(self.app) as client:
+                response = client.post(
+                    "/local_videos/probe",
+                    json={"path": str(directory.resolve())},
+                )
+
+        self.assertEqual(response.status_code, 400)
+        payload = response.json()
+        self.assertFalse(payload["success"])
+        self.assertEqual(payload["error"], "probe_failed")
+        self.assertIn("clip10.mp4", payload["message"])
 
     def test_probe_rejects_outside_path_without_leaking_it(self):
         outside_path = "/etc/passwd"
@@ -231,8 +396,8 @@ class TestHttpLocalVideo(BaseTestHttp):
 
         with (
             patch(
-                "frigate.api.local_video.validate_local_video_path",
-                return_value=(self.media_root / "demo.mp4").resolve(),
+                "frigate.api.local_video.validate_local_video_source",
+                return_value=((self.media_root / "demo.mp4").resolve(), "file"),
             ),
             patch(
                 "frigate.api.local_video.probe_local_video",
@@ -261,6 +426,8 @@ class TestHttpLocalVideo(BaseTestHttp):
         self.assertEqual(response.status_code, 200)
         payload = response.json()
         self.assertTrue(payload["success"])
+        self.assertEqual(payload["source_type"], "file")
+        self.assertNotIn("file_count", payload)
         self.assertNotIn("preview_ready", payload)
         self.assertNotIn("warning", payload)
         self.assertTrue(payload["restart_required"])
@@ -280,6 +447,143 @@ class TestHttpLocalVideo(BaseTestHttp):
             "-f concat -safe 0 -re",
         )
 
+    def test_create_directory_camera_succeeds_for_admin(self):
+        directory = self.media_root / "clips"
+        directory.mkdir()
+        (directory / "clip1.mp4").write_bytes(b"video")
+        metadata = {
+            "source_type": "directory",
+            "directory": {
+                "name": "clips",
+                "path": str(directory),
+                "video_count": 2,
+            },
+            "files": [
+                {"name": "clip1.mp4", "path": str(directory / "clip1.mp4")},
+                {"name": "clip10.mp4", "path": str(directory / "clip10.mp4")},
+            ],
+            "video": {
+                "codec": "h264",
+                "width": 640,
+                "height": 480,
+                "fps": 10.0,
+                "duration": 1.0,
+            },
+            "total_duration": 2.0,
+        }
+        manifest = {
+            "files": [
+                {"name": "clip1.mp4", "intermediate": "media/a.mkv", "duration": 1.0},
+                {"name": "clip10.mp4", "intermediate": "media/b.mkv", "duration": 1.0},
+            ]
+        }
+        target = local_video_directory.TranscodeTarget(640, 480, 10.0)
+        playlist = (
+            self.media_root / ".local_video_loop" / "local_demo" / "loop.ffconcat"
+        )
+
+        with (
+            patch(
+                "frigate.api.local_video.validate_local_video_source",
+                return_value=(directory.resolve(), "directory"),
+            ),
+            patch(
+                "frigate.api.local_video.local_video_directory.scan_directory_videos",
+                return_value=[
+                    directory / "clip1.mp4",
+                    directory / "clip10.mp4",
+                ],
+            ),
+            patch(
+                "frigate.api.local_video.probe_local_video_directory",
+                return_value=metadata,
+            ),
+            patch(
+                "frigate.api.local_video.prepare_local_video_directory_loop",
+                return_value=(playlist, manifest, target),
+            ) as prepare_directory,
+            patch(
+                "frigate.api.local_video.apply_config_set",
+                return_value=JSONResponse(status_code=200, content={"success": True}),
+            ) as apply_config,
+            patch("frigate.api.local_video.cleanup_local_video_loop") as cleanup_loop,
+            patch("frigate.api.camera.go2rtc_add_stream") as go2rtc_add_stream,
+        ):
+            with AuthTestClient(self.app) as client:
+                response = client.post(
+                    "/local_videos/cameras",
+                    json={
+                        "name": "local_demo",
+                        "path": str(directory),
+                    },
+                )
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertTrue(payload["success"])
+        self.assertEqual(payload["source_type"], "directory")
+        self.assertEqual(payload["file_count"], 2)
+        self.assertEqual(payload["path"], str(directory.resolve()))
+        self.assertEqual(payload["playlist"], str(playlist))
+        prepare_directory.assert_called_once()
+        cleanup_loop.assert_not_called()
+        go2rtc_add_stream.assert_not_called()
+        config_data = apply_config.call_args.args[1].config_data
+        self.assertNotIn("go2rtc", config_data)
+        camera = config_data["cameras"]["local_demo"]
+        self.assertEqual(camera["detect"], {"width": 640, "height": 480, "fps": 10})
+        self.assertEqual(camera["ffmpeg"]["inputs"][0]["path"], str(playlist))
+
+    def test_create_directory_reports_transcode_failure(self):
+        directory = self.media_root / "clips"
+        directory.mkdir()
+        (directory / "clip1.mp4").write_bytes(b"video")
+
+        with (
+            patch(
+                "frigate.api.local_video.validate_local_video_source",
+                return_value=(directory.resolve(), "directory"),
+            ),
+            patch(
+                "frigate.api.local_video.local_video_directory.scan_directory_videos",
+                return_value=[directory / "clip1.mp4"],
+            ),
+            patch(
+                "frigate.api.local_video.probe_local_video_directory",
+                return_value={
+                    "source_type": "directory",
+                    "video": {"width": 640, "height": 480, "fps": 10.0},
+                    "files": [
+                        {"name": "clip1.mp4", "path": str(directory / "clip1.mp4")}
+                    ],
+                    "total_duration": 1.0,
+                },
+            ),
+            patch(
+                "frigate.api.local_video.prepare_local_video_directory_loop",
+                side_effect=local_video_directory.LocalVideoDirectoryError(
+                    "transcode_failed",
+                    "clip1.mp4 could not be transcoded.",
+                ),
+            ),
+            patch("frigate.api.local_video.apply_config_set") as apply_config,
+        ):
+            with AuthTestClient(self.app) as client:
+                response = client.post(
+                    "/local_videos/cameras",
+                    json={
+                        "name": "local_demo",
+                        "path": str(directory),
+                    },
+                )
+
+        self.assertEqual(response.status_code, 400)
+        payload = response.json()
+        self.assertFalse(payload["success"])
+        self.assertEqual(payload["error"], "transcode_failed")
+        self.assertIn("clip1.mp4", payload["message"])
+        apply_config.assert_not_called()
+
     def test_create_cleans_generated_artifacts_when_config_rejected(self):
         metadata = {"video": {"width": 1280, "height": 720, "fps": 5.0}}
         playlist = (
@@ -288,8 +592,8 @@ class TestHttpLocalVideo(BaseTestHttp):
 
         with (
             patch(
-                "frigate.api.local_video.validate_local_video_path",
-                return_value=(self.media_root / "demo.mp4").resolve(),
+                "frigate.api.local_video.validate_local_video_source",
+                return_value=((self.media_root / "demo.mp4").resolve(), "file"),
             ),
             patch(
                 "frigate.api.local_video.probe_local_video",

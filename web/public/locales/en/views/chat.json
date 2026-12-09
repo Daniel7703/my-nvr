@@ -4,6 +4,9 @@
   "subtitle": "Your AI assistant for camera management and insights",
   "placeholder": "Ask anything...",
   "error": "Something went wrong. Please try again.",
+  "notice": {
+    "harness_unavailable": "Agent mode is unavailable right now, so this answer came from the built-in assistant. You can keep chatting."
+  },
   "processing": "Processing...",
   "toolsUsed": "Used: {{tools}}",
   "showTools": "Show tools ({{count}})",
@@ -56,6 +59,18 @@
       "title": "Auto-scroll",
       "desc": "Follow new messages as they arrive."
     },
+    "permission_mode": {
+      "title": "Permission mode",
+      "desc": "What the assistant may do. Read only offers read tools. Full also offers write tools, which still ask first.",
+      "readonly": "Read only",
+      "full": "Full access"
+    },
+    "agent": {
+      "title": "Agent",
+      "desc": "Which agent answers. React answers directly, Deep also plans its work in steps.",
+      "react": "ReAct",
+      "deep": "Deep"
+    },
     "always_allow": {
       "title": "Always allowed actions",
       "desc": "Actions the assistant may run without asking first.",
@@ -71,6 +86,27 @@
     "active": "Reasoning…",
     "show": "Show reasoning",
     "hide": "Hide reasoning"
+  },
+  "trace": {
+    "show": "Show {{kind}}",
+    "hide": "Hide {{kind}}",
+    "duration": "{{ms}} ms",
+    "kind": {
+      "plan": "Plan",
+      "step": "Step",
+      "thought": "Thinking",
+      "tool": "Tool",
+      "observation": "Observation",
+      "memory": "Memory",
+      "skill": "Skill",
+      "verify": "Verification",
+      "error": "Error"
+    },
+    "status": {
+      "running": "Running",
+      "complete": "Completed",
+      "failed": "Failed"
+    }
   },
   "thinking": {
     "toggle": "Toggle thinking"

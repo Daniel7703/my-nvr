@@ -127,3 +127,82 @@ class TestLocalVideoLoop(unittest.TestCase):
             local_video_loop.has_stream_loop_arg("-f concat -stream_loop -1 -re")
         )
         self.assertFalse(local_video_loop.has_stream_loop_arg("-f concat -safe 0 -re"))
+
+
+class TestSequencePlaylist(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp_dir.name)
+        self.addCleanup(self.temp_dir.cleanup)
+
+    def test_writes_each_file_followed_by_the_gap(self):
+        destination = self.root / "loop.ffconcat"
+        files = [
+            Path("/config/.local_video_loop/demo/media/aa-clip1.mkv"),
+            Path("/config/.local_video_loop/demo/media/bb-clip2.mkv"),
+            Path("/config/.local_video_loop/demo/media/cc-clip3.mkv"),
+        ]
+        gap = Path("/config/.local_video_loop/demo/gap.mkv")
+
+        local_video_loop.write_sequence_playlist(destination, files, gap, 2)
+
+        expected_cycle = "".join(f"file '{path}'\nfile '{gap}'\n" for path in files)
+        self.assertEqual(
+            destination.read_text(encoding="utf-8"),
+            "ffconcat version 1.0\n" + expected_cycle * 2,
+        )
+
+    def test_gap_follows_the_last_file(self):
+        destination = self.root / "loop.ffconcat"
+        files = [Path("/media/one.mkv"), Path("/media/two.mkv")]
+        gap = Path("/config/gap.mkv")
+
+        local_video_loop.write_sequence_playlist(destination, files, gap, 1)
+
+        lines = destination.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(
+            lines,
+            [
+                "ffconcat version 1.0",
+                "file '/media/one.mkv'",
+                "file '/config/gap.mkv'",
+                "file '/media/two.mkv'",
+                "file '/config/gap.mkv'",
+            ],
+        )
+
+    def test_calculates_repetitions_for_all_files_and_gaps(self):
+        expected = math.ceil(
+            local_video_loop.LOCAL_VIDEO_LOOP_TARGET_SECONDS
+            / (10 + 20 + 30 + 3 * local_video_loop.LOCAL_VIDEO_GAP_SECONDS)
+        )
+
+        self.assertEqual(
+            local_video_loop.calculate_sequence_repetitions([10, 20, 30]),
+            expected,
+        )
+        self.assertEqual(
+            local_video_loop.calculate_sequence_repetitions([0.1]),
+            local_video_loop.LOCAL_VIDEO_LOOP_MAX_REPETITIONS,
+        )
+
+    def test_unknown_duration_uses_migration_fallback(self):
+        for durations in ([], [10, None], [10, 0], [10, "invalid"]):
+            with self.subTest(durations=durations):
+                self.assertEqual(
+                    local_video_loop.calculate_sequence_repetitions(durations),
+                    local_video_loop.LOCAL_VIDEO_LOOP_MIGRATION_REPETITIONS,
+                )
+
+    def test_rejects_empty_or_invalid_input(self):
+        destination = self.root / "loop.ffconcat"
+
+        with self.assertRaises(ValueError):
+            local_video_loop.write_sequence_playlist(
+                destination, [], Path("/config/gap.mkv"), 1
+            )
+
+        with self.assertRaises(ValueError):
+            local_video_loop.write_sequence_playlist(
+                destination, [Path("/media/one.mkv")], Path("/config/gap.mkv"), 0
+            )

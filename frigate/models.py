@@ -266,3 +266,83 @@ class TrackedTargetHit(Model):
             (("target_id", "timestamp"), False),
             (("camera", "timestamp"), False),
         )
+
+
+class ChatConversation(Model):
+    """A server-side chat conversation owned by the user who created it."""
+
+    id = CharField(null=False, primary_key=True, max_length=32)
+    user = CharField(max_length=30)
+    title = CharField(null=True, max_length=200)
+    # Timestamp frozen into the system prompt so its prefix stays stable
+    frozen_at = DateTimeField()
+    created_at = DateTimeField()
+    updated_at = DateTimeField()
+
+    class Meta:
+        indexes = ((("user", "updated_at"), False),)
+
+
+class ChatMessage(Model):
+    """One message of a chat conversation, in transcript order."""
+
+    id = CharField(null=False, primary_key=True, max_length=32)
+    conversation_id = CharField(max_length=32)
+    seq = IntegerField()
+    role = CharField(max_length=20)
+    # May be a string or a multimodal content list, so it is stored as JSON
+    content = JSONField(null=True)
+    tool_calls = JSONField(null=True)
+    tool_call_id = CharField(null=True, max_length=64)
+    name = CharField(null=True, max_length=100)
+    created_at = DateTimeField()
+
+    class Meta:
+        indexes = ((("conversation_id", "seq"), True),)
+
+
+class ChatTraceBlock(Model):
+    """A collapsible block of agent thinking attached to a chat message."""
+
+    id = CharField(null=False, primary_key=True, max_length=32)
+    conversation_id = CharField(max_length=32)
+    # Set once the message the block belongs to has been stored
+    message_id = CharField(null=True, max_length=32)
+    seq = IntegerField()
+    # plan, step, thought, tool, observation, memory, skill, verify or error
+    kind = CharField(max_length=20)
+    parent_id = CharField(null=True, max_length=32)
+    title = CharField(null=True, max_length=200)
+    # running, complete or failed
+    status = CharField(max_length=20)
+    started_at = DateTimeField()
+    ended_at = DateTimeField(null=True)
+    content = TextField(null=True)
+    meta = JSONField(null=True)
+
+    class Meta:
+        indexes = (
+            (("conversation_id", "seq"), False),
+            (("message_id", "seq"), False),
+        )
+
+
+class ChatPendingApproval(Model):
+    """A write tool call paused until the user approves or rejects it."""
+
+    id = CharField(null=False, primary_key=True, max_length=32)
+    conversation_id = CharField(max_length=32)
+    run_id = CharField(max_length=32)
+    call_id = CharField(max_length=64)
+    tool_name = CharField(max_length=100)
+    arguments = JSONField()
+    # pending, approved, rejected or failed
+    status = CharField(default="pending", max_length=20)
+    created_at = DateTimeField()
+    decided_at = DateTimeField(null=True)
+
+    class Meta:
+        indexes = (
+            (("run_id", "call_id"), True),
+            (("conversation_id", "status"), False),
+        )

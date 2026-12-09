@@ -25,7 +25,7 @@ from frigate.api.chat import (
     _with_server_ids,
 )
 from frigate.api.defs.request.chat_body import ChatCompletionRequest
-from frigate.genai.prompts import (
+from frigate.genai.tool_registry import (
     get_tool_definitions,
     get_write_tool_names,
     strip_tool_access,
@@ -56,7 +56,7 @@ def _request(role: str = "admin", supports_vision: bool = True):
 
 
 def _body(**kwargs) -> ChatCompletionRequest:
-    return ChatCompletionRequest(messages=[], **kwargs)
+    return ChatCompletionRequest(**kwargs)
 
 
 WRITE_TOOLS = get_write_tool_names(get_tool_definitions())
@@ -152,6 +152,27 @@ class TestApprovalHelpers(unittest.TestCase):
         ]
         body = _body(tool_decisions={"c2": "approve", "c3": "reject"})
         self.assertEqual(_tool_calls_awaiting_approval(pending, body, WRITE_TOOLS), [])
+
+    def test_always_allowed_tools_skip_approval(self):
+        pending = [
+            {"id": "c2", "name": "create_export", "arguments": {}},
+            {"id": "c3", "name": "set_camera_state", "arguments": {}},
+        ]
+        self.assertEqual(
+            _tool_calls_awaiting_approval(
+                pending, _body(), WRITE_TOOLS, {"create_export"}
+            ),
+            [{"id": "c3", "name": "set_camera_state", "arguments": {}}],
+        )
+
+    def test_an_always_allowed_read_tool_changes_nothing(self):
+        pending = [{"id": "c1", "name": "search_objects", "arguments": {}}]
+        self.assertEqual(
+            _tool_calls_awaiting_approval(
+                pending, _body(), WRITE_TOOLS, {"search_objects"}
+            ),
+            [],
+        )
 
     def test_repeated_provider_ids_get_unique_server_ids(self):
         calls = [

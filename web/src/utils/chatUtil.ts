@@ -1,6 +1,12 @@
 import type {
+  ChatAgentType,
+  ChatConversationResponse,
   ChatMessage,
+  ChatNotice,
+  ChatPermissionMode,
   ChatStats,
+  ChatTraceBlock,
+  ChatTraceBlockNode,
   PendingToolCall,
   ToolCall,
   ToolDecision,
@@ -19,8 +25,14 @@ export type StreamChatCallbacks = {
   onStats: (stats: ChatStats) => void;
   /** The backend paused before running state-changing tools; the chain
    * emitted just before this ends with the assistant message requesting
-   * them. Resend that chain with `toolDecisions` to continue. */
+   * them. Send the conversation id with `toolDecisions` to continue. */
   onApprovalRequired?: (toolCalls: PendingToolCall[]) => void;
+  /** The conversation the server created or continued for this request. */
+  onConversation?: (conversationId: string) => void;
+  /** The server has something to tell the user that does not fail the turn. */
+  onNotice?: (notice: ChatNotice) => void;
+  /** A block of the agent's work started, grew or finished. */
+  onTraceChunk?: (chunk: TraceStreamChunk) => void;
   /** Called when the stream sends an error or fetch fails. */
   onError: (message: string) => void;
   /** Called when the stream finishes (success or error). */
@@ -37,12 +49,25 @@ type StatsChunk = {
   tokens_per_second?: number;
 };
 
+/**
+ * The three chunk types that carry the agent's blocks. The payloads stay
+ * `unknown` so a malformed or future shape can be parsed defensively instead
+ * of breaking the stream.
+ */
+export type TraceStreamChunk =
+  | { type: "trace"; block: unknown }
+  | { type: "trace_delta"; block_id: unknown; delta: unknown }
+  | { type: "trace_end"; block: unknown };
+
 type StreamChunk =
   | { type: "error"; error: string }
+  | { type: "conversation"; conversation_id: string }
   | { type: "messages"; messages: ChatMessage[] }
   | { type: "approval_required"; tool_calls: PendingToolCall[] }
+  | { type: "notice"; code: string; message: string }
   | { type: "content"; delta: string }
   | { type: "reasoning"; delta: string }
+  | TraceStreamChunk
   | StatsChunk;
 
 /**
@@ -50,15 +75,30 @@ type StreamChunk =
  * callbacks so the caller can update UI (e.g. React state).
  */
 export type StreamChatOptions = {
+  /** The conversation to continue. Omit it to start a new conversation. */
+  conversationId?: string | null;
+  /** The new message to append. Omit it when resuming a paused conversation. */
+  message?: ChatMessage | null;
   enableThinking?: boolean;
   /** Decisions for tool calls that paused for approval, keyed by call id. */
   toolDecisions?: Record<string, ToolDecision>;
+  /** Which agent answers this request. Omit it to use the configured agent. */
+  agent?: ChatAgentType;
+  /** What this request may do. Omit it to use the configured mode. */
+  mode?: ChatPermissionMode;
 };
+
+/** Drop the client-only fields the backend does not accept. */
+const toWireMessage = ({
+  reasoning: _reasoning,
+  stats: _stats,
+  trace_blocks: _traceBlocks,
+  ...rest
+}: ChatMessage): ChatMessage => rest;
 
 export async function streamChatCompletion(
   url: string,
   headers: Record<string, string>,
-  apiMessages: ChatMessage[],
   callbacks: StreamChatCallbacks,
   signal?: AbortSignal,
   options: StreamChatOptions = {},
@@ -69,6 +109,9 @@ export async function streamChatCompletion(
     onChain,
     onStats,
     onApprovalRequired,
+    onConversation,
+    onNotice,
+    onTraceChunk,
     onError,
     onDone,
     defaultErrorMessage = "Something went wrong. Please try again.",
@@ -76,14 +119,25 @@ export async function streamChatCompletion(
 
   try {
     const body: Record<string, unknown> = {
-      messages: apiMessages,
       stream: true,
     };
+    if (options.conversationId) {
+      body.conversation_id = options.conversationId;
+    }
+    if (options.message) {
+      body.message = toWireMessage(options.message);
+    }
     if (options.enableThinking !== undefined) {
       body.enable_thinking = options.enableThinking;
     }
     if (options.toolDecisions && Object.keys(options.toolDecisions).length) {
       body.tool_decisions = options.toolDecisions;
+    }
+    if (options.agent) {
+      body.agent = options.agent;
+    }
+    if (options.mode) {
+      body.mode = options.mode;
     }
     const res = await fetch(url, {
       method: "POST",
@@ -120,8 +174,16 @@ export async function streamChatCompletion(
         onChain(data.messages ?? []);
         return "continue";
       }
+      if (data.type === "conversation") {
+        onConversation?.(data.conversation_id);
+        return "continue";
+      }
       if (data.type === "approval_required") {
         onApprovalRequired?.(data.tool_calls ?? []);
+        return "continue";
+      }
+      if (data.type === "notice") {
+        onNotice?.({ code: data.code, message: data.message });
         return "continue";
       }
       if (data.type === "content" && data.delta !== undefined) {
@@ -141,6 +203,16 @@ export async function streamChatCompletion(
         });
         return "continue";
       }
+      if (
+        data.type === "trace" ||
+        data.type === "trace_delta" ||
+        data.type === "trace_end"
+      ) {
+        onTraceChunk?.(data);
+        return "continue";
+      }
+      // Unknown chunk types are ignored so a newer server cannot break
+      // rendering on an older client.
       return "continue";
     };
 
@@ -184,6 +256,256 @@ export async function streamChatCompletion(
   } finally {
     onDone();
   }
+}
+
+/**
+ * Rebuild the client view of a stored conversation: the transcript with the
+ * reasoning of every turn restored from its stored thought blocks, plus the
+ * write tool calls that are still waiting for a decision.
+ */
+export function restoreConversation(data: ChatConversationResponse): {
+  messages: ChatMessage[];
+  pendingApprovals: PendingToolCall[];
+} {
+  const reasoningByMessage = new Map<string, string>();
+  const blocksByMessage = new Map<string, ChatTraceBlock[]>();
+  const orphans: ChatTraceBlock[] = [];
+
+  for (const block of data.trace_blocks ?? []) {
+    const normalized = normalizeTraceBlock(block);
+    if (!normalized) continue;
+
+    if (!normalized.message_id) {
+      orphans.push(normalized);
+      continue;
+    }
+
+    const stored = blocksByMessage.get(normalized.message_id) ?? [];
+    stored.push(normalized);
+    blocksByMessage.set(normalized.message_id, stored);
+
+    if (normalized.kind === "thought" && normalized.content) {
+      reasoningByMessage.set(
+        normalized.message_id,
+        (reasoningByMessage.get(normalized.message_id) ?? "") +
+          normalized.content,
+      );
+    }
+  }
+
+  const messages = (data.messages ?? []).map((stored) => {
+    const { id: _id, seq: _seq, created_at: _createdAt, ...message } = stored;
+    const reasoning = reasoningByMessage.get(stored.id);
+    const traceBlocks = blocksByMessage.get(stored.id);
+    return {
+      ...message,
+      ...(reasoning ? { reasoning } : {}),
+      ...(traceBlocks ? { trace_blocks: traceBlocks } : {}),
+    };
+  });
+
+  // Blocks stored without a message (a run that failed or was cut short) are
+  // shown with the last assistant turn so they are not lost.
+  if (orphans.length) {
+    let target = -1;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === "assistant") {
+        target = i;
+        break;
+      }
+    }
+    if (target === -1) target = messages.length - 1;
+    if (target >= 0) {
+      messages[target] = {
+        ...messages[target],
+        trace_blocks: [...(messages[target].trace_blocks ?? []), ...orphans],
+      };
+    }
+  }
+
+  const pendingApprovals = (data.pending_approvals ?? []).map((approval) => ({
+    id: approval.call_id,
+    name: approval.tool_name,
+    arguments: approval.arguments ?? {},
+  }));
+
+  return { messages, pendingApprovals };
+}
+
+const TRACE_BLOCK_KINDS: string[] = [
+  "plan",
+  "step",
+  "thought",
+  "tool",
+  "observation",
+  "memory",
+  "skill",
+  "verify",
+  "error",
+];
+
+/** Unknown kinds fall back to a plain thinking block so nothing is dropped. */
+export function normalizeTraceKind(kind: unknown): ChatTraceBlock["kind"] {
+  return typeof kind === "string" && TRACE_BLOCK_KINDS.includes(kind)
+    ? (kind as ChatTraceBlock["kind"])
+    : "thought";
+}
+
+export function normalizeTraceStatus(
+  status: unknown,
+): ChatTraceBlock["status"] {
+  return status === "complete" || status === "failed" ? status : "running";
+}
+
+const asRecord = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+
+const optionalString = (value: unknown): string | null =>
+  typeof value === "string" ? value : null;
+
+/** Parse a block payload. Returns null when it has no usable id. */
+export function normalizeTraceBlock(raw: unknown): ChatTraceBlock | null {
+  const record = asRecord(raw);
+  if (!record) return null;
+
+  const id = record.id;
+  if (typeof id !== "string" || !id) return null;
+
+  const block: ChatTraceBlock = {
+    id,
+    message_id: optionalString(record.message_id),
+    kind: normalizeTraceKind(record.kind),
+    parent_id: optionalString(record.parent_id),
+    title: optionalString(record.title),
+    status: normalizeTraceStatus(record.status),
+    started_at: optionalString(record.started_at),
+    ended_at: optionalString(record.ended_at),
+    content: optionalString(record.content) ?? "",
+    meta: asRecord(record.meta),
+  };
+
+  if (typeof record.seq === "number") block.seq = record.seq;
+
+  return block;
+}
+
+/**
+ * Fold one block chunk into the blocks collected so far. Unknown or malformed
+ * chunks return the same array, so the caller can skip a re-render.
+ */
+export function applyTraceChunk(
+  blocks: ChatTraceBlock[],
+  chunk: unknown,
+): ChatTraceBlock[] {
+  const record = asRecord(chunk);
+  if (!record) return blocks;
+
+  if (record.type === "trace" || record.type === "trace_end") {
+    const block = normalizeTraceBlock(record.block);
+    if (!block) return blocks;
+
+    const index = blocks.findIndex((existing) => existing.id === block.id);
+    if (index === -1) return [...blocks, block];
+
+    // The closing payload carries the whole content, but keep what the deltas
+    // already accumulated when it does not.
+    const next = [...blocks];
+    next[index] = {
+      ...next[index],
+      ...block,
+      content: block.content || next[index].content || "",
+    };
+    return next;
+  }
+
+  if (record.type === "trace_delta") {
+    const blockId = record.block_id;
+    const delta = record.delta;
+    if (typeof blockId !== "string" || typeof delta !== "string") {
+      return blocks;
+    }
+
+    const index = blocks.findIndex((existing) => existing.id === blockId);
+    if (index === -1) return blocks;
+
+    const next = [...blocks];
+    next[index] = {
+      ...next[index],
+      content: (next[index].content ?? "") + delta,
+    };
+    return next;
+  }
+
+  return blocks;
+}
+
+const createsCycle = (
+  node: ChatTraceBlockNode,
+  parent: ChatTraceBlockNode,
+  nodes: Map<string, ChatTraceBlockNode>,
+): boolean => {
+  const seen = new Set<string>([node.id]);
+  let current: ChatTraceBlockNode | undefined = parent;
+  while (current) {
+    if (seen.has(current.id)) return true;
+    seen.add(current.id);
+    current = current.parent_id ? nodes.get(current.parent_id) : undefined;
+  }
+  return false;
+};
+
+/**
+ * Attach children to their parents. A block whose parent is missing, that
+ * points at itself, or that would form a cycle becomes a root, so every block
+ * stays reachable.
+ */
+export function buildTraceTree(blocks: ChatTraceBlock[]): ChatTraceBlockNode[] {
+  const nodes = new Map<string, ChatTraceBlockNode>();
+  for (const block of blocks) {
+    if (nodes.has(block.id)) continue;
+    nodes.set(block.id, { ...block, children: [] });
+  }
+
+  const roots: ChatTraceBlockNode[] = [];
+  for (const node of nodes.values()) {
+    const parent = node.parent_id ? nodes.get(node.parent_id) : undefined;
+    if (!parent || parent === node || createsCycle(node, parent, nodes)) {
+      roots.push(node);
+      continue;
+    }
+    parent.children.push(node);
+  }
+
+  return roots;
+}
+
+/**
+ * Drop plan blocks that carry nothing: no title, no content, no error and no
+ * children. An agent without planning must not leave an empty plan behind.
+ */
+export function pruneEmptyBlocks(
+  nodes: ChatTraceBlockNode[],
+): ChatTraceBlockNode[] {
+  const kept: ChatTraceBlockNode[] = [];
+
+  for (const node of nodes) {
+    const children = pruneEmptyBlocks(node.children);
+    const hasError = typeof node.meta?.error === "string" && !!node.meta.error;
+    const empty =
+      node.kind === "plan" &&
+      !node.title?.trim() &&
+      !node.content?.trim() &&
+      !hasError &&
+      children.length === 0;
+
+    if (empty) continue;
+
+    kept.push({ ...node, children });
+  }
+
+  return kept;
 }
 
 /** Map each tool result message to its tool_call_id for response lookup. */

@@ -367,6 +367,50 @@
       "description": "Runtime options passed to the provider for each inference call."
     }
   },
+  "chat": {
+    "label": "Chat",
+    "description": "Settings for the chat assistant, including the optional agent harness that plans and runs tools on its own.",
+    "harness": {
+      "label": "Agent harness",
+      "description": "Settings for the optional agent harness that plans and runs chat tools on its own.",
+      "enabled": {
+        "label": "Enable agent harness",
+        "description": "Answer chat with the agent harness instead of the built-in tool loop. When the harness cannot serve a request, chat falls back to the built-in loop and says so."
+      },
+      "url": {
+        "label": "Harness URL",
+        "description": "Base URL of the harness, for example http://chat-agent:8000."
+      },
+      "agent": {
+        "label": "Agent",
+        "description": "Which prebuilt agent answers chat requests. 'react' is the general purpose agent, 'deep' also plans its work in steps."
+      },
+      "mode": {
+        "label": "Permission mode",
+        "description": "What a run may do. 'readonly' only offers read tools, 'full' also offers write tools, which still pause for approval."
+      },
+      "mcp_host": {
+        "label": "MCP host",
+        "description": "Address the MCP tool endpoint binds to. It must never be Frigate's internal port."
+      },
+      "mcp_port": {
+        "label": "MCP port",
+        "description": "Port the MCP tool endpoint listens on. It must not be Frigate's internal port."
+      },
+      "mcp_url": {
+        "label": "MCP URL",
+        "description": "Full URL the harness reaches the MCP tool endpoint at. Defaults to http://127.0.0.1:<mcp_port>/mcp."
+      }
+    },
+    "skills": {
+      "label": "Skills",
+      "description": "Which agent skills a run may use.",
+      "enabled": {
+        "label": "Enabled skills",
+        "description": "Names of the skills a run may use. Empty allows every installed skill. A skill is a directory with a SKILL.md file, from the config directory's chat_skills folder or from the skills that ship with Frigate."
+      }
+    }
+  },
   "audio": {
     "label": "Audio detection",
     "description": "Settings for audio-based event detection for all cameras; can be overridden per-camera.",

@@ -4,6 +4,9 @@
     "subtitle": "你的摄像头管理与智能分析 AI 助手",
     "placeholder": "尝试问我任何事儿…",
     "error": "出现错误，请稍后重试。",
+    "notice": {
+        "harness_unavailable": "智能体模式当前不可用，本次回复来自内置助手。你仍然可以继续对话。"
+    },
     "processing": "进行中…",
     "toolsUsed": "使用：{{tools}}",
     "showTools": "显示工具（{{count}}）",
@@ -56,6 +59,18 @@
             "title": "自动滚动",
             "desc": "自动滚动到最新消息。"
         },
+        "permission_mode": {
+            "title": "权限模式",
+            "desc": "助手可以做什么。只读仅提供读取类工具；完全访问还会提供写入类工具，但执行前仍会先询问。",
+            "readonly": "只读",
+            "full": "完全访问"
+        },
+        "agent": {
+            "title": "智能体",
+            "desc": "由哪个智能体来回答。ReAct 直接作答，Deep 还会分步骤规划工作。",
+            "react": "ReAct",
+            "deep": "Deep"
+        },
         "always_allow": {
             "title": "始终允许的操作",
             "desc": "助手无需询问即可执行的操作。",
@@ -71,6 +86,27 @@
         "active": "思考中…",
         "show": "显示推理过程",
         "hide": "隐藏推理过程"
+    },
+    "trace": {
+        "show": "显示{{kind}}",
+        "hide": "隐藏{{kind}}",
+        "duration": "{{ms}} 毫秒",
+        "kind": {
+            "plan": "计划",
+            "step": "步骤",
+            "thought": "思考",
+            "tool": "工具",
+            "observation": "观察结果",
+            "memory": "记忆",
+            "skill": "技能",
+            "verify": "验证",
+            "error": "错误"
+        },
+        "status": {
+            "running": "进行中",
+            "complete": "已完成",
+            "failed": "失败"
+        }
     },
     "thinking": {
         "toggle": "切换思考"

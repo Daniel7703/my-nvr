@@ -14,6 +14,8 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { TraceBlockTree } from "@/components/chat/TraceBlockTree";
+import type { ChatTraceBlock } from "@/types/chat";
 
 type ReasoningBubbleProps = {
   /** The accumulated reasoning text from the model. */
@@ -25,11 +27,24 @@ type ReasoningBubbleProps = {
    * so the answer is the primary focus, but stays expandable.
    */
   answerStarted: boolean;
+  /**
+   * The blocks of the agent's work for this turn. When given, they replace
+   * the plain reasoning panel, so every kind of work (thinking, tools, plan
+   * steps) can be folded and unfolded.
+   */
+  blocks?: ChatTraceBlock[];
+  /** Blocks the user opened or closed by hand, keyed by block id. */
+  openState?: Record<string, boolean>;
+  /** Called when the user opens or closes a block by hand. */
+  onOpenStateChange?: (blockId: string, open: boolean) => void;
 };
 
 export function ReasoningBubble({
   reasoning,
   answerStarted,
+  blocks,
+  openState,
+  onOpenStateChange,
 }: ReasoningBubbleProps) {
   const { t } = useTranslation(["views/chat"]);
   // Open while the model is still mid-thought (no answer tokens yet);
@@ -58,6 +73,17 @@ export function ReasoningBubble({
     : open
       ? t("reasoning.hide")
       : t("reasoning.show");
+
+  if (blocks?.length) {
+    return (
+      <TraceBlockTree
+        blocks={blocks}
+        answerStarted={answerStarted}
+        openState={openState}
+        onOpenStateChange={onOpenStateChange}
+      />
+    );
+  }
 
   return (
     <div className="self-start rounded-2xl bg-muted/60 px-3 py-2 text-muted-foreground">

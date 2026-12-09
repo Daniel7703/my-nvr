@@ -836,6 +836,44 @@ genai:
     runtime_options:
       temperature: 0.7
 
+# Optional: Configuration for chat
+chat:
+  # Optional: Settings for the agent harness that can answer chat requests
+  # instead of the built-in tool loop. The harness runs as a separate container.
+  # See docker/chat-agent/README.md for how to run it.
+  harness:
+    # Optional: Answer chat with the agent harness (default: shown below)
+    # When the harness cannot serve a request, chat falls back to the built-in
+    # tool loop and says so in the response.
+    enabled: False
+    # Required when enabled: base URL of the harness, for example
+    # http://chat-agent:8000
+    url: ""
+    # Optional: Which prebuilt agent answers requests (default: shown below)
+    # "react" is the general purpose agent, "deep" also plans its work in steps
+    agent: react
+    # Optional: What a run may do (default: shown below)
+    # "readonly" only offers read tools, "full" also offers write tools, which
+    # still pause for approval
+    mode: readonly
+    # Optional: Address the MCP tool endpoint binds to (default: shown below)
+    # It must never be Frigate's internal port
+    mcp_host: 0.0.0.0
+    # Optional: Port the MCP tool endpoint listens on (default: shown below)
+    # It must not be Frigate's internal port
+    mcp_port: 5002
+    # Optional: Full URL the harness reaches the MCP tool endpoint at
+    # (default: shown below, which only works when the harness can reach
+    # Frigate on 127.0.0.1)
+    mcp_url: ""
+  # Optional: Which of the installed agent skills a run may use
+  skills:
+    # Optional: Names of the skills a run may use (default: shown below)
+    # Empty allows every installed skill. A name that is not installed is
+    # ignored. A skill is a directory with a SKILL.md file, from the config
+    # directory's chat_skills folder or from the skills that ship with Frigate.
+    enabled: []
+
 # Optional: Configuration for audio transcription
 # NOTE: only the enabled option can be overridden at the camera level
 audio_transcription:

@@ -19,6 +19,7 @@ from peewee_migrate import Router
 
 from frigate.analytics.reporter import AnalyticsReporter
 from frigate.api.auth import hash_password
+from frigate.api.chat_harness import start_mcp_endpoint
 from frigate.api.fastapi_app import create_fastapi_app
 from frigate.camera import CameraMetrics, PTZMetrics
 from frigate.camera.maintainer import CameraMaintainer
@@ -66,6 +67,10 @@ from frigate.jobs.export import reap_stale_exports
 from frigate.jobs.motion_search import stop_all_motion_search_jobs
 from frigate.log import _stop_logging
 from frigate.models import (
+    ChatConversation,
+    ChatMessage,
+    ChatPendingApproval,
+    ChatTraceBlock,
     Event,
     Export,
     FlowCount,
@@ -338,6 +343,10 @@ class FrigateApp:
             load_vec_extension=True,
         )
         models = [
+            ChatConversation,
+            ChatMessage,
+            ChatPendingApproval,
+            ChatTraceBlock,
             Event,
             Export,
             FlowCount,
@@ -538,6 +547,20 @@ class FrigateApp:
         self.output_processor = output_processor
         output_processor.start()
         logger.info(f"Output process started: {output_processor.pid}")
+
+    def rebuild_local_video_directory_loops(self) -> None:
+        """Rebuild managed folder playlists before camera processes start."""
+        from frigate.api.local_video import rebuild_local_video_directory_cameras
+
+        rebuilt = rebuild_local_video_directory_cameras(
+            self.config.ffmpeg, self.config.cameras
+        )
+
+        if rebuilt:
+            logger.info(
+                "Rebuilt %s local video folder playlist(s)",
+                len(rebuilt),
+            )
 
     def start_camera_processor(self) -> None:
         self.camera_maintainer = CameraMaintainer(
@@ -779,6 +802,7 @@ class FrigateApp:
         self.start_ptz_autotracker()
         self.start_detected_frames_processor()
         self.start_flow_count_writer()
+        self.rebuild_local_video_directory_loops()
         self.start_camera_processor()
         self.start_audio_processor()
         self.start_storage_maintainer()
@@ -798,24 +822,30 @@ class FrigateApp:
         self.init_auth()
 
         try:
+            api_app = create_fastapi_app(
+                self.config,
+                self.db,
+                self.embeddings,
+                self.detected_frames_processor,
+                self.storage_maintainer,
+                self.onvif_controller,
+                self.stats_emitter,
+                self.event_metadata_updater,
+                self.inter_config_updater,
+                self.replay_manager,
+                self.dispatcher,
+                self.profile_manager,
+                config_holder=self.config_holder,
+                notice_registry=self.notice_registry,
+                model_lifecycle=self.model_lifecycle,
+            )
+
+            # The chat harness reaches the chat tools through this endpoint,
+            # which never listens on the internal port.
+            start_mcp_endpoint(api_app)
+
             uvicorn.run(
-                create_fastapi_app(
-                    self.config,
-                    self.db,
-                    self.embeddings,
-                    self.detected_frames_processor,
-                    self.storage_maintainer,
-                    self.onvif_controller,
-                    self.stats_emitter,
-                    self.event_metadata_updater,
-                    self.inter_config_updater,
-                    self.replay_manager,
-                    self.dispatcher,
-                    self.profile_manager,
-                    config_holder=self.config_holder,
-                    notice_registry=self.notice_registry,
-                    model_lifecycle=self.model_lifecycle,
-                ),
+                api_app,
                 host="127.0.0.1",
                 port=5001,
                 log_level="error",

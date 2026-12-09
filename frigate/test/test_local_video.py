@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 
 from frigate.api import local_video
 from frigate.config import FrigateConfig
-from frigate.util import local_video_loop
+from frigate.util import local_video_directory, local_video_loop
 
 
 class TestLocalVideoPaths(unittest.TestCase):
@@ -109,6 +109,142 @@ class TestLocalVideoPaths(unittest.TestCase):
             local_video.validate_local_video_path(str(path))
 
         self.assertEqual(context.exception.code, "unreadable")
+
+    def test_accepts_first_level_video_source(self):
+        path = self.create_video("front.mp4")
+
+        resolved, source_type = local_video.validate_local_video_source(str(path))
+
+        self.assertEqual(resolved, path.resolve())
+        self.assertEqual(source_type, "file")
+
+    def test_accepts_first_level_directory_source(self):
+        directory = self.media_root / "clips"
+        directory.mkdir()
+        (directory / "clip1.mp4").write_bytes(b"video")
+
+        resolved, source_type = local_video.validate_local_video_source(str(directory))
+
+        self.assertEqual(resolved, directory.resolve())
+        self.assertEqual(source_type, "directory")
+
+    def test_rejects_subdirectory_video_source(self):
+        subdirectory = self.media_root / "clips"
+        subdirectory.mkdir()
+        path = subdirectory / "front.mp4"
+        path.write_bytes(b"video")
+
+        with self.assertRaises(local_video.LocalVideoError) as context:
+            local_video.validate_local_video_source(str(path))
+
+        self.assertEqual(context.exception.code, "outside_media_root")
+
+    def test_rejects_nested_directory_source(self):
+        nested = self.media_root / "clips" / "nested"
+        nested.mkdir(parents=True)
+        (nested / "front.mp4").write_bytes(b"video")
+
+        with self.assertRaises(local_video.LocalVideoError) as context:
+            local_video.validate_local_video_source(str(nested))
+
+        self.assertEqual(context.exception.code, "outside_media_root")
+
+    def test_rejects_media_root_as_directory_source(self):
+        with self.assertRaises(local_video.LocalVideoError) as context:
+            local_video.validate_local_video_source(str(self.media_root))
+
+        self.assertEqual(context.exception.code, "invalid_path")
+
+    def test_rejects_empty_directory_source(self):
+        directory = self.media_root / "clips"
+        directory.mkdir()
+
+        with self.assertRaises(local_video.LocalVideoError) as context:
+            local_video.validate_local_video_source(str(directory))
+
+        self.assertEqual(context.exception.code, "empty_directory")
+
+    def test_rejects_directory_without_supported_videos(self):
+        directory = self.media_root / "clips"
+        directory.mkdir()
+        (directory / "notes.txt").write_text("not a video")
+
+        with self.assertRaises(local_video.LocalVideoError) as context:
+            local_video.validate_local_video_source(str(directory))
+
+        self.assertEqual(context.exception.code, "empty_directory")
+
+    def test_rejects_directory_with_empty_video(self):
+        directory = self.media_root / "clips"
+        directory.mkdir()
+        (directory / "clip1.mp4").write_bytes(b"video")
+        (directory / "empty.mp4").write_bytes(b"")
+
+        with self.assertRaises(local_video.LocalVideoError) as context:
+            local_video.validate_local_video_source(str(directory))
+
+        self.assertEqual(context.exception.code, "empty_file")
+        self.assertIn("empty.mp4", context.exception.message)
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read mode 000 files")
+    def test_rejects_directory_with_unreadable_video(self):
+        directory = self.media_root / "clips"
+        directory.mkdir()
+        (directory / "open.mp4").write_bytes(b"video")
+        blocked = directory / "blocked.mp4"
+        blocked.write_bytes(b"video")
+        blocked.chmod(0)
+        self.addCleanup(blocked.chmod, 0o600)
+
+        with self.assertRaises(local_video.LocalVideoError) as context:
+            local_video.validate_local_video_source(str(directory))
+
+        self.assertEqual(context.exception.code, "unreadable")
+        self.assertIn("blocked.mp4", context.exception.message)
+
+    def test_rejects_hidden_directory_source(self):
+        directory = self.media_root / ".clips"
+        directory.mkdir()
+        (directory / "front.mp4").write_bytes(b"video")
+
+        with self.assertRaises(local_video.LocalVideoError) as context:
+            local_video.validate_local_video_source(str(directory))
+
+        self.assertEqual(context.exception.code, "invalid_path")
+
+    def test_rejects_hidden_file_source(self):
+        path = self.media_root / ".front.mp4"
+        path.write_bytes(b"video")
+
+        with self.assertRaises(local_video.LocalVideoError) as context:
+            local_video.validate_local_video_source(str(path))
+
+        self.assertEqual(context.exception.code, "invalid_path")
+
+    def test_rejects_symlink_directory_source(self):
+        target = self.media_root / "real_clips"
+        target.mkdir()
+        (target / "front.mp4").write_bytes(b"video")
+        link = self.media_root / "linked_clips"
+        link.symlink_to(target)
+
+        with self.assertRaises(local_video.LocalVideoError) as context:
+            local_video.validate_local_video_source(str(link))
+
+        self.assertEqual(context.exception.code, "invalid_path")
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read mode 000 directories")
+    def test_rejects_unreadable_directory_source(self):
+        directory = self.media_root / "clips"
+        directory.mkdir()
+        (directory / "front.mp4").write_bytes(b"video")
+        directory.chmod(0)
+        self.addCleanup(directory.chmod, 0o700)
+
+        with self.assertRaises(local_video.LocalVideoError) as context:
+            local_video.validate_local_video_source(str(directory))
+
+        self.assertEqual(context.exception.code, "unreadable_directory")
 
     def test_lists_supported_first_level_files_sorted(self):
         self.create_video("zebra.mp4")
@@ -211,6 +347,100 @@ class TestLocalVideoPaths(unittest.TestCase):
                 local_video.probe_local_video(None, path)
 
         self.assertEqual(context.exception.code, "no_video_stream")
+
+    def test_probe_directory_returns_ordered_files(self):
+        directory = self.media_root / "clips"
+        directory.mkdir()
+        for name in ("clip2.mp4", "clip10.mp4", "clip1.mp4"):
+            (directory / name).write_bytes(b"video")
+
+        files = local_video.local_video_directory.scan_directory_videos(
+            directory, strict=True
+        )
+        dimensions = {
+            "clip1.mp4": (640, 480, "10"),
+            "clip2.mp4": (1280, 720, "20"),
+            "clip10.mp4": (320, 240, "30"),
+        }
+
+        def fake_probe(ffmpeg, path, detailed=True):
+            width, height, duration = dimensions[Path(path).name]
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps(
+                    {
+                        "streams": [
+                            {
+                                "codec_type": "video",
+                                "codec_name": "h264",
+                                "width": width,
+                                "height": height,
+                                "avg_frame_rate": "10/1",
+                                "pix_fmt": "yuv420p",
+                            }
+                        ],
+                        "format": {
+                            "format_name": "mov,mp4",
+                            "duration": duration,
+                            "size": "1024",
+                        },
+                    }
+                ),
+                stderr=b"",
+            )
+
+        with patch.object(local_video, "ffprobe_stream", side_effect=fake_probe):
+            metadata = local_video.probe_local_video_directory(None, directory, files)
+
+        self.assertEqual(metadata["source_type"], "directory")
+        self.assertEqual(
+            [entry["name"] for entry in metadata["files"]],
+            ["clip1.mp4", "clip2.mp4", "clip10.mp4"],
+        )
+        self.assertEqual(metadata["directory"]["video_count"], 3)
+        self.assertEqual(metadata["video"]["width"], 640)
+        self.assertEqual(metadata["total_duration"], 60.0)
+
+    def test_probe_directory_reports_failing_file(self):
+        directory = self.media_root / "clips"
+        directory.mkdir()
+        for name in ("clip1.mp4", "clip2.mp4"):
+            (directory / name).write_bytes(b"video")
+
+        files = local_video.local_video_directory.scan_directory_videos(
+            directory, strict=True
+        )
+
+        def fake_probe(ffmpeg, path, detailed=True):
+            if Path(path).name == "clip2.mp4":
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=b"bad")
+
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps(
+                    {
+                        "streams": [
+                            {
+                                "codec_type": "video",
+                                "codec_name": "h264",
+                                "width": 640,
+                                "height": 480,
+                                "avg_frame_rate": "10/1",
+                                "pix_fmt": "yuv420p",
+                            }
+                        ],
+                        "format": {"duration": "10", "size": "1024"},
+                    }
+                ),
+                stderr=b"",
+            )
+
+        with patch.object(local_video, "ffprobe_stream", side_effect=fake_probe):
+            with self.assertRaises(local_video.LocalVideoError) as context:
+                local_video.probe_local_video_directory(None, directory, files)
+
+        self.assertEqual(context.exception.code, "probe_failed")
+        self.assertIn("clip2.mp4", context.exception.message)
 
     def test_calculates_detect_dimensions_without_upscaling(self):
         cases = {
@@ -445,8 +675,8 @@ class TestCreateLocalVideoCamera(unittest.TestCase):
         with (
             patch.object(
                 local_video,
-                "validate_local_video_path",
-                return_value=self.path,
+                "validate_local_video_source",
+                return_value=(self.path, "file"),
             ),
             patch.object(
                 local_video,
@@ -462,6 +692,8 @@ class TestCreateLocalVideoCamera(unittest.TestCase):
             response = local_video.create_local_video_camera(self.request, self.body())
 
         self.assertEqual(response["name"], "local_demo")
+        self.assertEqual(response["source_type"], "file")
+        self.assertNotIn("file_count", response)
         self.assertNotIn("preview_ready", response)
         self.assertNotIn("warning", response)
         self.assertTrue(response["restart_required"])
@@ -495,8 +727,8 @@ class TestCreateLocalVideoCamera(unittest.TestCase):
         with (
             patch.object(
                 local_video,
-                "validate_local_video_path",
-                return_value=self.path,
+                "validate_local_video_source",
+                return_value=(self.path, "file"),
             ),
             patch.object(
                 local_video,
@@ -526,8 +758,8 @@ class TestCreateLocalVideoCamera(unittest.TestCase):
             with (
                 patch.object(
                     local_video,
-                    "validate_local_video_path",
-                    return_value=path,
+                    "validate_local_video_source",
+                    return_value=(path, "file"),
                 ),
                 patch.object(
                     local_video,
@@ -560,8 +792,8 @@ class TestCreateLocalVideoCamera(unittest.TestCase):
         with (
             patch.object(
                 local_video,
-                "validate_local_video_path",
-                return_value=self.path,
+                "validate_local_video_source",
+                return_value=(self.path, "file"),
             ),
             patch.object(
                 local_video,
@@ -584,8 +816,8 @@ class TestCreateLocalVideoCamera(unittest.TestCase):
         with (
             patch.object(
                 local_video,
-                "validate_local_video_path",
-                return_value=self.path,
+                "validate_local_video_source",
+                return_value=(self.path, "file"),
             ),
             patch.object(
                 local_video,
@@ -616,12 +848,206 @@ class TestCreateLocalVideoCamera(unittest.TestCase):
         self.assertEqual(json.loads(response.body)["error"], "camera_exists")
         apply_config.assert_not_called()
 
+    def directory_metadata(self) -> dict:
+        video = {
+            "codec": "h264",
+            "width": 3840,
+            "height": 2160,
+            "fps": 60.0,
+            "duration": 1.0,
+        }
+
+        return {
+            "source_type": "directory",
+            "directory": {
+                "name": "clips",
+                "path": "/media/frigate/clips",
+                "video_count": 2,
+            },
+            "files": [
+                {
+                    "name": "clip1.mp4",
+                    "path": "/media/frigate/clips/clip1.mp4",
+                    "size": 1,
+                    "modified_at": "",
+                    "video": video,
+                    "audio": {"has_audio": False},
+                    "container": {"duration": 1.0},
+                },
+                {
+                    "name": "clip10.mp4",
+                    "path": "/media/frigate/clips/clip10.mp4",
+                    "size": 1,
+                    "modified_at": "",
+                    "video": video,
+                    "audio": {"has_audio": False},
+                    "container": {"duration": 1.0},
+                },
+            ],
+            "video": video,
+            "total_duration": 2.0,
+        }
+
+    def test_creates_directory_camera_from_reference_target(self):
+        directory = Path("/media/frigate/clips")
+        metadata = self.directory_metadata()
+        manifest = {
+            "files": [
+                {"name": entry["name"], "intermediate": f"media/{entry['name']}.mkv"}
+                for entry in metadata["files"]
+            ]
+        }
+        target = local_video_directory.TranscodeTarget(1920, 1080, 30.0)
+
+        with (
+            patch.object(
+                local_video,
+                "validate_local_video_source",
+                return_value=(directory, "directory"),
+            ),
+            patch.object(
+                local_video.local_video_directory,
+                "scan_directory_videos",
+                return_value=[
+                    Path("/media/frigate/clips/clip1.mp4"),
+                    Path("/media/frigate/clips/clip10.mp4"),
+                ],
+            ),
+            patch.object(
+                local_video,
+                "probe_local_video_directory",
+                return_value=metadata,
+            ),
+            patch.object(
+                local_video,
+                "prepare_local_video_directory_loop",
+                return_value=(self.playlist, manifest, target),
+            ) as prepare_directory,
+            patch.object(
+                local_video,
+                "apply_config_set",
+                return_value=JSONResponse(status_code=200, content={"success": True}),
+            ) as apply_config,
+        ):
+            response = local_video.create_local_video_camera(
+                self.request,
+                local_video.LocalVideoCameraBody(
+                    name="local_demo",
+                    path=str(directory),
+                ),
+            )
+
+        self.assertEqual(response["source_type"], "directory")
+        self.assertEqual(response["file_count"], 2)
+        self.assertEqual(response["path"], str(directory))
+        self.assertEqual(response["playlist"], str(self.playlist))
+        prepare_directory.assert_called_once()
+        config_data = apply_config.call_args.args[1].config_data
+        self.assertNotIn("go2rtc", config_data)
+        camera = config_data["cameras"]["local_demo"]
+        self.assertEqual(camera["detect"], {"width": 1280, "height": 720, "fps": 10})
+        self.assertEqual(camera["ffmpeg"]["inputs"][0]["path"], str(self.playlist))
+        self.assertEqual(
+            camera["ffmpeg"]["inputs"][0]["input_args"],
+            "-f concat -safe 0 -re",
+        )
+
+    def test_directory_generation_failure_does_not_write_config(self):
+        directory = Path("/media/frigate/clips")
+
+        with (
+            patch.object(
+                local_video,
+                "validate_local_video_source",
+                return_value=(directory, "directory"),
+            ),
+            patch.object(
+                local_video.local_video_directory,
+                "scan_directory_videos",
+                return_value=[Path("/media/frigate/clips/clip1.mp4")],
+            ),
+            patch.object(
+                local_video,
+                "probe_local_video_directory",
+                return_value=self.directory_metadata(),
+            ),
+            patch.object(
+                local_video,
+                "prepare_local_video_directory_loop",
+                side_effect=local_video_directory.LocalVideoDirectoryError(
+                    "transcode_failed",
+                    "clip10.mp4 could not be transcoded.",
+                ),
+            ),
+            patch.object(local_video, "apply_config_set") as apply_config,
+        ):
+            response = local_video.create_local_video_camera(
+                self.request,
+                local_video.LocalVideoCameraBody(
+                    name="local_demo",
+                    path=str(directory),
+                ),
+            )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(json.loads(response.body)["error"], "transcode_failed")
+        apply_config.assert_not_called()
+        self.cleanup_loop.assert_not_called()
+
+    def test_directory_config_write_failure_cleans_generated_artifacts(self):
+        directory = Path("/media/frigate/clips")
+        metadata = self.directory_metadata()
+        manifest = {"files": [{"name": "clip1.mp4", "intermediate": "media/a.mkv"}]}
+        target = local_video_directory.TranscodeTarget(640, 480, 10.0)
+
+        with (
+            patch.object(
+                local_video,
+                "validate_local_video_source",
+                return_value=(directory, "directory"),
+            ),
+            patch.object(
+                local_video.local_video_directory,
+                "scan_directory_videos",
+                return_value=[Path("/media/frigate/clips/clip1.mp4")],
+            ),
+            patch.object(
+                local_video,
+                "probe_local_video_directory",
+                return_value=metadata,
+            ),
+            patch.object(
+                local_video,
+                "prepare_local_video_directory_loop",
+                return_value=(self.playlist, manifest, target),
+            ),
+            patch.object(
+                local_video,
+                "apply_config_set",
+                side_effect=RuntimeError("write failed"),
+            ),
+        ):
+            response = local_video.create_local_video_camera(
+                self.request,
+                local_video.LocalVideoCameraBody(
+                    name="local_demo",
+                    path=str(directory),
+                ),
+            )
+
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(
+            json.loads(response.body)["error"],
+            "config_write_failed",
+        )
+        self.cleanup_loop.assert_called_once_with("local_demo")
+
     def test_probe_failure_does_not_write_config(self):
         with (
             patch.object(
                 local_video,
-                "validate_local_video_path",
-                return_value=self.path,
+                "validate_local_video_source",
+                return_value=(self.path, "file"),
             ),
             patch.object(
                 local_video,
@@ -780,6 +1206,8 @@ class TestLocalVideoLoopArtifacts(unittest.TestCase):
             contents.count("file "),
             local_video_loop.calculate_loop_repetitions(60.0) * 2,
         )
+        self.assertFalse((self.loop_root / "front_door" / "manifest.json").exists())
+        self.assertFalse((self.loop_root / "front_door" / "media").exists())
         self.assertEqual(source.read_bytes(), b"source-bytes")
 
     def test_prepare_loop_failure_removes_partial_artifacts(self):
@@ -800,6 +1228,171 @@ class TestLocalVideoLoopArtifacts(unittest.TestCase):
         self.assertEqual([entry.name for entry in self.loop_root.iterdir()], [])
         self.assertEqual(source.read_bytes(), b"source-bytes")
 
+    def directory_metadata(self) -> dict:
+        return {
+            "source_type": "directory",
+            "video": {
+                "width": 640,
+                "height": 480,
+                "fps": 10.0,
+                "duration": 2.0,
+            },
+            "files": [
+                {"name": "clip1.mp4", "path": "/media/frigate/clips/clip1.mp4"},
+                {"name": "clip10.mp4", "path": "/media/frigate/clips/clip10.mp4"},
+            ],
+        }
+
+    def test_prepare_directory_loop_writes_playlist_with_final_paths(self):
+        source_dir = self.root / "clips"
+        source_dir.mkdir()
+        manifest = {
+            "files": [
+                {
+                    "name": "clip1.mp4",
+                    "intermediate": "media/aa-clip1.mkv",
+                    "duration": 2.0,
+                },
+                {
+                    "name": "clip10.mp4",
+                    "intermediate": "media/bb-clip10.mkv",
+                    "duration": 3.0,
+                },
+            ]
+        }
+        target = local_video_directory.TranscodeTarget(640, 480, 10.0)
+
+        with patch.object(
+            local_video.local_video_directory,
+            "prepare_directory_media",
+            return_value=manifest,
+        ):
+            playlist, result_manifest, result_target = (
+                local_video.prepare_local_video_directory_loop(
+                    self.ffmpeg,
+                    "front_door",
+                    source_dir,
+                    self.directory_metadata(),
+                )
+            )
+
+        final = self.loop_root / "front_door"
+        self.assertEqual(playlist, final / "loop.ffconcat")
+        self.assertEqual(result_manifest, manifest)
+        self.assertEqual(result_target, target)
+        contents = playlist.read_text(encoding="utf-8")
+        self.assertIn(str(final / "media/aa-clip1.mkv"), contents)
+        self.assertIn(str(final / "media/bb-clip10.mkv"), contents)
+        self.assertIn(str(final / "gap.mkv"), contents)
+        repetitions = local_video_loop.calculate_sequence_repetitions([2.0, 3.0])
+        self.assertEqual(contents.count("file "), repetitions * 2 * 2)
+        self.assertEqual(
+            [entry.name for entry in self.loop_root.iterdir()],
+            ["front_door"],
+        )
+
+    def test_prepare_directory_loop_failure_preserves_existing_playlist(self):
+        final = self.loop_root / "front_door"
+        final.mkdir()
+        old_playlist = "ffconcat version 1.0\nfile '/old'\n"
+        (final / "loop.ffconcat").write_text(old_playlist, encoding="utf-8")
+        (final / "gap.mkv").write_bytes(b"old-gap")
+        source_dir = self.root / "clips"
+        source_dir.mkdir()
+
+        with patch.object(
+            local_video.local_video_directory,
+            "prepare_directory_media",
+            side_effect=local_video_directory.LocalVideoDirectoryError(
+                "transcode_failed",
+                "clip10.mp4 could not be transcoded.",
+            ),
+        ):
+            with self.assertRaises(local_video_directory.LocalVideoDirectoryError):
+                local_video.prepare_local_video_directory_loop(
+                    self.ffmpeg,
+                    "front_door",
+                    source_dir,
+                    self.directory_metadata(),
+                )
+
+        self.assertEqual(
+            (final / "loop.ffconcat").read_text(encoding="utf-8"),
+            old_playlist,
+        )
+        self.assertEqual((final / "gap.mkv").read_bytes(), b"old-gap")
+        self.assertEqual(
+            [entry.name for entry in self.loop_root.iterdir()],
+            ["front_door"],
+        )
+
+    def test_prepare_directory_loop_replaces_old_intermediates(self):
+        final = self.loop_root / "front_door"
+        old_media = final / "media"
+        old_media.mkdir(parents=True)
+        (old_media / "old-intermediate.mkv").write_bytes(b"old")
+        (final / "loop.ffconcat").write_text("ffconcat version 1.0\n")
+        (final / "gap.mkv").write_bytes(b"old-gap")
+        source_dir = self.root / "clips"
+        source_dir.mkdir()
+        source = source_dir / "clip1.mp4"
+        source.write_bytes(b"clip")
+        metadata = {
+            "video": {
+                "width": 640,
+                "height": 480,
+                "fps": 10.0,
+                "duration": 1.0,
+            },
+            "files": [
+                {
+                    "name": "clip1.mp4",
+                    "path": str(source),
+                    "size": source.stat().st_size,
+                    "video": {"duration": 1.0},
+                    "audio": {"has_audio": False},
+                }
+            ],
+        }
+
+        def fake_transcode(ffmpeg, src, output, target, *, has_audio):
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_bytes(b"new:" + src.name.encode())
+
+        def fake_gap(ffmpeg, target, output):
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_bytes(b"new-gap")
+            return output
+
+        with (
+            patch.object(
+                local_video.local_video_directory,
+                "transcode_local_video",
+                side_effect=fake_transcode,
+            ),
+            patch.object(
+                local_video.local_video_directory,
+                "generate_directory_gap",
+                side_effect=fake_gap,
+            ),
+        ):
+            playlist, manifest, _target = (
+                local_video.prepare_local_video_directory_loop(
+                    self.ffmpeg,
+                    "front_door",
+                    source_dir,
+                    metadata,
+                )
+            )
+
+        self.assertFalse((final / "media" / "old-intermediate.mkv").exists())
+        expected_name = Path(manifest["files"][0]["intermediate"]).name
+        self.assertEqual(
+            [entry.name for entry in (final / "media").iterdir()],
+            [expected_name],
+        )
+        self.assertTrue(playlist.exists())
+
     def test_cleanup_removes_only_managed_directories(self):
         managed = self.loop_root / "front_door"
         managed.mkdir()
@@ -811,6 +1404,42 @@ class TestLocalVideoLoopArtifacts(unittest.TestCase):
 
         self.assertFalse(managed.exists())
         self.assertTrue(other.exists())
+
+    def test_cleanup_preserves_the_source_directory(self):
+        source_dir = self.root / "clips"
+        source_dir.mkdir()
+        source = source_dir / "clip1.mp4"
+        source.write_bytes(b"source-video")
+        managed = self.loop_root / "front_door"
+        media = managed / "media"
+        media.mkdir(parents=True)
+        (media / "aa-clip1.mkv").write_bytes(b"intermediate")
+        (managed / "gap.mkv").write_bytes(b"gap")
+        (managed / "manifest.json").write_text("{}", encoding="utf-8")
+        playlist = managed / "loop.ffconcat"
+        playlist.write_text("ffconcat version 1.0\n", encoding="utf-8")
+
+        self.assertTrue(local_video.cleanup_local_video_loop_path(playlist))
+        self.assertFalse(managed.exists())
+        self.assertTrue(source.exists())
+        self.assertEqual(source.read_bytes(), b"source-video")
+        self.assertTrue(source_dir.exists())
+
+        managed.mkdir()
+        local_video.cleanup_local_video_loop("front_door")
+        self.assertFalse(managed.exists())
+        self.assertTrue(source.exists())
+
+    def test_cleanup_ignores_source_paths(self):
+        source_dir = self.root / "clips"
+        source_dir.mkdir()
+        source = source_dir / "clip1.mp4"
+        source.write_bytes(b"source-video")
+
+        self.assertFalse(local_video.cleanup_local_video_loop_path(source_dir))
+        self.assertFalse(local_video.cleanup_local_video_loop_path(source))
+        self.assertTrue(source.exists())
+        self.assertEqual(source.read_bytes(), b"source-video")
 
     def test_cleanup_path_ignores_unmanaged_paths(self):
         source = self.root / "source.mp4"
@@ -923,6 +1552,225 @@ class TestLocalVideoLoopIntegration(unittest.TestCase):
 
     def test_prepares_gap_for_source_with_audio(self):
         self.verify_loop(with_audio=True)
+
+
+class TestRebuildLocalVideoDirectories(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp_dir.name)
+        self.media_root = self.root / "media"
+        self.media_root.mkdir()
+        self.loop_root = self.root / "loops"
+        self.loop_root.mkdir()
+        self.addCleanup(self.temp_dir.cleanup)
+
+        for name, value in (
+            ("MEDIA_ROOT", self.media_root),
+            ("LOCAL_VIDEO_LOOP_ROOT", self.loop_root),
+        ):
+            patcher = patch.object(local_video, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        self.ffmpeg = SimpleNamespace(ffmpeg_path="ffmpeg", ffprobe_path="ffprobe")
+        self.target = local_video_directory.TranscodeTarget(640, 480, 10.0)
+
+    def create_source(self, camera: str) -> Path:
+        directory = self.media_root / camera
+        directory.mkdir()
+        (directory / "clip1.mp4").write_bytes(b"video")
+        return directory
+
+    def write_manifest(
+        self, camera: str, source_path: Path, payload: str | None = None
+    ) -> tuple[Path, str]:
+        camera_dir = self.loop_root / camera
+        camera_dir.mkdir(parents=True)
+
+        if payload is None:
+            local_video_directory.write_directory_manifest(
+                camera_dir / local_video_directory.LOCAL_VIDEO_MANIFEST_NAME,
+                {
+                    "version": local_video_directory.LOCAL_VIDEO_MANIFEST_VERSION,
+                    "source_type": "directory",
+                    "source_path": str(source_path),
+                    "gap_seconds": 5,
+                    "target": local_video_directory.manifest_target(self.target),
+                    "files": [],
+                },
+            )
+        else:
+            (camera_dir / local_video_directory.LOCAL_VIDEO_MANIFEST_NAME).write_text(
+                payload, encoding="utf-8"
+            )
+
+        old_playlist = "ffconcat version 1.0\nfile '/old'\n"
+        (camera_dir / "loop.ffconcat").write_text(old_playlist, encoding="utf-8")
+        return camera_dir, old_playlist
+
+    def directory_metadata(self, source_dir: Path) -> dict:
+        source = source_dir / "clip1.mp4"
+        return {
+            "source_type": "directory",
+            "directory": {
+                "name": source_dir.name,
+                "path": str(source_dir),
+                "video_count": 1,
+            },
+            "files": [
+                {
+                    "name": source.name,
+                    "path": str(source),
+                    "size": source.stat().st_size,
+                    "video": {"duration": 1.0},
+                    "audio": {"has_audio": False},
+                }
+            ],
+            "video": {
+                "width": 640,
+                "height": 480,
+                "fps": 10.0,
+                "duration": 1.0,
+            },
+            "total_duration": 1.0,
+        }
+
+    def test_rebuilds_directory_cameras_from_their_manifest(self):
+        source_dir = self.create_source("front_door")
+        camera_dir, _old = self.write_manifest("front_door", source_dir)
+        playlist = camera_dir / "loop.ffconcat"
+
+        with (
+            patch.object(
+                local_video,
+                "probe_local_video_directory",
+                return_value=self.directory_metadata(source_dir),
+            ) as probe,
+            patch.object(
+                local_video,
+                "prepare_local_video_directory_loop",
+                return_value=(playlist, {"files": []}, self.target),
+            ) as prepare,
+        ):
+            rebuilt = local_video.rebuild_local_video_directory_cameras(
+                self.ffmpeg,
+                {"front_door": object()},
+            )
+
+        self.assertEqual(rebuilt, {"front_door": playlist})
+        probe.assert_called_once()
+        prepare.assert_called_once()
+
+    def test_failure_for_one_camera_does_not_block_others(self):
+        missing = self.media_root / "missing"
+        _camera_dir, old_playlist = self.write_manifest("front_door", missing)
+        source_dir = self.create_source("back_yard")
+        camera_dir, _old = self.write_manifest("back_yard", source_dir)
+        playlist = camera_dir / "loop.ffconcat"
+
+        def prepare(_ffmpeg, camera, _source, _metadata):
+            self.assertEqual(camera, "back_yard")
+            return playlist, {"files": []}, self.target
+
+        with (
+            patch.object(
+                local_video,
+                "probe_local_video_directory",
+                return_value=self.directory_metadata(source_dir),
+            ),
+            patch.object(
+                local_video,
+                "prepare_local_video_directory_loop",
+                side_effect=prepare,
+            ),
+            self.assertLogs("frigate.api.local_video", level="WARNING"),
+        ):
+            rebuilt = local_video.rebuild_local_video_directory_cameras(
+                self.ffmpeg,
+                {"front_door": object(), "back_yard": object()},
+            )
+
+        self.assertEqual(rebuilt, {"back_yard": playlist})
+        self.assertEqual(
+            (self.loop_root / "front_door" / "loop.ffconcat").read_text(
+                encoding="utf-8"
+            ),
+            old_playlist,
+        )
+
+    def test_keeps_old_playlist_when_the_folder_is_empty(self):
+        source_dir = self.media_root / "empty"
+        source_dir.mkdir()
+        camera_dir, old_playlist = self.write_manifest("front_door", source_dir)
+
+        with (
+            patch.object(local_video, "prepare_local_video_directory_loop") as prepare,
+            self.assertLogs("frigate.api.local_video", level="WARNING"),
+        ):
+            rebuilt = local_video.rebuild_local_video_directory_cameras(
+                self.ffmpeg,
+                {"front_door": object()},
+            )
+
+        self.assertEqual(rebuilt, {})
+        prepare.assert_not_called()
+        self.assertEqual(
+            (camera_dir / "loop.ffconcat").read_text(encoding="utf-8"),
+            old_playlist,
+        )
+
+    def test_rejects_manifest_sources_outside_the_media_root(self):
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "clip1.mp4").write_bytes(b"video")
+        camera_dir, old_playlist = self.write_manifest("front_door", outside)
+
+        with (
+            patch.object(local_video, "prepare_local_video_directory_loop") as prepare,
+            self.assertLogs("frigate.api.local_video", level="WARNING"),
+        ):
+            rebuilt = local_video.rebuild_local_video_directory_cameras(
+                self.ffmpeg,
+                {"front_door": object()},
+            )
+
+        self.assertEqual(rebuilt, {})
+        prepare.assert_not_called()
+        self.assertEqual(
+            (camera_dir / "loop.ffconcat").read_text(encoding="utf-8"),
+            old_playlist,
+        )
+
+    def test_ignores_invalid_manifests_and_non_directory_cameras(self):
+        self.write_manifest("front_door", self.media_root, payload="{not json")
+        (self.loop_root / "back_yard").mkdir()
+
+        with (
+            patch.object(local_video, "prepare_local_video_directory_loop") as prepare,
+            self.assertLogs("frigate.api.local_video", level="WARNING"),
+        ):
+            rebuilt = local_video.rebuild_local_video_directory_cameras(
+                self.ffmpeg,
+                {"front_door": object(), "back_yard": object()},
+            )
+
+        self.assertEqual(rebuilt, {})
+        prepare.assert_not_called()
+
+    def test_app_rebuilds_before_camera_processes_start(self):
+        from frigate.app import FrigateApp
+
+        app = FrigateApp.__new__(FrigateApp)
+        config = SimpleNamespace(ffmpeg=object(), cameras={"front_door": object()})
+        app.config_holder = SimpleNamespace(config=config)
+
+        with patch(
+            "frigate.api.local_video.rebuild_local_video_directory_cameras",
+            return_value={"front_door": Path("/config/loop.ffconcat")},
+        ) as rebuild:
+            app.rebuild_local_video_directory_loops()
+
+        rebuild.assert_called_once_with(config.ffmpeg, config.cameras)
 
 
 if __name__ == "__main__":

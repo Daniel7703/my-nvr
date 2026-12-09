@@ -2,12 +2,13 @@
 
 import asyncio
 import base64
+import contextlib
 import json
 import logging
 import operator
 import time
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import reduce
 from typing import Any, Literal
 
@@ -15,8 +16,12 @@ import cv2
 import numpy as np
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from peewee import DoesNotExist, fn
+from playhouse.sqliteq import SqliteQueueDatabase
 from pydantic import BaseModel, Field
 
+from frigate.api import chat_harness
+from frigate.api.agent_permissions import AlwaysAllowPolicy
 from frigate.api.auth import (
     allow_any_authenticated,
     get_allowed_cameras_for_filter,
@@ -36,6 +41,7 @@ from frigate.api.defs.request.chat_body import ChatCompletionRequest
 from frigate.api.defs.response.chat_response import (
     ChatCompletionResponse,
     ChatMessageResponse,
+    ChatNotice,
     ToolCall,
     ToolCallInvocation,
 )
@@ -47,9 +53,23 @@ from frigate.config.classification import SemanticSearchModelEnum
 from frigate.genai.prompts import (
     build_chat_system_prompt,
     get_attribute_classifications,
+)
+from frigate.genai.tool_images import split_tool_image
+from frigate.genai.tool_registry import (
     get_tool_definitions,
+    get_tool_implementation,
+    get_tool_implementation_names,
     get_write_tool_names,
+    register_tool_implementation,
     strip_tool_access,
+)
+from frigate.genai.trace_blocks import (
+    TraceBlock,
+    TraceRecorder,
+    store_trace_blocks,
+    trace_delta_chunk,
+    trace_end_chunk,
+    trace_start_chunk,
 )
 from frigate.genai.utils import (
     build_assistant_message_for_conversation,
@@ -63,7 +83,15 @@ from frigate.jobs.vlm_watch import (
     start_vlm_watch_job,
     stop_vlm_watch_job,
 )
-from frigate.models import Event, Export, ExportCase
+from frigate.models import (
+    ChatConversation,
+    ChatMessage,
+    ChatPendingApproval,
+    ChatTraceBlock,
+    Event,
+    Export,
+    ExportCase,
+)
 from frigate.record.export import PlaybackSourceEnum
 from frigate.util.file import get_event_thumbnail_bytes, load_event_snapshot_image
 from frigate.util.object_names import get_categorized_object_names
@@ -95,6 +123,512 @@ class VLMMonitorRequest(BaseModel):
     zones: list[str] = []
 
 
+class ConversationCreateRequest(BaseModel):
+    """Request model for creating a chat conversation."""
+
+    title: str | None = Field(default=None, max_length=200)
+
+
+class ConversationRenameRequest(BaseModel):
+    """Request model for renaming a chat conversation."""
+
+    title: str = Field(min_length=1, max_length=200)
+
+
+class AlwaysAllowRequest(BaseModel):
+    """Request model for always allowing one write tool."""
+
+    tool: str = Field(min_length=1)
+
+
+def _now() -> datetime:
+    """Return the current UTC time without a timezone, as the columns store it."""
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
+def _iso(value: datetime | None) -> str | None:
+    """Return a stored timestamp as an ISO 8601 string."""
+    return value.isoformat() if value is not None else None
+
+
+def _chat_atomic() -> Any:
+    """Return a transaction context for the database the chat tables use."""
+    database = ChatConversation._meta.database
+
+    if database is None:
+        raise RuntimeError("Chat models are not bound to a database")
+
+    if isinstance(database, SqliteQueueDatabase):
+        # The queue database serializes writes on a single writer thread but
+        # does not expose transaction context managers.
+        return contextlib.nullcontext()
+
+    return database.atomic()
+
+
+def _request_username(request: Request) -> str:
+    """Return the authenticated user the request was made by."""
+    username = request.headers.get("remote-user", "")
+
+    if not username:
+        raise HTTPException(status_code=401, detail="No authorization headers.")
+
+    return username
+
+
+def _conversation_for_user(conversation_id: str, username: str) -> ChatConversation:
+    """Return the conversation when the user owns it, otherwise raise 404.
+
+    A conversation owned by somebody else is reported the same way as a
+    conversation that does not exist, so the endpoints never reveal which
+    conversations other users have.
+    """
+    try:
+        return ChatConversation.get(
+            (ChatConversation.id == conversation_id)
+            & (ChatConversation.user == username)
+        )
+    except DoesNotExist:
+        raise HTTPException(status_code=404, detail="Conversation not found") from None
+
+
+def _serialize_conversation(conversation: ChatConversation) -> dict[str, Any]:
+    """Return a conversation as a JSON-serializable dict."""
+    return {
+        "id": conversation.id,
+        "title": conversation.title,
+        "frozen_at": _iso(conversation.frozen_at),
+        "created_at": _iso(conversation.created_at),
+        "updated_at": _iso(conversation.updated_at),
+    }
+
+
+def _serialize_message(message: ChatMessage) -> dict[str, Any]:
+    """Return a stored message as a JSON-serializable dict."""
+    return {
+        "id": message.id,
+        "seq": message.seq,
+        "role": message.role,
+        "content": message.content,
+        "tool_calls": message.tool_calls,
+        "tool_call_id": message.tool_call_id,
+        "name": message.name,
+        "created_at": _iso(message.created_at),
+    }
+
+
+def _serialize_trace_block(block: ChatTraceBlock) -> dict[str, Any]:
+    """Return a stored trace block as a JSON-serializable dict."""
+    return {
+        "id": block.id,
+        "message_id": block.message_id,
+        "seq": block.seq,
+        "kind": block.kind,
+        "parent_id": block.parent_id,
+        "title": block.title,
+        "status": block.status,
+        "started_at": _iso(block.started_at),
+        "ended_at": _iso(block.ended_at),
+        "content": block.content,
+        "meta": block.meta,
+    }
+
+
+def _serialize_pending_approval(approval: ChatPendingApproval) -> dict[str, Any]:
+    """Return a paused write tool call as a JSON-serializable dict."""
+    return {
+        "id": approval.id,
+        "run_id": approval.run_id,
+        "call_id": approval.call_id,
+        "tool_name": approval.tool_name,
+        "arguments": approval.arguments,
+        "status": approval.status,
+        "created_at": _iso(approval.created_at),
+        "decided_at": _iso(approval.decided_at),
+    }
+
+
+def _resolve_conversation(
+    conversation_id: str | None, username: str
+) -> ChatConversation:
+    """Return the conversation to continue, creating one when no id is given.
+
+    Args:
+        conversation_id: The conversation to continue, or None to start a new one.
+        username: The authenticated user, who must own the conversation.
+
+    Returns:
+        The conversation row.
+
+    Raises:
+        HTTPException: If the conversation does not exist or belongs to another user.
+    """
+    if conversation_id:
+        return _conversation_for_user(conversation_id, username)
+
+    now = _now()
+    return ChatConversation.create(
+        id=uuid.uuid4().hex,
+        user=username,
+        title=None,
+        frozen_at=now,
+        created_at=now,
+        updated_at=now,
+    )
+
+
+def _stored_message_to_wire(message: ChatMessage) -> dict[str, Any]:
+    """Return a stored message in the shape providers expect."""
+    wire: dict[str, Any] = {
+        "role": message.role,
+        "content": message.content,
+    }
+
+    if message.tool_call_id is not None:
+        wire["tool_call_id"] = message.tool_call_id
+
+    if message.name is not None:
+        wire["name"] = message.name
+
+    if message.tool_calls is not None:
+        wire["tool_calls"] = message.tool_calls
+
+    return wire
+
+
+def _load_conversation_messages(conversation_id: str) -> list[dict[str, Any]]:
+    """Return the stored transcript of a conversation in transcript order."""
+    return [
+        _stored_message_to_wire(message)
+        for message in ChatMessage.select()
+        .where(ChatMessage.conversation_id == conversation_id)
+        .order_by(ChatMessage.seq)
+    ]
+
+
+def _append_messages(conversation_id: str, messages: list[dict[str, Any]]) -> list[str]:
+    """Append messages to the stored transcript of a conversation.
+
+    Returns:
+        The ids of the stored messages, in the order they were appended.
+    """
+    if not messages:
+        return []
+
+    now = _now()
+    message_ids: list[str] = []
+
+    with _chat_atomic():
+        seq = (
+            ChatMessage.select(fn.MAX(ChatMessage.seq))
+            .where(ChatMessage.conversation_id == conversation_id)
+            .scalar()
+            or 0
+        )
+
+        for message in messages:
+            seq += 1
+            message_id = uuid.uuid4().hex
+            ChatMessage.create(
+                id=message_id,
+                conversation_id=conversation_id,
+                seq=seq,
+                role=message["role"],
+                content=message.get("content"),
+                tool_calls=message.get("tool_calls"),
+                tool_call_id=message.get("tool_call_id"),
+                name=message.get("name"),
+                created_at=now,
+            )
+            message_ids.append(message_id)
+
+        ChatConversation.update(updated_at=now).where(
+            ChatConversation.id == conversation_id
+        ).execute()
+
+    return message_ids
+
+
+def _tail_message_id(conversation_id: str) -> str | None:
+    """Return the id of the last stored message of a conversation."""
+    message = (
+        ChatMessage.select()
+        .where(ChatMessage.conversation_id == conversation_id)
+        .order_by(ChatMessage.seq.desc())
+        .first()
+    )
+    return message.id if message is not None else None
+
+
+def _stored_run_id(conversation_id: str, call_ids: list[str]) -> str | None:
+    """Return the run the stored approvals of these tool calls belong to.
+
+    A conversation that is resumed after an approval pause continues the run
+    that paused, so the run id is read back from the stored approvals instead
+    of being replaced by a new one.
+    """
+    if not call_ids:
+        return None
+
+    approval = (
+        ChatPendingApproval.select()
+        .where(
+            (ChatPendingApproval.conversation_id == conversation_id)
+            & (ChatPendingApproval.call_id.in_(call_ids))
+        )
+        .order_by(ChatPendingApproval.created_at.desc())
+        .first()
+    )
+    return approval.run_id if approval is not None else None
+
+
+def _store_pending_approvals(
+    conversation_id: str,
+    run_id: str,
+    awaiting: list[dict[str, Any]],
+) -> None:
+    """Store the write tool calls a run paused on.
+
+    The rows are what makes a paused run survive a refresh or a restart: the
+    client reads them back with the conversation and sends its decisions for
+    their call ids.
+    """
+    if not awaiting:
+        return
+
+    now = _now()
+
+    with _chat_atomic():
+        for call in awaiting:
+            already_stored = (
+                ChatPendingApproval.select()
+                .where(
+                    (ChatPendingApproval.conversation_id == conversation_id)
+                    & (ChatPendingApproval.call_id == call["id"])
+                )
+                .exists()
+            )
+
+            if already_stored:
+                continue
+
+            ChatPendingApproval.create(
+                id=uuid.uuid4().hex,
+                conversation_id=conversation_id,
+                run_id=run_id,
+                call_id=call["id"],
+                tool_name=call["name"],
+                arguments=call.get("arguments") or {},
+                status="pending",
+                created_at=now,
+                decided_at=None,
+            )
+
+
+def _record_approval_decisions(conversation_id: str, statuses: dict[str, str]) -> None:
+    """Record the outcome of the stored approvals that were just decided.
+
+    Only approvals that are still pending are updated, so a decision never
+    overwrites an outcome that was already recorded.
+    """
+    if not statuses:
+        return
+
+    now = _now()
+
+    with _chat_atomic():
+        for call_id, status in statuses.items():
+            ChatPendingApproval.update(status=status, decided_at=now).where(
+                (ChatPendingApproval.conversation_id == conversation_id)
+                & (ChatPendingApproval.call_id == call_id)
+                & (ChatPendingApproval.status == "pending")
+            ).execute()
+
+
+def _record_approval_failures(conversation_id: str, call_ids: list[str]) -> None:
+    """Mark the stored approvals of tool calls that failed while running."""
+    if not call_ids:
+        return
+
+    now = _now()
+
+    with _chat_atomic():
+        for call_id in call_ids:
+            ChatPendingApproval.update(status="failed", decided_at=now).where(
+                (ChatPendingApproval.conversation_id == conversation_id)
+                & (ChatPendingApproval.call_id == call_id)
+            ).execute()
+
+
+def _chat_system_message(
+    config: FrigateConfig,
+    allowed_cameras: list[str],
+    semantic_search_enabled: bool,
+    attribute_classifications: list[dict[str, Any]],
+    frozen_at: datetime,
+) -> dict[str, Any]:
+    """Return the system message for a conversation.
+
+    The prompt is rebuilt from the timestamp frozen when the conversation was
+    created, so the prefix stays byte-identical across turns.
+    """
+    local_time = frozen_at.replace(tzinfo=UTC).astimezone().replace(tzinfo=None)
+    return {
+        "role": "system",
+        "content": build_chat_system_prompt(
+            config=config,
+            allowed_cameras=allowed_cameras,
+            semantic_search_enabled=semantic_search_enabled,
+            attribute_classifications=attribute_classifications,
+            now=local_time,
+        ),
+    }
+
+
+@router.get(
+    "/chat/conversations",
+    dependencies=[Depends(allow_any_authenticated())],
+    summary="List conversations",
+    description="Returns the conversations created by the authenticated user.",
+)
+def list_conversations(request: Request) -> JSONResponse:
+    """List the conversations the authenticated user created."""
+    username = _request_username(request)
+    conversations = (
+        ChatConversation.select()
+        .where(ChatConversation.user == username)
+        .order_by(ChatConversation.updated_at.desc())
+    )
+    return JSONResponse(
+        content={
+            "conversations": [
+                _serialize_conversation(conversation) for conversation in conversations
+            ]
+        }
+    )
+
+
+@router.post(
+    "/chat/conversations",
+    dependencies=[Depends(allow_any_authenticated())],
+    summary="Create a conversation",
+    description="Creates an empty conversation owned by the authenticated user.",
+)
+def create_conversation(
+    request: Request,
+    body: ConversationCreateRequest | None = Body(default=None),
+) -> JSONResponse:
+    """Create a conversation owned by the authenticated user."""
+    username = _request_username(request)
+    now = _now()
+    title = ((body.title if body is not None else "") or "").strip() or None
+    conversation = ChatConversation.create(
+        id=uuid.uuid4().hex,
+        user=username,
+        title=title,
+        frozen_at=now,
+        created_at=now,
+        updated_at=now,
+    )
+    return JSONResponse(
+        content={"conversation": _serialize_conversation(conversation)},
+        status_code=201,
+    )
+
+
+@router.get(
+    "/chat/conversations/{conversation_id}",
+    dependencies=[Depends(allow_any_authenticated())],
+    summary="Get a conversation",
+    description="Returns a conversation with its messages, trace blocks and pending approvals.",
+)
+def get_conversation(request: Request, conversation_id: str) -> JSONResponse:
+    """Return one conversation with everything stored for it."""
+    username = _request_username(request)
+    conversation = _conversation_for_user(conversation_id, username)
+    messages = (
+        ChatMessage.select()
+        .where(ChatMessage.conversation_id == conversation_id)
+        .order_by(ChatMessage.seq)
+    )
+    trace_blocks = (
+        ChatTraceBlock.select()
+        .where(ChatTraceBlock.conversation_id == conversation_id)
+        .order_by(ChatTraceBlock.seq)
+    )
+    pending_approvals = (
+        ChatPendingApproval.select()
+        .where(
+            (ChatPendingApproval.conversation_id == conversation_id)
+            & (ChatPendingApproval.status == "pending")
+        )
+        .order_by(ChatPendingApproval.created_at)
+    )
+    return JSONResponse(
+        content={
+            "conversation": _serialize_conversation(conversation),
+            "messages": [_serialize_message(message) for message in messages],
+            "trace_blocks": [_serialize_trace_block(block) for block in trace_blocks],
+            "pending_approvals": [
+                _serialize_pending_approval(approval) for approval in pending_approvals
+            ],
+        }
+    )
+
+
+@router.patch(
+    "/chat/conversations/{conversation_id}",
+    dependencies=[Depends(allow_any_authenticated())],
+    summary="Rename a conversation",
+    description="Renames a conversation owned by the authenticated user.",
+)
+def rename_conversation(
+    request: Request,
+    conversation_id: str,
+    body: ConversationRenameRequest = Body(...),
+) -> JSONResponse:
+    """Rename a conversation owned by the authenticated user."""
+    username = _request_username(request)
+    conversation = _conversation_for_user(conversation_id, username)
+    title = body.title.strip()
+
+    if not title:
+        raise HTTPException(status_code=400, detail="Title must not be empty")
+
+    conversation.title = title
+    # Renaming must not reorder the list, so updated_at stays as it was.
+    conversation.save(only=[ChatConversation.title])
+    return JSONResponse(content={"conversation": _serialize_conversation(conversation)})
+
+
+@router.delete(
+    "/chat/conversations/{conversation_id}",
+    dependencies=[Depends(allow_any_authenticated())],
+    summary="Delete a conversation",
+    description="Deletes a conversation with its messages, trace blocks and pending approvals.",
+)
+def delete_conversation(request: Request, conversation_id: str) -> JSONResponse:
+    """Delete a conversation and everything stored for it."""
+    username = _request_username(request)
+    _conversation_for_user(conversation_id, username)
+
+    with _chat_atomic():
+        ChatMessage.delete().where(
+            ChatMessage.conversation_id == conversation_id
+        ).execute()
+        ChatTraceBlock.delete().where(
+            ChatTraceBlock.conversation_id == conversation_id
+        ).execute()
+        ChatPendingApproval.delete().where(
+            ChatPendingApproval.conversation_id == conversation_id
+        ).execute()
+        ChatConversation.delete().where(
+            ChatConversation.id == conversation_id
+        ).execute()
+
+    return JSONResponse(content={"success": True, "message": "Conversation deleted"})
+
+
 @router.get(
     "/chat/tools",
     dependencies=[Depends(allow_any_authenticated())],
@@ -112,6 +646,70 @@ def get_tools(request: Request) -> JSONResponse:
         embeddings_language=_embeddings_language(config),
     )
     return JSONResponse(content={"tools": tools})
+
+
+def _write_tool_names_for_config(request: Request) -> set[str]:
+    """Return the names of the write tools this server offers."""
+    config = request.app.frigate_config
+    semantic_search_enabled = bool(getattr(config.semantic_search, "enabled", False))
+    tools = get_tool_definitions(
+        semantic_search_enabled=semantic_search_enabled,
+        attribute_classifications=get_attribute_classifications(config),
+        embeddings_language=_embeddings_language(config),
+    )
+    return get_write_tool_names(tools)
+
+
+@router.get(
+    "/chat/always-allow",
+    dependencies=[Depends(allow_any_authenticated())],
+    summary="Get always allowed tools",
+    description="Returns the write tools this user always allows, which run without asking for approval.",
+)
+def get_always_allow(request: Request) -> JSONResponse:
+    """Return the write tools the user always allows."""
+    username = _request_username(request)
+
+    return JSONResponse(content={"tools": sorted(_always_allowed_tools(username))})
+
+
+@router.post(
+    "/chat/always-allow",
+    dependencies=[Depends(allow_any_authenticated())],
+    summary="Always allow a tool",
+    description="Adds a write tool to the tools this user always allows, so it runs without asking for approval.",
+)
+def add_always_allow(request: Request, body: AlwaysAllowRequest) -> JSONResponse:
+    """Add one write tool to the tools the user always allows."""
+    username = _request_username(request)
+
+    if body.tool not in _write_tool_names_for_config(request):
+        raise HTTPException(
+            status_code=400,
+            detail=f"{body.tool} is not a tool that changes state",
+        )
+
+    policy = AlwaysAllowPolicy()
+    policy.allow(username, body.tool)
+
+    return JSONResponse(content={"tools": sorted(policy.allowed_tools(username))})
+
+
+@router.delete(
+    "/chat/always-allow",
+    dependencies=[Depends(allow_any_authenticated())],
+    summary="Clear always allowed tools",
+    description="Removes every tool from the tools this user always allows, so each write tool asks again.",
+)
+def clear_always_allow(request: Request) -> JSONResponse:
+    """Remove every tool from the tools the user always allows."""
+    username = _request_username(request)
+    policy = AlwaysAllowPolicy()
+
+    for tool in policy.allowed_tools(username):
+        policy.revoke(username, tool)
+
+    return JSONResponse(content={"success": True, "tools": []})
 
 
 def _embeddings_language(config: FrigateConfig) -> Literal["english", "multi"]:
@@ -952,6 +1550,155 @@ async def _execute_get_event_image(
     return result
 
 
+async def _run_search_objects(
+    request: Request,
+    arguments: dict[str, Any],
+    allowed_cameras: list[str],
+) -> dict[str, Any]:
+    """Run search_objects and return its result as a dict."""
+    response = await _execute_search_objects(request, arguments, allowed_cameras)
+    try:
+        if hasattr(response, "body"):
+            body_str = response.body.decode("utf-8")
+            return json.loads(body_str)
+        elif hasattr(response, "content"):
+            return response.content
+        else:
+            return {}
+    except (json.JSONDecodeError, AttributeError) as e:
+        logger.warning(f"Failed to extract tool result: {e}")
+        return {"error": "Failed to parse tool result"}
+
+
+async def _run_get_categorized_object_names(
+    request: Request,
+    arguments: dict[str, Any],
+    allowed_cameras: list[str],
+) -> dict[str, Any]:
+    """Run get_categorized_object_names."""
+    return _execute_get_categorized_object_names(request, allowed_cameras)
+
+
+async def _run_find_similar_objects(
+    request: Request,
+    arguments: dict[str, Any],
+    allowed_cameras: list[str],
+) -> dict[str, Any]:
+    """Run find_similar_objects."""
+    return await _execute_find_similar_objects(request, arguments, allowed_cameras)
+
+
+async def _run_set_camera_state(
+    request: Request,
+    arguments: dict[str, Any],
+    allowed_cameras: list[str],
+) -> dict[str, Any]:
+    """Run set_camera_state."""
+    return await _execute_set_camera_state(request, arguments)
+
+
+async def _run_get_live_context(
+    request: Request,
+    arguments: dict[str, Any],
+    allowed_cameras: list[str],
+) -> dict[str, Any]:
+    """Run get_live_context for a single camera."""
+    camera = arguments.get("camera")
+    if not camera:
+        logger.error(
+            "Tool get_live_context failed: camera parameter is required. Arguments: %s",
+            json.dumps(arguments),
+        )
+        return {
+            "error": (
+                "get_live_context requires a single camera name; "
+                "wildcards and empty values are not supported. "
+                "Call this tool once per camera."
+            ),
+            "available_cameras": allowed_cameras,
+        }
+    return await _execute_get_live_context(request, camera, allowed_cameras)
+
+
+async def _run_start_camera_watch(
+    request: Request,
+    arguments: dict[str, Any],
+    allowed_cameras: list[str],
+) -> dict[str, Any]:
+    """Run start_camera_watch."""
+    return await _execute_start_camera_watch(request, arguments)
+
+
+async def _run_stop_camera_watch(
+    request: Request,
+    arguments: dict[str, Any],
+    allowed_cameras: list[str],
+) -> dict[str, Any]:
+    """Run stop_camera_watch."""
+    return _execute_stop_camera_watch(request)
+
+
+async def _run_get_profile_status(
+    request: Request,
+    arguments: dict[str, Any],
+    allowed_cameras: list[str],
+) -> dict[str, Any]:
+    """Run get_profile_status."""
+    return _execute_get_profile_status(request)
+
+
+async def _run_get_recap(
+    request: Request,
+    arguments: dict[str, Any],
+    allowed_cameras: list[str],
+) -> dict[str, Any]:
+    """Run get_recap."""
+    return _execute_get_recap(arguments, allowed_cameras)
+
+
+async def _run_get_export_cases(
+    request: Request,
+    arguments: dict[str, Any],
+    allowed_cameras: list[str],
+) -> dict[str, Any]:
+    """Run get_export_cases."""
+    return _execute_get_export_cases(allowed_cameras)
+
+
+async def _run_create_export(
+    request: Request,
+    arguments: dict[str, Any],
+    allowed_cameras: list[str],
+) -> dict[str, Any]:
+    """Run create_export."""
+    return await _execute_create_export(request, arguments, allowed_cameras)
+
+
+async def _run_get_event_image(
+    request: Request,
+    arguments: dict[str, Any],
+    allowed_cameras: list[str],
+) -> dict[str, Any]:
+    """Run get_event_image."""
+    return await _execute_get_event_image(request, arguments, allowed_cameras)
+
+
+register_tool_implementation("search_objects", _run_search_objects)
+register_tool_implementation(
+    "get_categorized_object_names", _run_get_categorized_object_names
+)
+register_tool_implementation("find_similar_objects", _run_find_similar_objects)
+register_tool_implementation("set_camera_state", _run_set_camera_state)
+register_tool_implementation("get_live_context", _run_get_live_context)
+register_tool_implementation("start_camera_watch", _run_start_camera_watch)
+register_tool_implementation("stop_camera_watch", _run_stop_camera_watch)
+register_tool_implementation("get_profile_status", _run_get_profile_status)
+register_tool_implementation("get_recap", _run_get_recap)
+register_tool_implementation("get_export_cases", _run_get_export_cases)
+register_tool_implementation("create_export", _run_create_export)
+register_tool_implementation("get_event_image", _run_get_event_image)
+
+
 async def _execute_tool_internal(
     tool_name: str,
     arguments: dict[str, Any],
@@ -963,66 +1710,18 @@ async def _execute_tool_internal(
 
     This is used by the chat completion endpoint to execute tools.
     """
-    if tool_name == "search_objects":
-        response = await _execute_search_objects(request, arguments, allowed_cameras)
-        try:
-            if hasattr(response, "body"):
-                body_str = response.body.decode("utf-8")
-                return json.loads(body_str)
-            elif hasattr(response, "content"):
-                return response.content
-            else:
-                return {}
-        except (json.JSONDecodeError, AttributeError) as e:
-            logger.warning(f"Failed to extract tool result: {e}")
-            return {"error": "Failed to parse tool result"}
-    elif tool_name == "get_categorized_object_names":
-        return _execute_get_categorized_object_names(request, allowed_cameras)
-    elif tool_name == "find_similar_objects":
-        return await _execute_find_similar_objects(request, arguments, allowed_cameras)
-    elif tool_name == "set_camera_state":
-        return await _execute_set_camera_state(request, arguments)
-    elif tool_name == "get_live_context":
-        camera = arguments.get("camera")
-        if not camera:
-            logger.error(
-                "Tool get_live_context failed: camera parameter is required. "
-                "Arguments: %s",
-                json.dumps(arguments),
-            )
-            return {
-                "error": (
-                    "get_live_context requires a single camera name; "
-                    "wildcards and empty values are not supported. "
-                    "Call this tool once per camera."
-                ),
-                "available_cameras": allowed_cameras,
-            }
-        return await _execute_get_live_context(request, camera, allowed_cameras)
-    elif tool_name == "start_camera_watch":
-        return await _execute_start_camera_watch(request, arguments)
-    elif tool_name == "stop_camera_watch":
-        return _execute_stop_camera_watch(request)
-    elif tool_name == "get_profile_status":
-        return _execute_get_profile_status(request)
-    elif tool_name == "get_recap":
-        return _execute_get_recap(arguments, allowed_cameras)
-    elif tool_name == "get_export_cases":
-        return _execute_get_export_cases(allowed_cameras)
-    elif tool_name == "create_export":
-        return await _execute_create_export(request, arguments, allowed_cameras)
-    elif tool_name == "get_event_image":
-        return await _execute_get_event_image(request, arguments, allowed_cameras)
-    else:
+    handler = get_tool_implementation(tool_name)
+
+    if handler is None:
         logger.error(
-            "Tool call failed: unknown tool %r. Expected one of: search_objects, find_similar_objects, "
-            "get_categorized_object_names, get_live_context, start_camera_watch, stop_camera_watch, "
-            "get_profile_status, get_recap, get_export_cases, create_export, get_event_image. "
-            "Arguments received: %s",
+            "Tool call failed: unknown tool %r. Expected one of: %s. Arguments received: %s",
             tool_name,
+            ", ".join(sorted(get_tool_implementation_names())),
             json.dumps(arguments),
         )
         return {"error": f"Unknown tool: {tool_name}"}
+
+    return await handler(request, arguments, allowed_cameras)
 
 
 async def _execute_start_camera_watch(
@@ -1289,12 +1988,39 @@ def _with_server_ids(tool_calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{**tc, "id": uuid.uuid4().hex[:9]} for tc in tool_calls]
 
 
+def _always_allowed_tools(username: str) -> set[str]:
+    """Return the write tools this user always allows.
+
+    The policy is a server side file, so it is the same in every browser and
+    survives a refresh. A policy that cannot be read must not stop chat: no
+    tool is always allowed then, and every write tool asks.
+
+    Args:
+        username: The user the policy is read for.
+
+    Returns:
+        The names of the write tools the user always allows.
+    """
+    try:
+        return set(AlwaysAllowPolicy().allowed_tools(username))
+    except (OSError, ValueError):
+        logger.exception("The always allow policy could not be read")
+        return set()
+
+
 def _tool_calls_awaiting_approval(
     pending_tool_calls: list[dict[str, Any]],
     body: ChatCompletionRequest,
     write_tools: set[str],
+    always_allowed: set[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Return the write tool calls the user still has to decide on."""
+    """Return the write tool calls the user still has to decide on.
+
+    A write tool the user always allows is not asked about again, so a call of
+    such a tool never pauses the turn.
+    """
+    allowed = always_allowed or set()
+
     return [
         {
             "id": tc["id"],
@@ -1302,7 +2028,9 @@ def _tool_calls_awaiting_approval(
             "arguments": tc.get("arguments") or {},
         }
         for tc in pending_tool_calls
-        if tc["name"] in write_tools and tc["id"] not in body.tool_decisions
+        if tc["name"] in write_tools
+        and tc["name"] not in allowed
+        and tc["id"] not in body.tool_decisions
     ]
 
 
@@ -1332,6 +2060,8 @@ async def _execute_pending_tools(
     request: Request,
     allowed_cameras: list[str],
     decisions: dict[str, str] | None = None,
+    failed_calls: list[str] | None = None,
+    timings: dict[str, int] | None = None,
 ) -> tuple[list[ToolCall], list[dict[str, Any]], list[dict[str, Any]]]:
     """
     Execute a list of tool calls.
@@ -1339,6 +2069,10 @@ async def _execute_pending_tools(
     Calls the user rejected (per `decisions`) are not executed; they get a
     placeholder result and a user message saying not to proceed is appended
     after the tool results.
+
+    When `failed_calls` is given, the ids of the calls that raised or returned an
+    error are collected in it. When `timings` is given, the duration of every
+    executed call is recorded in milliseconds, keyed by call id.
 
     Returns:
         (ToolCall list for API response,
@@ -1373,6 +2107,7 @@ async def _execute_pending_tools(
         logger.debug(
             f"Executing tool: {tool_name} (id: {tool_call_id}) with arguments: {json.dumps(tool_args, indent=2)}"
         )
+        started = time.perf_counter()
         try:
             tool_result = await _execute_tool_internal(
                 tool_name, tool_args, request, allowed_cameras
@@ -1385,6 +2120,8 @@ async def _execute_pending_tools(
                     tool_result.get("error"),
                     json.dumps(tool_args),
                 )
+                if failed_calls is not None:
+                    failed_calls.append(tool_call_id)
             if tool_name == "search_objects" and isinstance(tool_result, list):
                 tool_result = format_events_with_local_time(tool_result)
                 _keys = {
@@ -1405,27 +2142,9 @@ async def _execute_pending_tools(
 
             # Extract _image_url from tool results — images can only be sent
             # in user messages, not tool results
-            if isinstance(tool_result, dict) and "_image_url" in tool_result:
-                image_url = tool_result.pop("_image_url")
-                image_text = tool_result.pop("_image_text", None) or (
-                    "Here is the current live image from camera "
-                    f"'{tool_result.get('camera', 'unknown')}'."
-                )
-                extra_messages.append(
-                    {
-                        "role": "user",
-                        "content": [
-                            {
-                                "type": "text",
-                                "text": image_text,
-                            },
-                            {
-                                "type": "image_url",
-                                "image_url": {"url": image_url},
-                            },
-                        ],
-                    }
-                )
+            tool_result, image_message = split_tool_image(tool_result)
+            if image_message is not None:
+                extra_messages.append(image_message)
 
             result_content = (
                 json.dumps(tool_result)
@@ -1450,6 +2169,8 @@ async def _execute_pending_tools(
                 e,
                 json.dumps(tool_args),
             )
+            if failed_calls is not None:
+                failed_calls.append(tool_call_id)
             error_content = json.dumps({"error": f"Tool execution failed: {str(e)}"})
             tool_calls_out.append(
                 ToolCall(name=tool_name, arguments=tool_args, response=error_content)
@@ -1461,9 +2182,112 @@ async def _execute_pending_tools(
                     "content": error_content,
                 }
             )
+        finally:
+            if timings is not None:
+                timings[tool_call_id] = int((time.perf_counter() - started) * 1000)
     if rejected_tools:
         extra_messages.append(_rejection_message(rejected_tools))
     return (tool_calls_out, tool_results, extra_messages)
+
+
+def _tool_error_text(tool_results: list[dict[str, Any]], call_id: str) -> str | None:
+    """Return the readable error of a tool call, when its result holds one."""
+    for result in tool_results:
+        if result.get("tool_call_id") != call_id:
+            continue
+
+        try:
+            payload = json.loads(result.get("content") or "")
+        except (TypeError, ValueError):
+            return None
+
+        error = payload.get("error") if isinstance(payload, dict) else None
+        return error if isinstance(error, str) else None
+
+    return None
+
+
+def _start_tool_blocks(
+    recorder: TraceRecorder,
+    pending_tool_calls: list[dict[str, Any]],
+    decisions: dict[str, str],
+) -> dict[str, TraceBlock]:
+    """Start one running tool block per call that is about to run.
+
+    Calls the user rejected never run, so they produce no block; the stored
+    approval already records what happened to them.
+
+    Args:
+        recorder: The recorder collecting the blocks of this run.
+        pending_tool_calls: The calls of one iteration, as the model asked for them.
+        decisions: The client's decisions, keyed by call id.
+
+    Returns:
+        The started blocks, keyed by call id.
+    """
+    blocks: dict[str, TraceBlock] = {}
+
+    for tool_call in pending_tool_calls:
+        call_id = tool_call["id"]
+
+        if decisions.get(call_id) == "reject":
+            continue
+
+        blocks[call_id] = recorder.start(
+            "tool",
+            title=tool_call["name"],
+            meta={
+                "call_id": call_id,
+                "arguments": tool_call.get("arguments") or {},
+            },
+        )
+
+    return blocks
+
+
+def _finish_tool_blocks(
+    recorder: TraceRecorder,
+    blocks: dict[str, TraceBlock],
+    tool_results: list[dict[str, Any]],
+    timings: dict[str, int],
+    failed_calls: list[str],
+) -> list[TraceBlock]:
+    """Close every started tool block with its status and duration.
+
+    Args:
+        recorder: The recorder holding the started blocks.
+        blocks: The blocks started before the calls ran, keyed by call id.
+        tool_results: The tool result messages of the iteration.
+        timings: How long each call took, in milliseconds, keyed by call id.
+        failed_calls: The ids of the calls that raised or returned an error.
+
+    Returns:
+        The closed blocks, in the order they were started.
+    """
+    finished: list[TraceBlock] = []
+
+    for call_id, block in blocks.items():
+        duration_ms = timings.get(call_id, 0)
+
+        if call_id in failed_calls:
+            error = _tool_error_text(tool_results, call_id)
+
+            if error:
+                recorder.append(block.id, error)
+
+            finished.append(
+                recorder.finish(
+                    block.id,
+                    status="failed",
+                    meta={"duration_ms": duration_ms, "error": error},
+                )
+            )
+        else:
+            finished.append(
+                recorder.finish(block.id, meta={"duration_ms": duration_ms})
+            )
+
+    return finished
 
 
 @router.post(
@@ -1472,7 +2296,9 @@ async def _execute_pending_tools(
     summary="Chat completion with tool calling",
     description=(
         "Send a chat message to the configured GenAI provider with tool calling support. "
-        "The LLM can call Frigate tools to answer questions about your cameras and events."
+        "The LLM can call Frigate tools to answer questions about your cameras and events. "
+        "The server owns the conversation, so send the conversation_id returned by the "
+        "previous response together with the new message."
     ),
 )
 async def chat_completion(
@@ -1484,13 +2310,13 @@ async def chat_completion(
     Chat completion endpoint with tool calling support.
 
     This endpoint:
-    1. Gets the configured GenAI client
-    2. Gets tool definitions
-    3. Sends messages + tools to LLM
+    1. Resolves the conversation, creating one when no id is given
+    2. Loads the stored transcript and prepends the system prompt
+    3. Stores the new message and sends the transcript + tools to the LLM
     4. Handles tool_calls if present
-    5. Executes tools and sends results back to LLM
+    5. Executes tools, stores their results and sends them back to the LLM
     6. Repeats until final answer
-    7. Returns response to user
+    7. Returns the response, including the conversation_id, to the user
     """
     genai_client = request.app.genai_manager.chat_client
     if not genai_client:
@@ -1500,6 +2326,22 @@ async def chat_completion(
             },
             status_code=400,
         )
+
+    # Reject malformed input before touching the database so an invalid
+    # request never leaves an empty conversation behind.
+    if body.message is not None and body.message.role != "user":
+        return JSONResponse(
+            content={
+                "error": "Only user messages can be appended to a conversation.",
+            },
+            status_code=400,
+        )
+
+    username = _request_username(request)
+    conversation_row = await asyncio.to_thread(
+        _resolve_conversation, body.conversation_id, username
+    )
+    conversation_id = conversation_row.id
 
     config = request.app.frigate_config
     semantic_search_enabled = bool(getattr(config.semantic_search, "enabled", False))
@@ -1511,39 +2353,23 @@ async def chat_completion(
     )
     write_tools = get_write_tool_names(tools)
     llm_tools = strip_tool_access(tools)
-    conversation = []
+    always_allowed = await asyncio.to_thread(_always_allowed_tools, username)
 
-    # Build the system message only when the client hasn't already pinned one.
-    # The first turn has no system message; we generate it (with the current
-    # timestamp) and return the whole chain so the client persists it. Later
-    # turns send it back verbatim, freezing the timestamp so the prompt prefix
-    # stays byte-identical and the model server's prompt cache keeps hitting.
-    if not body.messages or body.messages[0].role != "system":
-        conversation.append(
-            {
-                "role": "system",
-                "content": build_chat_system_prompt(
-                    config=config,
-                    allowed_cameras=allowed_cameras,
-                    semantic_search_enabled=semantic_search_enabled,
-                    attribute_classifications=attribute_classifications,
-                ),
-            }
+    # The server owns the transcript. The system prompt is rebuilt from the
+    # timestamp frozen when the conversation was created so its prefix stays
+    # byte-identical across turns.
+    conversation: list[dict[str, Any]] = [
+        _chat_system_message(
+            config=config,
+            allowed_cameras=allowed_cameras,
+            semantic_search_enabled=semantic_search_enabled,
+            attribute_classifications=attribute_classifications,
+            frozen_at=conversation_row.frozen_at,
         )
-
-    for msg in body.messages:
-        msg_dict = {
-            "role": msg.role,
-            "content": msg.content,
-        }
-        if msg.tool_call_id:
-            msg_dict["tool_call_id"] = msg.tool_call_id
-        if msg.name:
-            msg_dict["name"] = msg.name
-        if msg.tool_calls is not None:
-            msg_dict["tool_calls"] = msg.tool_calls
-
-        conversation.append(msg_dict)
+    ]
+    conversation.extend(
+        await asyncio.to_thread(_load_conversation_messages, conversation_id)
+    )
 
     tool_iterations = 0
     tool_calls: list[ToolCall] = []
@@ -1553,9 +2379,184 @@ async def chat_completion(
     # client's decisions) before asking the model for anything new.
     resume_pending = _pending_tool_calls_from_tail(conversation)
 
+    run_id = uuid.uuid4().hex
+    recorder = TraceRecorder()
+    pending_message_id: str | None = None
+
+    if resume_pending:
+        # A resumed conversation continues the run that paused, and its tool
+        # blocks belong to the assistant message that requested the calls.
+        stored_run_id = await asyncio.to_thread(
+            _stored_run_id, conversation_id, [tc["id"] for tc in resume_pending]
+        )
+
+        if stored_run_id is not None:
+            run_id = stored_run_id
+
+        pending_message_id = await asyncio.to_thread(_tail_message_id, conversation_id)
+
+    async def _store_blocks(blocks: list[TraceBlock], message_id: str | None) -> None:
+        """Store finished blocks with the message they belong to."""
+        if blocks:
+            await asyncio.to_thread(
+                store_trace_blocks, conversation_id, blocks, message_id
+            )
+
+    def _thought_blocks(reasoning: str | None) -> list[TraceBlock]:
+        """Return the thinking block of one model call, when it produced one."""
+        if not reasoning:
+            return []
+
+        block = recorder.start("thought")
+        recorder.append(block.id, reasoning)
+        return [recorder.finish(block.id)]
+
+    async def _run_pending_tools(
+        pending_tool_calls: list[dict[str, Any]],
+        tool_blocks: dict[str, TraceBlock] | None = None,
+    ) -> tuple[
+        list[ToolCall], list[dict[str, Any]], list[dict[str, Any]], list[TraceBlock]
+    ]:
+        """Run the calls of one iteration and record what happened to them.
+
+        Args:
+            pending_tool_calls: The calls of one iteration.
+            tool_blocks: The blocks already started for these calls, keyed by
+                call id. Streaming starts them first so the client sees them
+                while the tools run; otherwise they are started here.
+
+        Returns:
+            The executed calls, the tool results, the extra messages to inject
+            after them, and the closed tool blocks.
+        """
+        await asyncio.to_thread(
+            _record_approval_decisions,
+            conversation_id,
+            {
+                tc["id"]: (
+                    "rejected"
+                    if body.tool_decisions.get(tc["id"]) == "reject"
+                    else "approved"
+                )
+                for tc in pending_tool_calls
+            },
+        )
+
+        if tool_blocks is None:
+            tool_blocks = _start_tool_blocks(
+                recorder, pending_tool_calls, body.tool_decisions
+            )
+
+        failed_calls: list[str] = []
+        timings: dict[str, int] = {}
+        executed_calls, tool_results, extra_msgs = await _execute_pending_tools(
+            pending_tool_calls,
+            request,
+            allowed_cameras,
+            decisions=body.tool_decisions,
+            failed_calls=failed_calls,
+            timings=timings,
+        )
+        await asyncio.to_thread(
+            _record_approval_failures, conversation_id, failed_calls
+        )
+        blocks = _finish_tool_blocks(
+            recorder, tool_blocks, tool_results, timings, failed_calls
+        )
+        await _store_blocks(blocks, pending_message_id)
+        return executed_calls, tool_results, extra_msgs, blocks
+
+    harness = chat_harness.resolve_harness_settings(config)
+    harness_notice: ChatNotice | None = None
+
+    new_message: dict[str, Any] | None = None
+    if body.message is not None:
+        new_message = {"role": "user", "content": body.message.content}
+    elif resume_pending is None:
+        # A harness run keeps its approvals out of the transcript, so the tail
+        # alone cannot tell that the conversation is waiting for a decision.
+        harness_paused = harness is not None and (
+            await asyncio.to_thread(chat_harness.paused_calls, conversation_id)
+            is not None
+        )
+
+        if not harness_paused:
+            return JSONResponse(
+                content={
+                    "error": "A message is required unless the conversation is paused waiting for tool approvals.",
+                },
+                status_code=400,
+            )
+
+    if harness is not None:
+        fallback = chat_harness.Fallback()
+        delegated = await chat_harness.complete(
+            request=request,
+            body=body,
+            settings=harness,
+            conversation_id=conversation_id,
+            username=username,
+            allowed_cameras=allowed_cameras,
+            conversation=conversation,
+            fallback=fallback,
+        )
+
+        if delegated is not None:
+            return delegated
+
+        if fallback.reason != chat_harness.REASON_BUILTIN_PAUSE:
+            # The agent could not answer this request, so the built-in loop
+            # takes over and the client is told that agent mode was not used.
+            harness_notice = ChatNotice(
+                code=chat_harness.HARNESS_UNAVAILABLE_CODE,
+                message=chat_harness.HARNESS_UNAVAILABLE_MESSAGE,
+            )
+
+    if new_message is None and resume_pending is None:
+        # The request answered the approvals of a harness run that the harness
+        # could not continue, and the built-in loop has no calls of its own to
+        # resume, so no model call is made and the run stays paused.
+        return JSONResponse(
+            content={
+                "error": "The paused agent run could not be resumed. Send a new message to start over.",
+            },
+            status_code=503,
+        )
+
+    if new_message is not None and resume_pending:
+        # The client moved on without deciding, so decline the paused calls to
+        # keep the stored transcript valid for the provider.
+        await asyncio.to_thread(
+            _record_approval_decisions,
+            conversation_id,
+            {tc["id"]: "rejected" for tc in resume_pending},
+        )
+        (
+            _declined_calls,
+            declined_results,
+            declined_extra,
+        ) = await _execute_pending_tools(
+            resume_pending,
+            request,
+            allowed_cameras,
+            decisions={tc["id"]: "reject" for tc in resume_pending},
+        )
+        await asyncio.to_thread(
+            _append_messages, conversation_id, declined_results + declined_extra
+        )
+        conversation.extend(declined_results)
+        conversation.extend(declined_extra)
+        resume_pending = None
+        pending_message_id = None
+
+    if new_message is not None:
+        await asyncio.to_thread(_append_messages, conversation_id, [new_message])
+        conversation.append(new_message)
+
     logger.debug(
-        f"Starting chat completion with {len(conversation)} message(s), "
-        f"{len(tools)} tool(s) available, max_iterations={max_iterations}"
+        f"Starting chat completion for conversation {conversation_id} with "
+        f"{len(conversation)} message(s), {len(tools)} tool(s) available, "
+        f"max_iterations={max_iterations}"
     )
 
     # True LLM streaming when client supports it and stream requested
@@ -1563,7 +2564,7 @@ async def chat_completion(
         stream_iterations = 0
 
         async def stream_body_llm():
-            nonlocal conversation, stream_iterations
+            nonlocal conversation, stream_iterations, pending_message_id
             pending: list[dict[str, Any]] | None = resume_pending
 
             def _emit(payload: dict[str, Any]) -> bytes:
@@ -1571,9 +2572,39 @@ async def chat_completion(
 
             def _emit_chain(extra: list[dict[str, Any]] | None = None) -> bytes:
                 # Return the full conversation (including the system message) so
-                # the client persists and replays it verbatim next turn.
+                # the client can render it. The server keeps the authoritative
+                # copy, so the client must not send it back.
                 return _emit(
                     {"type": "messages", "messages": conversation + (extra or [])}
+                )
+
+            async def _finish_thought(
+                block: TraceBlock | None,
+                message_id: str | None,
+                status: str = "complete",
+            ) -> bytes | None:
+                """Store the thinking of one model call once it is over.
+
+                Returns:
+                    The chunk that closes the block, or None when the call
+                    produced no thinking.
+                """
+                if block is None:
+                    return None
+
+                recorder.finish(block.id, status=status)
+                await _store_blocks([block], message_id)
+                return _emit(trace_end_chunk(block))
+
+            yield _emit({"type": "conversation", "conversation_id": conversation_id})
+
+            if harness_notice is not None:
+                yield _emit(
+                    {
+                        "type": "notice",
+                        "code": harness_notice.code,
+                        "message": harness_notice.message,
+                    }
                 )
 
             while stream_iterations < max_iterations:
@@ -1586,6 +2617,7 @@ async def chat_completion(
                         f"Streaming LLM (iteration {stream_iterations + 1}/{max_iterations}) "
                         f"with {len(conversation)} message(s)"
                     )
+                    thought_block: TraceBlock | None = None
                     async for event in genai_client.chat_with_tools_stream(
                         messages=conversation,
                         tools=llm_tools if llm_tools else None,
@@ -1599,12 +2631,23 @@ async def chat_completion(
                         if kind == "content_delta":
                             yield _emit({"type": "content", "delta": value})
                         elif kind == "reasoning_delta":
+                            if thought_block is None:
+                                thought_block = recorder.start("thought")
+                                yield _emit(trace_start_chunk(thought_block))
+
+                            recorder.append(thought_block.id, value)
+                            yield _emit(trace_delta_chunk(thought_block.id, value))
                             yield _emit({"type": "reasoning", "delta": value})
                         elif kind == "stats":
                             yield _emit({"type": "stats", **value})
                         elif kind == "message":
                             msg = value
                             if msg.get("finish_reason") == "error":
+                                chunk = await _finish_thought(
+                                    thought_block, None, "failed"
+                                )
+                                if chunk is not None:
+                                    yield chunk
                                 yield _emit(
                                     {
                                         "type": "error",
@@ -1616,34 +2659,66 @@ async def chat_completion(
                             if requested:
                                 requested = _with_server_ids(requested)
                                 stream_iterations += 1
-                                conversation.append(
+                                assistant_message = (
                                     build_assistant_message_for_conversation(
                                         msg.get("content"), requested
                                     )
                                 )
+                                conversation.append(assistant_message)
+                                message_ids = await asyncio.to_thread(
+                                    _append_messages,
+                                    conversation_id,
+                                    [assistant_message],
+                                )
+                                pending_message_id = (
+                                    message_ids[0] if message_ids else None
+                                )
+                                chunk = await _finish_thought(
+                                    thought_block, pending_message_id
+                                )
+                                if chunk is not None:
+                                    yield chunk
                                 pending = requested
                                 break
                             # Streaming never appends the final assistant message
                             # to the conversation, so add it to the chain.
-                            yield _emit_chain(
-                                extra=[
-                                    {
-                                        "role": "assistant",
-                                        "content": msg.get("content"),
-                                    }
-                                ]
+                            final_message = {
+                                "role": "assistant",
+                                "content": msg.get("content"),
+                            }
+                            message_ids = await asyncio.to_thread(
+                                _append_messages,
+                                conversation_id,
+                                [final_message],
                             )
+                            chunk = await _finish_thought(
+                                thought_block,
+                                message_ids[0] if message_ids else None,
+                            )
+                            if chunk is not None:
+                                yield chunk
+                            yield _emit_chain(extra=[final_message])
                             yield _emit({"type": "done"})
                             return
                     if pending is None:
                         # The stream ended without a final message; nothing
                         # more to run.
+                        chunk = await _finish_thought(thought_block, None, "failed")
+                        if chunk is not None:
+                            yield chunk
                         break
 
-                awaiting = _tool_calls_awaiting_approval(pending, body, write_tools)
+                awaiting = _tool_calls_awaiting_approval(
+                    pending, body, write_tools, always_allowed
+                )
                 if awaiting:
                     # Pause before running write tools. The client shows the
-                    # calls, collects decisions, and resends the chain.
+                    # calls, collects decisions, and resends the conversation_id
+                    # with its decisions; the paused calls are stored so they
+                    # survive a refresh.
+                    await asyncio.to_thread(
+                        _store_pending_approvals, conversation_id, run_id, awaiting
+                    )
                     yield _emit_chain()
                     yield _emit({"type": "approval_required", "tool_calls": awaiting})
                     yield _emit({"type": "done"})
@@ -1652,18 +2727,34 @@ async def chat_completion(
                 if await request.is_disconnected():
                     logger.debug("Client disconnected before tool execution")
                     return
+
+                # Open a block per call before it runs so the client can show
+                # the tool as running, then close each one with what happened.
+                tool_blocks = _start_tool_blocks(recorder, pending, body.tool_decisions)
+
+                for block in tool_blocks.values():
+                    yield _emit(trace_start_chunk(block))
+
                 (
                     _executed_calls,
                     tool_results,
                     extra_msgs,
-                ) = await _execute_pending_tools(
-                    pending, request, allowed_cameras, decisions=body.tool_decisions
+                    finished_blocks,
+                ) = await _run_pending_tools(pending, tool_blocks)
+
+                for block in finished_blocks:
+                    yield _emit(trace_end_chunk(block))
+
+                await asyncio.to_thread(
+                    _append_messages, conversation_id, tool_results + extra_msgs
                 )
                 conversation.extend(tool_results)
                 conversation.extend(extra_msgs)
                 pending = None
+                pending_message_id = None
                 # Emit the running chain so the client can render tool
-                # calls live and replay them verbatim next turn.
+                # calls live. The server stores them, so the client does not
+                # need to send them back.
                 yield _emit_chain()
 
             yield _emit_chain()
@@ -1715,11 +2806,16 @@ async def chat_completion(
                 pending_tool_calls = response.get("tool_calls")
                 if pending_tool_calls:
                     pending_tool_calls = _with_server_ids(pending_tool_calls)
-                conversation.append(
-                    build_assistant_message_for_conversation(
-                        response.get("content"), pending_tool_calls
-                    )
+                assistant_message = build_assistant_message_for_conversation(
+                    response.get("content"), pending_tool_calls
                 )
+                conversation.append(assistant_message)
+                message_ids = await asyncio.to_thread(
+                    _append_messages, conversation_id, [assistant_message]
+                )
+                pending_message_id = message_ids[0] if message_ids else None
+                thought_blocks = _thought_blocks(response.get("reasoning"))
+                await _store_blocks(thought_blocks, pending_message_id)
 
                 if not pending_tool_calls:
                     logger.debug(
@@ -1728,35 +2824,53 @@ async def chat_completion(
                     final_content = response.get("content") or ""
 
                     if body.stream:
-                        final_reasoning = response.get("reasoning")
-
                         chain = list(conversation)
 
                         async def stream_body() -> Any:
-                            yield (
-                                json.dumps(
-                                    {"type": "messages", "messages": chain}
-                                ).encode("utf-8")
-                                + b"\n"
+                            def _emit(payload: dict[str, Any]) -> bytes:
+                                return json.dumps(payload).encode("utf-8") + b"\n"
+
+                            yield _emit(
+                                {
+                                    "type": "conversation",
+                                    "conversation_id": conversation_id,
+                                }
                             )
-                            # Emit the full reasoning trace up front when the
-                            # underlying client did not stream it
-                            if final_reasoning:
-                                yield (
-                                    json.dumps(
-                                        {"type": "reasoning", "delta": final_reasoning}
-                                    ).encode("utf-8")
-                                    + b"\n"
+
+                            if harness_notice is not None:
+                                yield _emit(
+                                    {
+                                        "type": "notice",
+                                        "code": harness_notice.code,
+                                        "message": harness_notice.message,
+                                    }
                                 )
+
+                            yield _emit({"type": "messages", "messages": chain})
+                            # The underlying client did not stream, so replay
+                            # every block of the run up front: one thinking
+                            # block per model call, then the tool blocks.
+                            for block in recorder.blocks():
+                                yield _emit(trace_start_chunk(block))
+
+                                if block.content:
+                                    if block.kind == "thought":
+                                        yield _emit(
+                                            {
+                                                "type": "reasoning",
+                                                "delta": block.content,
+                                            }
+                                        )
+
+                                    yield _emit(
+                                        trace_delta_chunk(block.id, block.content)
+                                    )
+
+                                yield _emit(trace_end_chunk(block))
                             # Stream content in word-sized chunks for smooth UX
                             for part in chunk_content(final_content):
-                                yield (
-                                    json.dumps(
-                                        {"type": "content", "delta": part}
-                                    ).encode("utf-8")
-                                    + b"\n"
-                                )
-                            yield json.dumps({"type": "done"}).encode("utf-8") + b"\n"
+                                yield _emit({"type": "content", "delta": part})
+                            yield _emit({"type": "done"})
 
                         return StreamingResponse(
                             stream_body(),
@@ -1765,6 +2879,7 @@ async def chat_completion(
 
                     return JSONResponse(
                         content=ChatCompletionResponse(
+                            conversation_id=conversation_id,
                             message=ChatMessageResponse(
                                 role="assistant",
                                 content=final_content,
@@ -1774,6 +2889,7 @@ async def chat_completion(
                             finish_reason=response.get("finish_reason", "stop"),
                             tool_iterations=tool_iterations,
                             tool_calls=tool_calls,
+                            notice=harness_notice,
                             messages=list(conversation),
                         ).model_dump(),
                     )
@@ -1785,13 +2901,18 @@ async def chat_completion(
                 )
 
             awaiting = _tool_calls_awaiting_approval(
-                pending_tool_calls, body, write_tools
+                pending_tool_calls, body, write_tools, always_allowed
             )
             if awaiting:
                 # Pause before running write tools; the client resends the
-                # returned chain with its decisions to continue.
+                # conversation_id with its decisions to continue. The paused
+                # calls are stored so they survive a refresh.
+                await asyncio.to_thread(
+                    _store_pending_approvals, conversation_id, run_id, awaiting
+                )
                 return JSONResponse(
                     content=ChatCompletionResponse(
+                        conversation_id=conversation_id,
                         message=ChatMessageResponse(
                             role="assistant",
                             content=None,
@@ -1800,20 +2921,25 @@ async def chat_completion(
                         finish_reason="approval_required",
                         tool_iterations=tool_iterations,
                         tool_calls=tool_calls,
+                        notice=harness_notice,
                         messages=list(conversation),
                     ).model_dump(),
                 )
 
-            executed_calls, tool_results, extra_msgs = await _execute_pending_tools(
-                pending_tool_calls,
-                request,
-                allowed_cameras,
-                decisions=body.tool_decisions,
-            )
+            (
+                executed_calls,
+                tool_results,
+                extra_msgs,
+                _finished_tool_blocks,
+            ) = await _run_pending_tools(pending_tool_calls)
             tool_calls.extend(executed_calls)
+            await asyncio.to_thread(
+                _append_messages, conversation_id, tool_results + extra_msgs
+            )
             conversation.extend(tool_results)
             conversation.extend(extra_msgs)
             pending_tool_calls = None
+            pending_message_id = None
             logger.debug(
                 f"Added {len(tool_results)} tool result(s) to conversation. "
                 f"Continuing with next LLM call..."
@@ -1824,6 +2950,7 @@ async def chat_completion(
         )
         return JSONResponse(
             content=ChatCompletionResponse(
+                conversation_id=conversation_id,
                 message=ChatMessageResponse(
                     role="assistant",
                     content="I reached the maximum number of tool call iterations. Please try rephrasing your question.",
@@ -1832,6 +2959,7 @@ async def chat_completion(
                 finish_reason="length",
                 tool_iterations=tool_iterations,
                 tool_calls=tool_calls,
+                notice=harness_notice,
                 messages=list(conversation),
             ).model_dump(),
         )

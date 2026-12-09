@@ -68,6 +68,7 @@ from .camera.review import ReviewConfig
 from .camera.snapshots import SnapshotsConfig
 from .camera.timestamp import TimestampStyleConfig
 from .camera_group import CameraGroupConfig
+from .chat import ChatConfig
 from .classification import (
     AudioTranscriptionConfig,
     AudioTranscriptionModelEnum,
@@ -629,6 +630,13 @@ class FrigateConfig(FrigateBaseModel):
         default_factory=dict,
         title="Generative AI configuration",
         description="Settings for integrated generative AI providers used to generate object descriptions and review summaries.",
+    )
+
+    # Chat config
+    chat: ChatConfig = Field(
+        default_factory=ChatConfig,
+        title="Chat",
+        description="Settings for the chat assistant, including the optional agent harness that plans and runs tools on its own.",
     )
 
     # Camera config

@@ -299,6 +299,13 @@ export class ApiMocker {
       return route.fallback();
     });
 
+    // The chat page reads the always allow policy of the signed in user from
+    // the server, so the default answer is an empty policy. A spec that needs
+    // its own policy registers a route in the test body, which wins.
+    await this.page.route("**/chat/always-allow", (route) =>
+      route.fulfill({ json: { tools: [] } }),
+    );
+
     // Tracked targets (in-memory so create, toggle, and delete are reflected)
     const trackedTargets = (overrides?.trackedTargets ?? []).map((target) => ({
       ...target,

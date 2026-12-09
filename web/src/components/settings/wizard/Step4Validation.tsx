@@ -52,6 +52,11 @@ export default function Step4Validation({
 
   const streams = useMemo(() => wizardData.streams || [], [wizardData.streams]);
   const localVideo = wizardData.localVideoMetadata?.video;
+  const localVideoSourceType =
+    wizardData.localVideoSourceType ??
+    wizardData.localVideoMetadata?.source_type ??
+    "file";
+  const localVideoDirectory = wizardData.localVideoMetadata?.directory;
   const localDetectDimensions = localVideo
     ? calculateDetectDimensions(localVideo.width, localVideo.height)
     : undefined;
@@ -232,6 +237,7 @@ export default function Step4Validation({
       onSave({
         cameraName: wizardData.cameraName,
         sourceType: "local_video",
+        localVideoSourceType,
         localVideoPath: wizardData.localVideoPath,
         localVideoName: wizardData.localVideoName,
         localVideoMetadata: wizardData.localVideoMetadata,
@@ -279,7 +285,15 @@ export default function Step4Validation({
     };
 
     onSave(configData);
-  }, [wizardData, onSave, t, onUpdate, checkBackchannel, registeredStreamIds]);
+  }, [
+    wizardData,
+    onSave,
+    t,
+    onUpdate,
+    checkBackchannel,
+    registeredStreamIds,
+    localVideoSourceType,
+  ]);
 
   const canSave = useMemo(() => {
     if (wizardData.sourceType === "phone") {
@@ -337,11 +351,26 @@ export default function Step4Validation({
         >
           <CardContent className="space-y-3 p-4">
             <h3 className="text-lg font-medium">
-              {t("cameraWizard.step4.localVideoTitle")}
+              {localVideoSourceType === "directory"
+                ? t("cameraWizard.step4.localVideoDirectoryTitle")
+                : t("cameraWizard.step4.localVideoTitle")}
             </h3>
             <div className="font-medium">
               {wizardData.localVideoName || wizardData.localVideoPath}
             </div>
+            {localVideoSourceType === "directory" && localVideoDirectory && (
+              <div
+                className="text-sm text-muted-foreground"
+                data-testid="local-video-directory-summary"
+              >
+                {t("cameraWizard.step4.localVideoDirectoryFiles", {
+                  files: localVideoDirectory.video_count,
+                  duration: Math.round(
+                    wizardData.localVideoMetadata?.total_duration ?? 0,
+                  ),
+                })}
+              </div>
+            )}
             {localVideo && (
               <>
                 <div className="text-sm text-muted-foreground">
@@ -350,10 +379,18 @@ export default function Step4Validation({
                     ? ` · ${Number(localVideo.fps.toFixed(2))} ${t("cameraWizard.testResultLabels.fps")}`
                     : ""}
                   {localVideo.codec ? ` · ${localVideo.codec}` : ""}
-                  {localVideo.duration
+                  {localVideoSourceType !== "directory" && localVideo.duration
                     ? ` · ${Math.round(localVideo.duration)}s`
                     : ""}
                 </div>
+                {localVideoSourceType === "directory" && (
+                  <div className="text-sm">
+                    {t("cameraWizard.step4.localVideoDirectoryReference", {
+                      name:
+                        wizardData.localVideoMetadata?.files?.[0]?.name ?? "",
+                    })}
+                  </div>
+                )}
                 {localDetectDimensions && (
                   <div className="text-sm">
                     {t("cameraWizard.step4.localVideoDetectResolution", {
@@ -365,7 +402,9 @@ export default function Step4Validation({
               </>
             )}
             <div className="rounded-md border border-selected/40 bg-selected/10 p-3 text-sm">
-              {t("cameraWizard.step4.localVideoLoopNotice")}
+              {localVideoSourceType === "directory"
+                ? t("cameraWizard.step4.localVideoDirectoryLoopNotice")
+                : t("cameraWizard.step4.localVideoLoopNotice")}
             </div>
             <div className="rounded-md border border-selected/40 bg-selected/10 p-3 text-sm">
               {t("cameraWizard.step4.localVideoRestartNotice")}

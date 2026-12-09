@@ -1,32 +1,41 @@
 ---
 id: local_video
-title: Local Video Files
+title: Local Video Sources
 ---
 
 import NavPath from "@site/src/components/NavPath";
 
-Frigate can use a video file stored on the Frigate server as a camera source.
-The file is decoded as a looping live stream with a 5 second pause between
-playbacks, so it can be used to test detection, recording, and live view
-without a network camera. This is useful for demos, development, and
-reproducible test setups. It is not a replacement for a real camera when
-current footage matters.
+Frigate can use a video file or a directory of video files stored on the
+Frigate server as a camera source. A single file loops with a 5 second pause
+between playbacks. A directory plays its supported video files in natural
+filename order, with a 5 second black pause after every file, including before
+the directory loops back to the first file. This is useful for demos,
+development, and reproducible test setups. It is not a replacement for a real
+camera when current footage matters.
 
 The Add Camera wizard can create this setup for you. An administrator selects
-an existing file from the media library, and Frigate writes a camera
-configuration. It does not create or update a go2rtc stream.
+an existing file or first-level directory from the media library, and Frigate
+writes a camera configuration. It does not create or update a go2rtc stream.
 
 ## Requirements
 
 - The `admin` role is required. Viewer accounts cannot list, probe, or create
   local video cameras.
-- The file must be in the first level of the Frigate media root,
-  `/media/frigate` inside the container. Subdirectories are not scanned.
-- The file must be a regular file, not a symbolic link, and it must be readable
-  by the Frigate process.
+- A file source must be in the first level of the Frigate media root,
+  `/media/frigate` inside the container.
+- A directory source must be a first-level subdirectory of `/media/frigate`.
+  Frigate reads only the first level of that directory and does not recurse.
+  Hidden directories and symbolic links are rejected.
+- A directory source must contain at least one supported video file. Empty or
+  unreadable supported videos in a selected directory reject the directory
+  with an error instead of being skipped silently.
+- A file source must be a regular file, not a symbolic link, and it must be
+  readable by the Frigate process.
 - Supported extensions are `.mp4`, `.m4v`, `.mkv`, `.mov`, `.avi`, `.webm`,
   `.ts`, `.mts`, and `.m2ts`. The extension does not guarantee that the codec
   can be decoded.
+- Directory scanning ignores hidden files, symbolic links, subdirectories, and
+  files with unsupported extensions.
 
 In Docker, mount the host directory that contains your videos to
 `/media/frigate`. For example:
@@ -38,21 +47,34 @@ services:
       - /path/to/your/videos:/media/frigate
 ```
 
-Do not place files in the `clips`, `recordings`, or `exports` subdirectories.
-The wizard only lists files directly in `/media/frigate`.
+For a directory source, create a subdirectory directly under `/media/frigate`,
+for example `/media/frigate/demo_clips`, and put the videos directly in it.
+Frigate does not scan nested subdirectories.
+
+Do not place source videos in the `clips`, `recordings`, or `exports`
+subdirectories, and avoid selecting those managed directories as directory
+sources. Frigate writes to them during normal recording and export operations,
+so their contents change frequently and can be very large.
 
 ## Create a camera from a local video
 
-1. Copy or move the video into the media root on the Frigate host. The file is
-   used in place and is not copied into managed storage.
+1. Copy or move the video, or the directory of videos, into the media root on
+   the Frigate host. File sources are used in place and are not copied into
+   managed storage. Directory sources are read in place and transcoded into
+   managed storage.
 2. Open <NavPath path="Settings > Global configuration > Camera management" />
    and click **Add New Camera**.
 3. Enter a camera name, then select **Local video** as the camera source.
-4. Pick a file from the list. Frigate probes it and shows the resolution,
-   frame rate, duration, codec, and whether it has audio.
+4. Choose **Single file** or **Directory**. For a file, pick one file from the
+   list. For a directory, pick a first-level directory. The wizard probes the
+   selection and shows the resolution, frame rate, duration, codec, and whether
+   it has audio. For a directory, it also shows the file count, total duration,
+   and the playback order.
 5. Click **Continue**, review the summary, then click **Save New Camera**.
-   Frigate generates a 5 second gap clip that matches the source codec and
-   writes a concat playlist for the camera.
+   For a file, Frigate generates a 5 second gap clip that matches the source
+   codec and writes a concat playlist. For a directory, Frigate transcodes each
+   file to a common intermediate format, generates a 5 second gap, and writes a
+   concat playlist in natural filename order.
 6. Restart Frigate to apply all camera settings. Live preview uses the built-in
    jsmpeg player when no matching go2rtc restream exists. Detection and
    recording use the new configuration only after Frigate restarts.
@@ -61,11 +83,17 @@ The wizard only lists files directly in `/media/frigate`.
 
 The wizard uses dedicated endpoints for this workflow:
 
-- `GET /api/local_videos` lists supported files in the media root.
-- `POST /api/local_videos/probe` reads video, audio, and container metadata.
-- `POST /api/local_videos/cameras` validates the file, generates the loop gap
-  and playlist, and creates the camera. The response reports
-  `loop_gap_seconds: 5` and the generated playlist path.
+- `GET /api/local_videos` returns `videos` and `directories`. Each directory
+  entry contains `name`, `path`, and `video_count`.
+- `POST /api/local_videos/probe` accepts a `path` to a file or a first-level
+  directory. A directory response includes the ordered file list, reference
+  video parameters, and `total_duration`.
+- `POST /api/local_videos/cameras` accepts a `path` to a file or a first-level
+  directory. For a directory, it generates the intermediate files, manifest,
+  gap, and playlist. The response includes `source_type` and, for directories,
+  `file_count`.
+- The response also reports `loop_gap_seconds: 5` and the generated playlist
+  path.
 
 The create endpoint is different from the network camera flow. The network
 wizard writes the camera through `PUT /api/config/set` and then adds go2rtc
@@ -99,7 +127,8 @@ cameras:
         Stream 1: driveway_loop
 ```
 
-The generated playlist repeats the source file and the 5 second gap:
+For a single file, the generated playlist repeats the source file and the
+5 second gap:
 
 ```text
 ffconcat version 1.0
@@ -109,51 +138,104 @@ file '/media/frigate/driveway.mp4'
 file '/config/.local_video_loop/driveway_loop/gap.mkv'
 ```
 
-The pair is repeated enough times to cover about 7 days of playback, with a
-cap of 100000 repetitions. When the source duration is unavailable, creation
+For a directory source, the playlist alternates each transcoded intermediate
+with the gap:
+
+```text
+ffconcat version 1.0
+file '/config/.local_video_loop/clips_loop/media/ab12-clip1.mkv'
+file '/config/.local_video_loop/clips_loop/gap.mkv'
+file '/config/.local_video_loop/clips_loop/media/cd34-clip2.mkv'
+file '/config/.local_video_loop/clips_loop/gap.mkv'
+```
+
+The sequence is repeated enough times to cover about 7 days of playback, with
+a cap of 100000 repetitions. When a required duration is unavailable, creation
 uses 5000 repetitions. `-re` reads the playlist at the native frame rate. This
 produces a 5 second pause between every playback without copying, moving, or
-transcoding the source file. The playlist is finite; after the final gap clip
-reaches EOF, the existing camera watchdog restarts ffmpeg after
-`ffmpeg.retry_interval`. No `-stream_loop` wrap-seek is used. The same input
-feeds detection, recording, and live view. Recording uses your existing global
-and per-camera recording settings; adding the `record` role does not change
-retention.
+transcoding a single-file source.
+
+Directory intermediates use H.264 video, `yuv420p`, and AAC audio at 48 kHz
+with two channels in an MKV container. They are encoded with `libx264` at
+preset `veryfast` and CRF 20, which keeps the output close to the source while
+remaining practical for a server CPU. The first video in playback order
+determines the target resolution and frame rate. The target is capped at
+1920x1080 and 30 frames per second. Smaller videos are not upscaled, and
+different aspect ratios are letterboxed with black bars. Source videos without
+audio receive a silent audio track so every intermediate has the same stream
+layout.
+
+Directory transcoding runs synchronously when the camera is created. The first
+save can therefore take from seconds to several minutes, depending on the total
+duration of the directory and the available CPU. Later Frigate starts only
+transcode new or changed files; unchanged files reuse their existing
+intermediates.
+
+The playlist is finite; after the final gap clip reaches EOF, the existing
+camera watchdog restarts ffmpeg after `ffmpeg.retry_interval`. No
+`-stream_loop` wrap-seek is used. The same input feeds detection, recording,
+and live view. Recording uses your existing global and per-camera recording
+settings; adding the `record` role does not change retention.
 
 ## Loop gap and generated files
 
-The gap clip is a 5 second black video with a silent audio track when the source
-has audio. Frigate matches the source video codec and, where practical, the
-resolution, frame rate, and pixel format. The audio codec, sample rate, and
-channel layout are matched as well.
+For a single file, the gap clip is a 5 second black video with a silent audio
+track when the source has audio. Frigate matches the source video codec and,
+where practical, the resolution, frame rate, and pixel format. The audio codec,
+sample rate, and channel layout are matched as well.
+
+For a directory source, the gap clip is a 5 second black video with silent AAC
+audio. It matches the transcoded intermediates, so every file can share it.
 
 Generated files are stored under `/config/.local_video_loop/<camera>/`:
 
 - `gap.mkv` is the 5 second gap clip.
-- `loop.ffconcat` is the playlist that references the source and the gap.
+- `loop.ffconcat` is the playlist that references the source or intermediates
+  and the gap.
+- `manifest.json` is written for directory sources and records the source
+  directory, target parameters, and file fingerprints.
+- `media/` contains the transcoded intermediate files for a directory source.
 
 Frigate creates these files when the camera is created and removes them when
-the camera is deleted. Failed creations clean up partial files. The source
-video in `/media/frigate` is never modified.
+the camera is deleted. Failed creations clean up partial files. Source videos
+and source directories are never modified.
+
+Directory rebuilds happen when Frigate starts, before camera processes start.
+Frigate rescans the source directory, adds new files, removes deleted files, and
+retranscodes changed files. Unchanged files reuse their existing intermediates
+through the fingerprints recorded in `manifest.json`. If the directory is
+missing, empty, or unreadable at startup, Frigate logs a warning and keeps the
+last successfully generated playlist. A rebuild failure for one directory
+camera is logged and does not prevent other cameras from starting.
+
+Frigate does not watch the source directory while it is running. Added,
+removed, or changed files take effect only after the next restart.
+
+Transcoded intermediates use additional disk space. The amount is roughly the
+total duration of the directory's videos at the H.264 target bitrate, not the
+full 7 day playlist duration. Deleting the camera removes the intermediates.
+Consider this space when selecting a large directory.
 
 Loop gaps require a video codec that Frigate can encode with FFmpeg. Common
-codecs such as H.264 and HEVC are supported. If the source codec or audio codec
-cannot be matched, camera creation fails with an error instead of silently
-falling back to a seamless loop.
+codecs such as H.264 and HEVC are supported for single-file sources. For a
+directory source, Frigate must be able to decode every selected file and encode
+H.264 and AAC. If a file cannot be decoded or transcoded, camera creation fails
+with the file name instead of silently falling back to a seamless loop.
 
-Existing local video cameras are migrated when Frigate starts. The migration
-runs before the configuration is loaded and only touches inputs whose path is
-`/config/.local_video_loop/<camera>/loop.ffconcat` and whose `input_args` still
-contain `-stream_loop`. It removes that flag and its value, and expands the
-standard two-entry playlist to 5000 repetitions. Other inputs and nonstandard
-playlists are left unchanged. If a managed playlist is missing or cannot be
-expanded, the flag is still removed and a warning is logged.
+Existing single-file local video cameras are migrated when Frigate starts. The
+migration runs before the configuration is loaded and only touches inputs whose
+path is `/config/.local_video_loop/<camera>/loop.ffconcat` and whose
+`input_args` still contain `-stream_loop`. It removes that flag and its value,
+and expands the standard two-entry playlist to 5000 repetitions. Other inputs
+and nonstandard playlists are left unchanged. If a managed playlist is missing
+or cannot be expanded, the flag is still removed and a warning is logged.
 
 The migration is idempotent. After the flag is removed the camera no longer
 matches, so later starts do not expand the playlist again. Before any migration
 Frigate writes `/config/backup_config.yaml`. To roll back, stop Frigate and
 restore that file over `config.yml`. The expanded playlist also works with the
-old flag, so restoring only the configuration is safe.
+old flag, so restoring only the configuration is safe. Directory sources do not
+use this migration; their playlist is rebuilt at startup.
 
 The `live.streams` entry gives Live a stream name. If `go2rtc.streams` has no
 matching entry, the frontend uses the built-in jsmpeg player. A same-name
@@ -170,6 +252,10 @@ Frigate derives detection dimensions from the probed video:
 - The detection frame rate is the probed frame rate rounded to the nearest
   whole number and clamped between 1 and 10 frames per second.
 
+For a directory source, the reference video is the first file in playback
+order after the 1920x1080 and 30 frames per second cap. Detection dimensions
+and the detection frame rate are derived from that reference.
+
 You can change these values later in the camera configuration if needed.
 
 ## Codec and live view limits
@@ -178,14 +264,17 @@ Frigate can detect and record common codecs that FFmpeg supports, including
 H.264 and HEVC. Browser live view is more restrictive:
 
 - H.264 is the safest choice for live view in all supported browsers.
+- Directory sources are transcoded to H.264 and AAC, so their generated
+  playlist uses H.264 for detection, recording, and live view.
 - HEVC/H.265 may not play in browsers that do not support it. If you need MSE,
   WebRTC, or audio, add your own go2rtc stream with the same name as the camera.
   Frigate does not create, modify, or delete that stream.
 - A file with no video stream, invalid dimensions, or a corrupt container is
-  rejected before any configuration is written.
+  rejected before any configuration is written. For a directory source, the
+  error names the failing file.
 - Loop gap generation requires a codec that the bundled FFmpeg can encode. If
-  the source video or audio codec cannot be matched, camera creation fails with
-  an explanatory error.
+  a single-file source's video or audio codec cannot be matched, camera
+  creation fails with an explanatory error.
 
 Without a matching go2rtc stream, Live uses the built-in jsmpeg player. jsmpeg
 is served directly by the Frigate output process and does not depend on go2rtc.
@@ -195,11 +284,18 @@ same-name go2rtc stream yourself and restart Frigate.
 
 ## Source file behavior
 
-Frigate does not upload, copy, move, or delete the source video. Deleting the
-camera removes only the camera configuration and the generated gap and playlist
-under `/config/.local_video_loop/<camera>/`. The file remains in
-`/media/frigate` and can be selected again later.
+Frigate does not upload, copy, move, or delete source videos or source
+directories. For a single file, deleting the camera removes only the camera
+configuration and the generated gap and playlist under
+`/config/.local_video_loop/<camera>/`. The file remains in `/media/frigate` and
+can be selected again later.
 
-Do not edit or delete the file while the camera is running. If the file
-changes or disappears, detection, recording, and live view for that camera
-stop until the file is restored or the camera is reconfigured.
+For a directory source, Frigate reads the source files in place and writes
+transcoded intermediates, the gap, the manifest, and the playlist under
+`/config/.local_video_loop/<camera>/`. Deleting the camera removes only those
+generated files. The source directory and its contents remain unchanged.
+
+Do not edit or delete source files while the camera is running. A single-file
+camera stops producing frames if its file changes or disappears until the file
+is restored or the camera is reconfigured. A directory source is rescanned at
+the next Frigate startup, so add, remove, or replace files between restarts.

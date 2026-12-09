@@ -918,6 +918,159 @@ paths:
       security:
         - frigateAdminAuth: []
       x-required-role: admin
+  /chat/conversations:
+    get:
+      tags:
+        - Chat
+      summary: List conversations
+      description: |-
+        **Access:** Admin role required.
+
+        Returns the conversations created by the authenticated user.
+      operationId: list_conversations_chat_conversations_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+    post:
+      tags:
+        - Chat
+      summary: Create a conversation
+      description: |-
+        **Access:** Admin role required.
+
+        Creates an empty conversation owned by the authenticated user.
+      operationId: create_conversation_chat_conversations_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              anyOf:
+                - $ref: '#/components/schemas/ConversationCreateRequest'
+                - type: 'null'
+              title: Body
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+  /chat/conversations/{conversation_id}:
+    get:
+      tags:
+        - Chat
+      summary: Get a conversation
+      description: |-
+        **Access:** Admin role required.
+
+        Returns a conversation with its messages, trace blocks and pending approvals.
+      operationId: get_conversation_chat_conversations__conversation_id__get
+      parameters:
+        - name: conversation_id
+          in: path
+          required: true
+          schema:
+            type: string
+            title: Conversation Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+    patch:
+      tags:
+        - Chat
+      summary: Rename a conversation
+      description: |-
+        **Access:** Admin role required.
+
+        Renames a conversation owned by the authenticated user.
+      operationId: 
+        rename_conversation_chat_conversations__conversation_id__patch
+      parameters:
+        - name: conversation_id
+          in: path
+          required: true
+          schema:
+            type: string
+            title: Conversation Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConversationRenameRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+    delete:
+      tags:
+        - Chat
+      summary: Delete a conversation
+      description: |-
+        **Access:** Admin role required.
+
+        Deletes a conversation with its messages, trace blocks and pending approvals.
+      operationId: 
+        delete_conversation_chat_conversations__conversation_id__delete
+      parameters:
+        - name: conversation_id
+          in: path
+          required: true
+          schema:
+            type: string
+            title: Conversation Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
   /chat/tools:
     get:
       tags:
@@ -928,6 +1081,73 @@ paths:
 
         Returns OpenAI-compatible tool definitions for function calling.
       operationId: get_tools_chat_tools_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+  /chat/always-allow:
+    get:
+      tags:
+        - Chat
+      summary: Get always allowed tools
+      description: |-
+        **Access:** Admin role required.
+
+        Returns the write tools this user always allows, which run without asking for approval.
+      operationId: get_always_allow_chat_always_allow_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+    post:
+      tags:
+        - Chat
+      summary: Always allow a tool
+      description: |-
+        **Access:** Admin role required.
+
+        Adds a write tool to the tools this user always allows, so it runs without asking for approval.
+      operationId: add_always_allow_chat_always_allow_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AlwaysAllowRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+    delete:
+      tags:
+        - Chat
+      summary: Clear always allowed tools
+      description: |-
+        **Access:** Admin role required.
+
+        Removes every tool from the tools this user always allows, so each write tool asks again.
+      operationId: clear_always_allow_chat_always_allow_delete
       responses:
         '200':
           description: Successful Response
@@ -976,7 +1196,7 @@ paths:
       description: |-
         **Access:** Admin role required.
 
-        Send a chat message to the configured GenAI provider with tool calling support. The LLM can call Frigate tools to answer questions about your cameras and events.
+        Send a chat message to the configured GenAI provider with tool calling support. The LLM can call Frigate tools to answer questions about your cameras and events. The server owns the conversation, so send the conversation_id returned by the previous response together with the new message.
       operationId: chat_completion_chat_completion_post
       requestBody:
         required: true
@@ -6741,11 +6961,11 @@ paths:
     post:
       tags:
         - Camera
-      summary: Probe a local video file
+      summary: Probe a local video file or folder
       description: |-
         **Access:** Admin role required.
 
-        Validate a local video in the Frigate media root and return its video and container metadata.
+        Validate a local video file or first-level folder in the Frigate media root and return its video and container metadata.
       operationId: probe_local_video_endpoint_local_videos_probe_post
       requestBody:
         required: true
@@ -6803,11 +7023,11 @@ paths:
     get:
       tags:
         - Camera
-      summary: List local video files
+      summary: List local video files and folders
       description: |-
         **Access:** Admin role required.
 
-        List supported video files in the first level of the Frigate media root so an admin can add one as a camera.
+        List supported video files and first-level subdirectories in the Frigate media root so an admin can add one as a camera.
       operationId: local_videos_local_videos_get
       responses:
         '200':
@@ -8963,6 +9183,17 @@ paths:
       x-required-role: admin
 components:
   schemas:
+    AlwaysAllowRequest:
+      properties:
+        tool:
+          type: string
+          minLength: 1
+          title: Tool
+      type: object
+      required:
+        - tool
+      title: AlwaysAllowRequest
+      description: Request model for always allowing one write tool.
     AppConfigSetBody:
       properties:
         requires_restart:
@@ -9340,12 +9571,21 @@ components:
       title: ChaptersEnum
     ChatCompletionRequest:
       properties:
-        messages:
-          items:
-            $ref: '#/components/schemas/ChatMessage'
-          type: array
-          title: Messages
-          description: List of messages in the conversation
+        conversation_id:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Conversation Id
+          description: The conversation to continue. Omit it to start a new 
+            conversation; the response carries the id of the conversation that 
+            was created.
+        message:
+          anyOf:
+            - $ref: '#/components/schemas/ChatMessage'
+            - type: 'null'
+          description: The new message to append to the conversation. Omit it 
+            only when resuming a conversation that is paused waiting for tool 
+            approvals.
         max_tool_iterations:
           type: integer
           maximum: 10.0
@@ -9376,12 +9616,31 @@ components:
           type: object
           title: Tool Decisions
           description: Decisions for tool calls that paused for approval, keyed 
-            by tool call ID. Send these with the conversation chain returned 
-            alongside an approval request; rejected calls are reported to the 
-            model as declined instead of being executed.
+            by tool call ID. Send these with the conversation_id to resume the 
+            paused run; rejected calls are reported to the model as declined 
+            instead of being executed.
+        agent:
+          anyOf:
+            - type: string
+              enum:
+                - react
+                - deep
+            - type: 'null'
+          title: Agent
+          description: Which agent answers this request. None uses the agent 
+            configured for the harness.
+        mode:
+          anyOf:
+            - type: string
+              enum:
+                - readonly
+                - full
+            - type: 'null'
+          title: Mode
+          description: "What this request may do: 'readonly' only offers read tools,
+            'full' also offers write tools, which still pause for approval. None uses
+            the mode configured for the harness."
       type: object
-      required:
-        - messages
       title: ChatCompletionRequest
       description: Request for chat completion with tool calling.
     ChatMessage:
@@ -9418,15 +9677,37 @@ components:
               type: array
             - type: 'null'
           title: Tool Calls
-          description: For assistant messages replayed from prior turns, the 
-            OpenAI-format tool calls the model previously requested. Replaying 
-            these verbatim keeps the conversation prefix byte-for-byte identical
-            so the model server's prompt cache hits on follow-up turns.
+          description: For assistant messages, the OpenAI-format tool calls the 
+            model requested. The server stores these for the conversation, so 
+            clients do not need to send them back.
       type: object
       required:
         - role
       title: ChatMessage
       description: A single message in a chat conversation.
+    ConversationCreateRequest:
+      properties:
+        title:
+          anyOf:
+            - type: string
+              maxLength: 200
+            - type: 'null'
+          title: Title
+      type: object
+      title: ConversationCreateRequest
+      description: Request model for creating a chat conversation.
+    ConversationRenameRequest:
+      properties:
+        title:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Title
+      type: object
+      required:
+        - title
+      title: ConversationRenameRequest
+      description: Request model for renaming a chat conversation.
     DayReview:
       properties:
         day:

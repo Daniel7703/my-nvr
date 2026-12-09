@@ -20,11 +20,19 @@ const LIST_RESPONSE = {
       modified_at: "2026-12-03T10:00:00+00:00",
     },
   ],
+  directories: [
+    {
+      name: "clips",
+      path: "/media/frigate/clips",
+      video_count: 2,
+    },
+  ],
 };
 
 const PROBE_RESPONSE = {
   success: true,
   path: "/media/frigate/demo.mp4",
+  source_type: "file",
   video: {
     codec: "h264",
     width: 1920,
@@ -41,6 +49,60 @@ const PROBE_RESPONSE = {
     channels: 2,
   },
   container: { format: "mov,mp4", duration: 12.5, size: 4_500_000 },
+};
+
+const DIRECTORY_PROBE_RESPONSE = {
+  success: true,
+  path: "/media/frigate/clips",
+  source_type: "directory",
+  directory: {
+    name: "clips",
+    path: "/media/frigate/clips",
+    video_count: 2,
+  },
+  files: [
+    {
+      name: "clip1.mp4",
+      path: "/media/frigate/clips/clip1.mp4",
+      size: 1_000_000,
+      modified_at: "2026-12-03T10:00:00+00:00",
+      video: {
+        codec: "h264",
+        width: 1280,
+        height: 720,
+        fps: 25,
+        duration: 4,
+        pixel_format: "yuv420p",
+      },
+      audio: { has_audio: false },
+      container: { format: "mov,mp4", duration: 4, size: 1_000_000 },
+    },
+    {
+      name: "clip10.mp4",
+      path: "/media/frigate/clips/clip10.mp4",
+      size: 2_000_000,
+      modified_at: "2026-12-03T10:05:00+00:00",
+      video: {
+        codec: "h264",
+        width: 1920,
+        height: 1080,
+        fps: 30,
+        duration: 5,
+        pixel_format: "yuv420p",
+      },
+      audio: { has_audio: true },
+      container: { format: "mov,mp4", duration: 5, size: 2_000_000 },
+    },
+  ],
+  video: {
+    codec: "h264",
+    width: 1280,
+    height: 720,
+    fps: 25,
+    duration: 4,
+    pixel_format: "yuv420p",
+  },
+  total_duration: 9,
 };
 
 async function openWizard(page: import("@playwright/test").Page) {
@@ -67,13 +129,18 @@ function installLocalVideoRoutes(
         body: JSON.stringify(LIST_RESPONSE),
       }),
     ),
-    page.route("**/api/local_videos/probe", (route) =>
-      route.fulfill({
+    page.route("**/api/local_videos/probe", (route) => {
+      const path = (route.request().postDataJSON() as { path?: string }).path;
+      const body = path?.startsWith("/media/frigate/clips")
+        ? DIRECTORY_PROBE_RESPONSE
+        : PROBE_RESPONSE;
+
+      return route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify(PROBE_RESPONSE),
-      }),
-    ),
+        body: JSON.stringify(body),
+      });
+    }),
     page.route("**/api/local_videos/cameras", (route) => {
       onCreate?.(route.request().postDataJSON());
       return route.fulfill({
@@ -164,6 +231,90 @@ test.describe("Camera wizard local video @medium @mobile", () => {
     ).toHaveCount(0);
   });
 
+  test("creates a camera from a directory in filename order", async ({
+    frigateApp,
+  }) => {
+    const createBodies: unknown[] = [];
+    let configSetCalls = 0;
+    let go2rtcStreamCalls = 0;
+
+    await installLocalVideoRoutes(
+      frigateApp.page,
+      {
+        success: true,
+        name: "local_demo",
+        path: "/media/frigate/clips",
+        source_type: "directory",
+        file_count: 2,
+        restart_required: true,
+        message: "Camera created. Restart Frigate to apply all changes.",
+      },
+      (body) => createBodies.push(body),
+    );
+    await frigateApp.page.route("**/api/config/set", (route) => {
+      configSetCalls += 1;
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ success: true }),
+      });
+    });
+    await frigateApp.page.route("**/api/go2rtc/streams/local_demo", (route) => {
+      go2rtcStreamCalls += 1;
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ success: true }),
+      });
+    });
+
+    const dialog = await openWizard(frigateApp.page);
+    await dialog.getByPlaceholder(/front_door/i).fill("local_demo");
+    await dialog.getByRole("radio", { name: /Local video/i }).click();
+    await dialog.getByRole("radio", { name: /^Directory$/i }).click();
+
+    await expect(
+      dialog.getByTestId("local-video-directory-list"),
+    ).toBeVisible();
+    await expect(
+      dialog.getByTestId("local-video-directory-clips"),
+    ).toContainText("2 videos");
+    await dialog.getByTestId("local-video-directory-clips").click();
+
+    const probeResult = dialog.getByTestId(
+      "local-video-directory-probe-result",
+    );
+    await expect(probeResult).toContainText("2 files");
+    await expect(probeResult).toContainText("9 s total");
+    await expect(probeResult).toContainText("5 second pause");
+    await expect(
+      dialog.getByTestId("local-video-directory-file-0"),
+    ).toContainText("1. clip1.mp4");
+    await expect(
+      dialog.getByTestId("local-video-directory-file-1"),
+    ).toContainText("2. clip10.mp4");
+
+    await dialog.getByRole("button", { name: /^Continue$/i }).click();
+
+    const summary = dialog.getByTestId("local-video-summary");
+    await expect(summary).toBeVisible();
+    await expect(summary).toContainText("Local video directory");
+    await expect(summary).toContainText("2 files · 9 s total");
+    await expect(summary).toContainText("First file (reference): clip1.mp4");
+    await expect(summary).toContainText("filename order");
+
+    await dialog.getByRole("button", { name: /Save New Camera/i }).click();
+
+    await expect.poll(() => createBodies.length).toBe(1);
+    expect(createBodies[0]).toMatchObject({
+      name: "local_demo",
+      path: "/media/frigate/clips",
+    });
+    expect(configSetCalls).toBe(0);
+    expect(go2rtcStreamCalls).toBe(0);
+    await expect(frigateApp.page.getByText(/created/i)).toBeVisible();
+  });
+
   test("keeps the wizard open when creation fails", async ({ frigateApp }) => {
     await installLocalVideoRoutes(frigateApp.page, {
       success: false,
@@ -194,6 +345,7 @@ test.describe("Camera wizard local video @medium @mobile", () => {
         body: JSON.stringify({
           ...LIST_RESPONSE,
           videos: [],
+          directories: [],
         }),
       }),
     );
@@ -205,6 +357,10 @@ test.describe("Camera wizard local video @medium @mobile", () => {
     await expect(dialog.getByTestId("local-video-empty")).toContainText(
       "/media/frigate",
     );
+    await dialog.getByRole("radio", { name: /^Directory$/i }).click();
+    await expect(
+      dialog.getByTestId("local-video-directory-empty"),
+    ).toContainText("/media/frigate");
     await expect(
       dialog.getByRole("button", { name: /^Continue$/i }),
     ).toBeDisabled();

@@ -106,6 +106,8 @@ export type CandidateTestMap = Record<
 
 export type CameraSourceType = "network" | "local_video" | "phone";
 
+export type LocalVideoSourceType = "file" | "directory";
+
 export type LocalVideoFile = {
   name: string;
   path: string;
@@ -113,36 +115,59 @@ export type LocalVideoFile = {
   modified_at: string;
 };
 
+export type LocalVideoDirectory = {
+  name: string;
+  path: string;
+  video_count: number;
+};
+
 export type LocalVideoListResponse = {
   success: boolean;
   media_root: string;
   supported_extensions: string[];
   videos: LocalVideoFile[];
+  directories: LocalVideoDirectory[];
+};
+
+export type LocalVideoVideoInfo = {
+  codec?: string;
+  width: number;
+  height: number;
+  fps?: number;
+  duration?: number;
+  pixel_format?: string;
+};
+
+export type LocalVideoAudioInfo = {
+  has_audio: boolean;
+  codec?: string | null;
+  sample_rate?: number | null;
+  channel_layout?: string | null;
+  channels?: number | null;
+};
+
+export type LocalVideoContainerInfo = {
+  format?: string;
+  duration?: number;
+  size?: number;
+};
+
+export type LocalVideoProbedFile = LocalVideoFile & {
+  video: LocalVideoVideoInfo;
+  audio: LocalVideoAudioInfo;
+  container: LocalVideoContainerInfo;
 };
 
 export type LocalVideoProbeResponse = {
   success: boolean;
   path: string;
-  video: {
-    codec?: string;
-    width: number;
-    height: number;
-    fps?: number;
-    duration?: number;
-    pixel_format?: string;
-  };
-  audio?: {
-    has_audio: boolean;
-    codec?: string | null;
-    sample_rate?: number | null;
-    channel_layout?: string | null;
-    channels?: number | null;
-  };
-  container?: {
-    format?: string;
-    duration?: number;
-    size?: number;
-  };
+  source_type?: LocalVideoSourceType;
+  directory?: LocalVideoDirectory;
+  files?: LocalVideoProbedFile[];
+  total_duration?: number;
+  video: LocalVideoVideoInfo;
+  audio?: LocalVideoAudioInfo;
+  container?: LocalVideoContainerInfo;
 };
 
 export type LocalVideoCreateRequest = {
@@ -155,6 +180,8 @@ export type LocalVideoCreateResponse = {
   success: boolean;
   name: string;
   path: string;
+  source_type?: LocalVideoSourceType;
+  file_count?: number;
   playlist?: string;
   loop_gap_seconds?: number;
   restart_required: boolean;
@@ -165,6 +192,7 @@ export type WizardFormData = {
   sourceType?: CameraSourceType;
   localVideoPath?: string;
   localVideoName?: string;
+  localVideoSourceType?: LocalVideoSourceType;
   localVideoMetadata?: LocalVideoProbeResponse;
   cameraName?: string;
   host?: string;

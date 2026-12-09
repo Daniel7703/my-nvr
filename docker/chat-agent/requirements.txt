@@ -1,0 +1,13 @@
+# The agent framework is pinned: openjiuwen 0.1.x changes shape between
+# releases and ships no PyPI provenance.
+openjiuwen==0.1.22
+
+# The gateway itself.
+fastapi==0.165.2
+uvicorn==0.56.0
+httpx==0.29.0
+
+# openjiuwen needs these at runtime, but its metadata does not require them:
+# the sqlite checkpointer and the OTLP exporter of the telemetry package.
+aiosqlite==0.22.1
+opentelemetry-exporter-otlp-proto-common==1.46.1

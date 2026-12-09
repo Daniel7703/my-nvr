@@ -502,6 +502,90 @@ genai:
 </TabItem>
 </ConfigTabs>
 
+## Chat agent harness
+
+Chat answers with Frigate's built-in tool loop by default: the model is given the chat tools, and Frigate runs the calls it asks for. An optional **agent harness** replaces that loop with an agent that plans its own work, breaks a request into steps, calls tools, remembers what it learned, and shows its work as collapsible thinking blocks.
+
+The harness runs as a separate container, so no agent framework is installed into Frigate. Frigate defines the contract, exposes the chat tools over MCP, and creates a short-lived run token for every run. See [`docker/chat-agent/README.md`](https://github.com/blakeblackshear/frigate/tree/dev/docker/chat-agent) for how to build and run the sidecar, including the skills mount and the network assumptions.
+
+```yaml
+chat:
+  harness:
+    # Required to turn the harness on: it is off by default
+    enabled: True
+    # Required when enabled: base URL of the sidecar
+    url: http://chat-agent:8000
+    # Optional: which prebuilt agent answers requests (default: shown below)
+    # "react" is the general purpose agent, "deep" also plans its work in steps
+    agent: react
+    # Optional: what a run may do (default: shown below)
+    # "readonly" only offers read tools, "full" also offers write tools, which
+    # still pause for approval
+    mode: readonly
+    # Optional: address and port of the MCP tool endpoint the harness calls
+    # back on. It must never be Frigate's internal port (default: shown below)
+    mcp_host: 0.0.0.0
+    mcp_port: 5002
+    # Optional: full URL the harness reaches the MCP endpoint at
+    # (default: http://127.0.0.1:<mcp_port>/mcp, which only works when the
+    # sidecar can reach Frigate on 127.0.0.1)
+    mcp_url: ""
+```
+
+A run is always scoped to the user who started it: it acts as that user, only sees the cameras that user may see, and only offers the tools its permission mode allows. A write tool call still pauses for approval, even in `full` mode.
+
+The chat settings choose the agent and the permission mode for each message, and a choice there overrides `chat.harness.agent` and `chat.harness.mode` for that run. The chat window always sends its own selection, so the configuration values are the defaults for a request that does not name one. A paused run keeps the agent and mode it was created with.
+
+A paused write tool call shows the tool and the arguments it would run with, and offers approve, always allow, and reject. Approve runs the call once. **Always allow** adds the tool to a policy Frigate keeps on the server for that user, so later calls to it run without asking. The policy is stored per user in the config directory, so it survives a restart and is the same in every browser. The chat settings list the tools in it and can clear it, and only tools that change state can be added to it.
+
+Both directions of the connection matter. Frigate must be able to reach `chat.harness.url`, and the sidecar must be able to reach `chat.harness.mcp_url`. Do not give the sidecar a route to Frigate's internal port, which is equivalent to admin.
+
+Changing the harness settings takes effect on the next run after a config reload, so a paused run keeps the settings it was created with.
+
+If the harness is unreachable, times out, or answers with something Frigate cannot parse, chat does not break. The request is answered by the built-in tool loop, and the response carries a notice that agent mode was unavailable.
+
+## Agent skills
+
+A **skill** is a folder of instructions the agent may load when a request needs it. Only the skill name and its description stay in the agent's context, so the agent sees what a skill is for without paying for its contents until it decides to use it. Skills need agent mode: the built-in tool loop does not read them.
+
+A skill is a directory that holds a `SKILL.md` file. The front matter must set `name` and `description`, and the rest of the file is the instructions the agent reads when it uses the skill. The name the agent sees is the **directory name**, not the `name` in the front matter.
+
+```md title="chat_skills/night-watch/SKILL.md"
+---
+name: night-watch
+description: Answer questions about what happened overnight, from a single camera or from every camera.
+---
+
+# Night watch
+
+1. Turn the time range the user asked about into a start and an end time.
+2. Search that range with `mcp_frigate_search_objects`, narrowest first.
+3. Answer with what was found, and say which cameras and time range were searched.
+```
+
+Skills are read from two places:
+
+- `<config>/chat_skills`, the directory you own.
+- `skills/` in the Frigate repository, the skills that ship with Frigate.
+
+A skill in `<config>/chat_skills` shadows a shipped skill with the same directory name, so you can adjust a shipped skill without editing the repository.
+
+By default a run may use every installed skill. Name the ones a run may use to keep the rest out of the agent's context:
+
+```yaml
+chat:
+  skills:
+    # Optional: names of the skills a run may use (default: shown below)
+    # Empty allows every installed skill. A name that is not installed is ignored.
+    enabled: []
+```
+
+Skills are re-read for every run, so adding, editing or removing a skill takes effect on the next message, with no restart. A skill that is missing its `description` is skipped with a warning in the log, and the rest keep working.
+
+A skill name is a single directory name. Names that contain a path separator, `..`, or an absolute path are refused, a directory that resolves outside its skills root through a symlink is skipped, and the sidecar refuses to start when a skills root holds `.jwt_secret` or `frigate.db`, so a mistake cannot expose the config root.
+
+The sidecar only sees the skills it can mount. `FRIGATE_HARNESS_SKILLS_DIRS` is a comma separated list and the first root that holds a skill name wins, so put `<config>/chat_skills` first. The skills that ship with Frigate are not inside the sidecar image: mount `skills/` as well if you want the agent to use them.
+
 ## FAQ
 
 <FaqItem id="how-do-i-debug-genai-issues" question="How do I debug GenAI issues?">

@@ -28,10 +28,9 @@ class ChatMessage(BaseModel):
     tool_calls: list[dict[str, Any]] | None = Field(
         default=None,
         description=(
-            "For assistant messages replayed from prior turns, the OpenAI-format "
-            "tool calls the model previously requested. Replaying these verbatim "
-            "keeps the conversation prefix byte-for-byte identical so the model "
-            "server's prompt cache hits on follow-up turns."
+            "For assistant messages, the OpenAI-format tool calls the model "
+            "requested. The server stores these for the conversation, so clients "
+            "do not need to send them back."
         ),
     )
 
@@ -39,8 +38,19 @@ class ChatMessage(BaseModel):
 class ChatCompletionRequest(BaseModel):
     """Request for chat completion with tool calling."""
 
-    messages: list[ChatMessage] = Field(
-        description="List of messages in the conversation"
+    conversation_id: str | None = Field(
+        default=None,
+        description=(
+            "The conversation to continue. Omit it to start a new conversation; "
+            "the response carries the id of the conversation that was created."
+        ),
+    )
+    message: ChatMessage | None = Field(
+        default=None,
+        description=(
+            "The new message to append to the conversation. Omit it only when "
+            "resuming a conversation that is paused waiting for tool approvals."
+        ),
     )
     max_tool_iterations: int = Field(
         default=5,
@@ -63,8 +73,23 @@ class ChatCompletionRequest(BaseModel):
         default_factory=dict,
         description=(
             "Decisions for tool calls that paused for approval, keyed by tool "
-            "call ID. Send these with the conversation chain returned alongside "
-            "an approval request; rejected calls are reported to the model as "
-            "declined instead of being executed."
+            "call ID. Send these with the conversation_id to resume the paused "
+            "run; rejected calls are reported to the model as declined instead "
+            "of being executed."
+        ),
+    )
+    agent: Literal["react", "deep"] | None = Field(
+        default=None,
+        description=(
+            "Which agent answers this request. None uses the agent configured "
+            "for the harness."
+        ),
+    )
+    mode: Literal["readonly", "full"] | None = Field(
+        default=None,
+        description=(
+            "What this request may do: 'readonly' only offers read tools, "
+            "'full' also offers write tools, which still pause for approval. "
+            "None uses the mode configured for the harness."
         ),
     )

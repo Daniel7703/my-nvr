@@ -23,26 +23,14 @@ from frigate.api.defs.request.app_body import AppConfigSetBody
 from frigate.api.defs.tags import Tags
 from frigate.config import FfmpegConfig
 from frigate.const import BASE_DIR, CONFIG_DIR, REGEX_CAMERA_NAME
-from frigate.util import local_video_loop
+from frigate.util import local_video_directory, local_video_loop
 from frigate.util.services import ffprobe_stream
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=[Tags.camera])
 
-LOCAL_VIDEO_EXTENSIONS = frozenset(
-    {
-        ".mp4",
-        ".m4v",
-        ".mkv",
-        ".mov",
-        ".avi",
-        ".webm",
-        ".ts",
-        ".mts",
-        ".m2ts",
-    }
-)
+LOCAL_VIDEO_EXTENSIONS = local_video_directory.LOCAL_VIDEO_EXTENSIONS
 
 MEDIA_ROOT = Path(BASE_DIR)
 
@@ -81,30 +69,31 @@ def get_media_root() -> Path:
     return Path(MEDIA_ROOT).resolve()
 
 
-def validate_local_video_path(raw_path: str) -> Path:
-    """Return the canonical path of a supported, readable video in the media root.
+def validate_local_video_source(raw_path: str) -> tuple[Path, str]:
+    """Return the canonical path and type of a supported local video source.
 
-    Only first-level regular files are accepted. Symlinks and subdirectories are
-    rejected so the API cannot be used to browse outside the media root.
+    Only first-level regular files and first-level regular directories in the
+    media root are accepted. Directory sources must contain at least one
+    supported, readable video file.
     """
     if not isinstance(raw_path, str) or not raw_path.strip():
         raise LocalVideoError(
             "invalid_path",
-            "Select a video file from the media library.",
+            "Select a video file or folder from the media library.",
         )
 
     candidate = Path(raw_path)
 
-    if not candidate.is_absolute():
+    if not candidate.is_absolute() or ".." in candidate.parts:
         raise LocalVideoError(
             "invalid_path",
-            "Select a video file from the media library.",
+            "Select a video file or folder from the media library.",
         )
 
-    if ".." in candidate.parts:
+    if candidate.name.startswith("."):
         raise LocalVideoError(
             "invalid_path",
-            "Select a video file from the media library.",
+            "Hidden files and folders cannot be used as a local video source.",
         )
 
     try:
@@ -112,56 +101,119 @@ def validate_local_video_path(raw_path: str) -> Path:
     except (OSError, RuntimeError):
         raise LocalVideoError(
             "not_found",
-            "The selected video is no longer available.",
+            "The selected source is no longer available.",
             status_code=404,
         ) from None
-
-    root = get_media_root()
-
-    if resolved.parent != root:
-        raise LocalVideoError(
-            "outside_media_root",
-            "Select a video file from the media library.",
-        )
 
     try:
         entry_stat = candidate.lstat()
     except OSError:
         raise LocalVideoError(
             "not_found",
-            "The selected video is no longer available.",
+            "The selected source is no longer available.",
             status_code=404,
         ) from None
 
-    if stat.S_ISLNK(entry_stat.st_mode) or not stat.S_ISREG(entry_stat.st_mode):
+    root = get_media_root()
+
+    if resolved == root:
+        raise LocalVideoError(
+            "invalid_path",
+            "Select a video file or a first-level folder from the media library.",
+        )
+
+    if resolved.parent != root:
+        if stat.S_ISDIR(entry_stat.st_mode):
+            raise LocalVideoError(
+                "outside_media_root",
+                "Select a first-level folder from the media library.",
+            )
+        raise LocalVideoError(
+            "outside_media_root",
+            "Select a video file from the media library.",
+        )
+
+    if stat.S_ISLNK(entry_stat.st_mode):
+        if resolved.is_dir():
+            raise LocalVideoError(
+                "invalid_path",
+                "Symbolic links cannot be used as a local video source.",
+            )
         raise LocalVideoError(
             "not_a_file",
             "Select a regular video file from the media library.",
         )
 
-    if resolved.suffix.lower() not in LOCAL_VIDEO_EXTENSIONS:
+    if stat.S_ISREG(entry_stat.st_mode):
+        if not local_video_directory.is_supported_video_name(candidate.name):
+            raise LocalVideoError(
+                "unsupported_format",
+                "The selected file is not a supported video format.",
+            )
+
+        if entry_stat.st_size <= 0:
+            raise LocalVideoError(
+                "empty_file",
+                "The selected video file is empty.",
+            )
+
+        try:
+            with candidate.open("rb") as video_file:
+                video_file.read(1)
+        except OSError:
+            raise LocalVideoError(
+                "unreadable",
+                "The selected video file cannot be read.",
+                status_code=403,
+            ) from None
+
+        return resolved, "file"
+
+    if stat.S_ISDIR(entry_stat.st_mode):
+        try:
+            videos = local_video_directory.scan_directory_videos(candidate, strict=True)
+        except local_video_directory.LocalVideoDirectoryError as error:
+            raise LocalVideoError(
+                error.code,
+                error.message,
+                status_code=error.status_code,
+            ) from None
+        except OSError:
+            raise LocalVideoError(
+                "unreadable_directory",
+                "The selected folder cannot be read.",
+                status_code=403,
+            ) from None
+
+        if not videos:
+            raise LocalVideoError(
+                "empty_directory",
+                "The selected folder does not contain any supported video files.",
+            )
+
+        return resolved, "directory"
+
+    raise LocalVideoError(
+        "invalid_path",
+        "Select a regular video file or folder from the media library.",
+    )
+
+
+def validate_local_video_path(raw_path: str) -> Path:
+    """Return the canonical path of a supported, readable video in the media root.
+
+    Only first-level regular files are accepted. Symlinks and subdirectories are
+    rejected so the API cannot be used to browse outside the media root.
+    """
+    path, source_type = validate_local_video_source(raw_path)
+
+    if source_type != "file":
         raise LocalVideoError(
-            "unsupported_format",
-            "The selected file is not a supported video format.",
+            "not_a_file",
+            "Select a regular video file from the media library.",
         )
 
-    if entry_stat.st_size <= 0:
-        raise LocalVideoError(
-            "empty_file",
-            "The selected video file is empty.",
-        )
-
-    try:
-        with candidate.open("rb") as video_file:
-            video_file.read(1)
-    except OSError:
-        raise LocalVideoError(
-            "unreadable",
-            "The selected video file cannot be read.",
-            status_code=403,
-        ) from None
-
-    return resolved
+    return path
 
 
 def list_local_videos() -> list[dict]:
@@ -216,6 +268,54 @@ def list_local_videos() -> list[dict]:
 
     videos.sort(key=lambda video: video["name"].lower())
     return videos
+
+
+def list_local_directories() -> list[dict]:
+    root = get_media_root()
+    directories: list[dict] = []
+
+    try:
+        entries = os.scandir(root)
+    except OSError:
+        logger.warning("Unable to read the local video media root")
+        return directories
+
+    with entries:
+        for entry in entries:
+            if entry.name.startswith("."):
+                continue
+
+            try:
+                if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                    continue
+            except OSError:
+                continue
+
+            try:
+                videos = local_video_directory.scan_directory_videos(
+                    Path(entry.path), strict=True
+                )
+            except (local_video_directory.LocalVideoDirectoryError, OSError):
+                continue
+
+            if not videos:
+                continue
+
+            directories.append(
+                {
+                    "name": entry.name,
+                    "path": str(root / entry.name),
+                    "video_count": len(videos),
+                }
+            )
+
+    directories.sort(
+        key=lambda directory: (
+            local_video_directory.natural_sort_key(directory["name"]),
+            directory["name"],
+        )
+    )
+    return directories
 
 
 class LocalVideoProbeBody(BaseModel):
@@ -647,6 +747,176 @@ def prepare_local_video_loop(
         raise
 
 
+def prepare_local_video_directory_loop(
+    ffmpeg: FfmpegConfig,
+    camera: str,
+    source_path: Path,
+    metadata: dict,
+) -> tuple[Path, dict, local_video_directory.TranscodeTarget]:
+    """Prepare intermediates, gap, manifest, and playlist for a directory."""
+    _validate_loop_camera(camera)
+    target = local_video_directory.choose_transcode_target(metadata["video"])
+
+    try:
+        LOCAL_VIDEO_LOOP_ROOT.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        raise LocalVideoError(
+            "gap_generation_failed",
+            "The loop directory could not be created.",
+        ) from error
+
+    final_dir = _loop_dir(camera)
+    try:
+        temp_dir = Path(
+            tempfile.mkdtemp(
+                prefix=f".{camera}-",
+                dir=str(LOCAL_VIDEO_LOOP_ROOT),
+            )
+        )
+    except OSError as error:
+        raise LocalVideoError(
+            "gap_generation_failed",
+            "The loop directory could not be created.",
+        ) from error
+
+    try:
+        previous_manifest = local_video_directory.read_directory_manifest(
+            final_dir / local_video_directory.LOCAL_VIDEO_MANIFEST_NAME
+        )
+        reusable = local_video_directory.reusable_intermediates(
+            previous_manifest,
+            final_dir,
+            target,
+        )
+        manifest = local_video_directory.prepare_directory_media(
+            ffmpeg,
+            source_path,
+            metadata["files"],
+            target,
+            temp_dir,
+            reusable=reusable,
+        )
+        final_gap = final_dir / local_video_directory.LOCAL_VIDEO_GAP_NAME
+        final_files = [final_dir / entry["intermediate"] for entry in manifest["files"]]
+        repetitions = local_video_loop.calculate_sequence_repetitions(
+            [entry["duration"] for entry in manifest["files"]]
+        )
+        local_video_loop.write_sequence_playlist(
+            temp_dir / "loop.ffconcat",
+            final_files,
+            final_gap,
+            repetitions,
+        )
+
+        if final_dir.is_symlink():
+            final_dir.unlink()
+        elif final_dir.exists():
+            shutil.rmtree(final_dir)
+
+        os.replace(temp_dir, final_dir)
+        return final_dir / "loop.ffconcat", manifest, target
+    except Exception:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        raise
+
+
+def rebuild_local_video_directory_camera(
+    ffmpeg: FfmpegConfig,
+    camera: str,
+    manifest: dict,
+) -> Path:
+    """Rebuild one directory camera from its stored manifest."""
+    source_path, source_type = validate_local_video_source(manifest["source_path"])
+
+    if source_type != "directory":
+        raise LocalVideoError(
+            "invalid_path",
+            "The stored local video source is no longer a folder.",
+        )
+
+    files = local_video_directory.scan_directory_videos(source_path, strict=True)
+
+    if not files:
+        raise LocalVideoError(
+            "empty_directory",
+            "The selected folder does not contain any supported video files.",
+        )
+
+    metadata = probe_local_video_directory(ffmpeg, source_path, files)
+    playlist, _manifest, _target = prepare_local_video_directory_loop(
+        ffmpeg,
+        camera,
+        source_path,
+        metadata,
+    )
+    return playlist
+
+
+def rebuild_local_video_directory_cameras(
+    ffmpeg: FfmpegConfig,
+    cameras: dict,
+) -> dict[str, Path]:
+    """Rebuild every managed directory source before camera processes start.
+
+    A camera is only rebuilt when it has a valid directory manifest. Missing,
+    empty, or unreadable sources are logged and skipped so the previous
+    playlist keeps working. One camera failing never blocks the others.
+    """
+    rebuilt: dict[str, Path] = {}
+
+    try:
+        if not LOCAL_VIDEO_LOOP_ROOT.is_dir():
+            return rebuilt
+    except OSError:
+        return rebuilt
+
+    for camera in sorted(cameras):
+        manifest_path = (
+            _loop_dir(camera) / local_video_directory.LOCAL_VIDEO_MANIFEST_NAME
+        )
+
+        if not manifest_path.is_file():
+            continue
+
+        manifest = local_video_directory.read_directory_manifest(manifest_path)
+
+        if manifest is None:
+            logger.warning(
+                "Ignoring an invalid local video folder manifest for %s", camera
+            )
+            continue
+
+        try:
+            rebuilt[camera] = rebuild_local_video_directory_camera(
+                ffmpeg,
+                camera,
+                manifest,
+            )
+            logger.info("Rebuilt the local video folder playlist for %s", camera)
+        except (
+            LocalVideoError,
+            local_video_directory.LocalVideoDirectoryError,
+        ) as error:
+            logger.warning(
+                "Keeping the previous local video folder playlist for %s: %s",
+                camera,
+                error.message,
+            )
+        except OSError as error:
+            logger.warning(
+                "Keeping the previous local video folder playlist for %s: %s",
+                camera,
+                error,
+            )
+        except Exception:
+            logger.exception(
+                "Keeping the previous local video folder playlist for %s",
+                camera,
+            )
+
+    return rebuilt
+
+
 def cleanup_local_video_loop(camera: str) -> None:
     try:
         _validate_loop_camera(camera)
@@ -804,30 +1074,98 @@ def probe_local_video(ffmpeg: FfmpegConfig, path: Path) -> dict:
     }
 
 
+def probe_local_video_directory(
+    ffmpeg: FfmpegConfig, directory: Path, files: list[Path]
+) -> dict:
+    """Probe an ordered directory source and return aggregate metadata."""
+    probed: list[dict] = []
+    for path in files:
+        try:
+            metadata = probe_local_video(ffmpeg, path)
+        except LocalVideoError as error:
+            raise LocalVideoError(
+                error.code,
+                f"{path.name}: {error.message}",
+                status_code=error.status_code,
+            ) from error
+
+        try:
+            entry_stat = path.stat()
+        except OSError:
+            raise LocalVideoError(
+                "source_changed",
+                f"{path.name} disappeared while probing the directory.",
+                status_code=409,
+            ) from None
+
+        probed.append(
+            {
+                "name": path.name,
+                "path": str(path),
+                "size": entry_stat.st_size,
+                "modified_at": datetime.fromtimestamp(
+                    entry_stat.st_mtime, tz=UTC
+                ).isoformat(),
+                **metadata,
+            }
+        )
+
+    first_video = probed[0]["video"] if probed else {}
+    total_duration = sum(float(entry["video"].get("duration") or 0) for entry in probed)
+
+    return {
+        "source_type": "directory",
+        "directory": {
+            "name": directory.name,
+            "path": str(directory),
+            "video_count": len(probed),
+        },
+        "files": probed,
+        "video": first_video,
+        "total_duration": total_duration,
+    }
+
+
 @router.post(
     "/local_videos/probe",
     dependencies=[
         Depends(allow_any_authenticated()),
         Depends(require_role(["admin"])),
     ],
-    summary="Probe a local video file",
+    summary="Probe a local video file or folder",
     description=(
-        "Validate a local video in the Frigate media root and return its video "
-        "and container metadata."
+        "Validate a local video file or first-level folder in the Frigate "
+        "media root and return its video and container metadata."
     ),
 )
 def probe_local_video_endpoint(request: Request, body: LocalVideoProbeBody):
     try:
-        path = validate_local_video_path(body.path)
-        metadata = probe_local_video(request.app.frigate_config.ffmpeg, path)
-    except LocalVideoError as error:
+        path, source_type = validate_local_video_source(body.path)
+        ffmpeg = request.app.frigate_config.ffmpeg
+
+        if source_type == "file":
+            metadata = probe_local_video(ffmpeg, path)
+            response = {
+                "success": True,
+                "path": str(path),
+                "source_type": "file",
+                **metadata,
+            }
+        else:
+            files = local_video_directory.scan_directory_videos(path, strict=True)
+            metadata = probe_local_video_directory(ffmpeg, path, files)
+            response = {
+                "success": True,
+                "path": str(path),
+                **metadata,
+            }
+    except (
+        LocalVideoError,
+        local_video_directory.LocalVideoDirectoryError,
+    ) as error:
         return local_video_error_response(error)
 
-    return {
-        "success": True,
-        "path": str(path),
-        **metadata,
-    }
+    return response
 
 
 class LocalVideoCameraBody(BaseModel):
@@ -868,6 +1206,7 @@ def _validate_camera_name(name: str) -> str:
 def create_local_video_camera(request: Request, body: LocalVideoCameraBody):
     playlist_path: Path | None = None
     cleanup_camera: str | None = None
+    file_count: int | None = None
 
     try:
         name = _validate_camera_name(body.name)
@@ -879,22 +1218,52 @@ def create_local_video_camera(request: Request, body: LocalVideoCameraBody):
                 status_code=409,
             )
 
-        path = validate_local_video_path(body.path)
-        metadata = probe_local_video(request.app.frigate_config.ffmpeg, path)
-        playlist_path = prepare_local_video_loop(
-            request.app.frigate_config.ffmpeg,
-            name,
-            path,
-            metadata,
-        )
-        cleanup_camera = name
-        config_data = build_camera_config(
-            name,
-            playlist_path,
-            metadata,
-            friendly_name=body.friendly_name.strip() if body.friendly_name else None,
-        )
-    except LocalVideoError as error:
+        path, source_type = validate_local_video_source(body.path)
+        ffmpeg = request.app.frigate_config.ffmpeg
+
+        if source_type == "file":
+            metadata = probe_local_video(ffmpeg, path)
+            playlist_path = prepare_local_video_loop(ffmpeg, name, path, metadata)
+            cleanup_camera = name
+            config_data = build_camera_config(
+                name,
+                playlist_path,
+                metadata,
+                friendly_name=(
+                    body.friendly_name.strip() if body.friendly_name else None
+                ),
+            )
+        else:
+            files = local_video_directory.scan_directory_videos(path, strict=True)
+            metadata = probe_local_video_directory(ffmpeg, path, files)
+            playlist_path, manifest, target = prepare_local_video_directory_loop(
+                ffmpeg,
+                name,
+                path,
+                metadata,
+            )
+            cleanup_camera = name
+            file_count = len(manifest["files"])
+            config_data = build_camera_config(
+                name,
+                playlist_path,
+                {
+                    **metadata,
+                    "video": {
+                        **metadata["video"],
+                        "width": target.width,
+                        "height": target.height,
+                        "fps": target.fps,
+                    },
+                },
+                friendly_name=(
+                    body.friendly_name.strip() if body.friendly_name else None
+                ),
+            )
+    except (
+        LocalVideoError,
+        local_video_directory.LocalVideoDirectoryError,
+    ) as error:
         if cleanup_camera:
             cleanup_local_video_loop(cleanup_camera)
         return local_video_error_response(error)
@@ -930,10 +1299,14 @@ def create_local_video_camera(request: Request, body: LocalVideoCameraBody):
         "name": name,
         "path": str(path),
         "playlist": str(playlist_path),
+        "source_type": source_type,
         "loop_gap_seconds": LOCAL_VIDEO_GAP_SECONDS,
         "restart_required": True,
         "message": "Camera created. Restart Frigate to apply all changes.",
     }
+
+    if file_count is not None:
+        payload["file_count"] = file_count
 
     return payload
 
@@ -944,10 +1317,10 @@ def create_local_video_camera(request: Request, body: LocalVideoCameraBody):
         Depends(allow_any_authenticated()),
         Depends(require_role(["admin"])),
     ],
-    summary="List local video files",
+    summary="List local video files and folders",
     description=(
-        "List supported video files in the first level of the Frigate media "
-        "root so an admin can add one as a camera."
+        "List supported video files and first-level subdirectories in the "
+        "Frigate media root so an admin can add one as a camera."
     ),
 )
 def local_videos() -> dict:
@@ -958,4 +1331,5 @@ def local_videos() -> dict:
         "media_root": str(root),
         "supported_extensions": sorted(LOCAL_VIDEO_EXTENSIONS),
         "videos": list_local_videos(),
+        "directories": list_local_directories(),
     }

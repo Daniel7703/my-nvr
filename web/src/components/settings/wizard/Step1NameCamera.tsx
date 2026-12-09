@@ -30,8 +30,10 @@ import {
   WizardFormData,
   CameraBrand,
   CameraSourceType,
+  LocalVideoDirectory,
   LocalVideoListResponse,
   LocalVideoProbeResponse,
+  LocalVideoSourceType,
   CAMERA_BRANDS,
   CAMERA_BRAND_VALUES,
 } from "@/types/cameraWizard";
@@ -82,6 +84,13 @@ export default function Step1NameCamera({
   const [localVideoName, setLocalVideoName] = useState(
     wizardData.localVideoName ?? "",
   );
+  const [localVideoSourceType, setLocalVideoSourceType] =
+    useState<LocalVideoSourceType>(
+      wizardData.localVideoSourceType ??
+        (wizardData.localVideoMetadata?.source_type === "directory"
+          ? "directory"
+          : "file"),
+    );
   const [localVideoMetadata, setLocalVideoMetadata] = useState<
     LocalVideoProbeResponse | undefined
   >(wizardData.localVideoMetadata);
@@ -213,36 +222,55 @@ export default function Step1NameCamera({
   }, [mutate]);
 
   const handleSelectLocalVideo = useCallback(
-    async (file: LocalVideoListResponse["videos"][number]) => {
+    async (
+      source: { path: string; name: string },
+      kind: LocalVideoSourceType,
+    ) => {
       const requestId = localProbeRequest.current + 1;
       localProbeRequest.current = requestId;
-      setLocalVideoPath(file.path);
-      setLocalVideoName(file.name);
+      setLocalVideoPath(source.path);
+      setLocalVideoName(source.name);
+      setLocalVideoSourceType(kind);
       setLocalVideoMetadata(undefined);
       setLocalVideoProbeError(null);
       setIsProbingLocalVideo(true);
 
       try {
-        const metadata = await probeLocalVideo(file.path);
+        const metadata = await probeLocalVideo(source.path);
         if (localProbeRequest.current !== requestId) {
           return;
         }
-        if (!metadata.success || !metadata.video) {
+        if (
+          !metadata.success ||
+          !metadata.video ||
+          (kind === "directory" && !metadata.files?.length)
+        ) {
           throw new Error("probe failed");
         }
         setLocalVideoMetadata(metadata);
         onUpdate({
           sourceType: "local_video",
-          localVideoPath: file.path,
-          localVideoName: file.name,
+          localVideoSourceType: kind,
+          localVideoPath: source.path,
+          localVideoName: source.name,
           localVideoMetadata: metadata,
         });
-      } catch {
+      } catch (error) {
         if (localProbeRequest.current !== requestId) {
           return;
         }
+        const apiMessage = (
+          error as { response?: { data?: { message?: string } } }
+        ).response?.data?.message;
         setLocalVideoMetadata(undefined);
-        setLocalVideoProbeError(t("cameraWizard.step1.localVideoProbeError"));
+        setLocalVideoProbeError(
+          apiMessage ||
+            t(
+              kind === "directory"
+                ? "cameraWizard.step1.localVideoDirectoryProbeError"
+                : "cameraWizard.step1.localVideoProbeError",
+            ),
+        );
       } finally {
         if (localProbeRequest.current === requestId) {
           setIsProbingLocalVideo(false);
@@ -250,6 +278,43 @@ export default function Step1NameCamera({
       }
     },
     [onUpdate, t],
+  );
+
+  const handleLocalVideoSourceTypeChange = useCallback(
+    (value: string) => {
+      const kind = value as LocalVideoSourceType;
+      if (kind === localVideoSourceType) {
+        return;
+      }
+
+      localProbeRequest.current += 1;
+      setLocalVideoSourceType(kind);
+      setIsProbingLocalVideo(false);
+      setLocalVideoPath("");
+      setLocalVideoName("");
+      setLocalVideoMetadata(undefined);
+      setLocalVideoProbeError(null);
+      onUpdate({
+        sourceType: "local_video",
+        localVideoSourceType: kind,
+        localVideoPath: "",
+        localVideoName: "",
+        localVideoMetadata: undefined,
+      });
+    },
+    [localVideoSourceType, onUpdate],
+  );
+
+  const handleSelectLocalVideoFile = useCallback(
+    (file: LocalVideoListResponse["videos"][number]) =>
+      handleSelectLocalVideo(file, "file"),
+    [handleSelectLocalVideo],
+  );
+
+  const handleSelectLocalVideoDirectory = useCallback(
+    (directory: LocalVideoDirectory) =>
+      handleSelectLocalVideo(directory, "directory"),
+    [handleSelectLocalVideo],
   );
 
   const handleContinue = useCallback(async () => {
@@ -263,6 +328,7 @@ export default function Step1NameCamera({
         ...form.getValues(),
         probeMode,
         sourceType,
+        localVideoSourceType,
         localVideoPath,
         localVideoName,
         localVideoMetadata,
@@ -290,6 +356,7 @@ export default function Step1NameCamera({
     localVideoMetadata,
     localVideoName,
     localVideoPath,
+    localVideoSourceType,
     onNext,
     probeMode,
     sourceType,
@@ -395,12 +462,66 @@ export default function Step1NameCamera({
                 {t("cameraWizard.step1.localVideoDescription")}
               </FormDescription>
 
+              <RadioGroup
+                value={localVideoSourceType}
+                onValueChange={handleLocalVideoSourceTypeChange}
+                className="flex flex-wrap gap-4"
+                data-testid="local-video-source-type"
+              >
+                <div className="flex items-center space-x-2">
+                  <RadioGroupItem
+                    value="file"
+                    id="local-video-source-file"
+                    data-testid="local-video-source-file"
+                    className={
+                      localVideoSourceType === "file"
+                        ? "bg-selected from-selected/50 to-selected/90 text-selected"
+                        : "bg-secondary from-secondary/50 to-secondary/90 text-secondary"
+                    }
+                  />
+                  <label
+                    htmlFor="local-video-source-file"
+                    className="cursor-pointer text-sm"
+                  >
+                    {t("cameraWizard.step1.localVideoSourceFile")}
+                  </label>
+                </div>
+                <div className="flex items-center space-x-2">
+                  <RadioGroupItem
+                    value="directory"
+                    id="local-video-source-directory"
+                    data-testid="local-video-source-directory"
+                    className={
+                      localVideoSourceType === "directory"
+                        ? "bg-selected from-selected/50 to-selected/90 text-selected"
+                        : "bg-secondary from-secondary/50 to-secondary/90 text-secondary"
+                    }
+                  />
+                  <label
+                    htmlFor="local-video-source-directory"
+                    className="cursor-pointer text-sm"
+                  >
+                    {t("cameraWizard.step1.localVideoSourceDirectory")}
+                  </label>
+                </div>
+              </RadioGroup>
+
+              <p className="text-sm text-muted-foreground">
+                {localVideoSourceType === "directory"
+                  ? t("cameraWizard.step1.localVideoDirectoryDescription")
+                  : t("cameraWizard.step1.localVideoFileDescription")}
+              </p>
+
               <div
                 className="flex items-start gap-2 rounded-md border border-selected/40 bg-selected/10 p-3 text-sm"
                 data-testid="local-video-loop-notice"
               >
                 <LuInfo className="mt-0.5 size-4 shrink-0 text-selected" />
-                <span>{t("cameraWizard.step1.localVideoLoopNotice")}</span>
+                <span>
+                  {localVideoSourceType === "directory"
+                    ? t("cameraWizard.step1.localVideoDirectoryLoopNotice")
+                    : t("cameraWizard.step1.localVideoLoopNotice")}
+                </span>
               </div>
 
               {localVideosLoading && (
@@ -415,47 +536,103 @@ export default function Step1NameCamera({
                 </div>
               )}
 
-              {!localVideosLoading && localVideos?.videos.length === 0 && (
-                <div
-                  className="rounded-md border border-dashed p-4 text-sm text-muted-foreground"
-                  data-testid="local-video-empty"
-                >
-                  {t("cameraWizard.step1.localVideoEmpty", {
-                    mediaRoot: localVideos.media_root,
-                  })}
-                </div>
-              )}
+              {!localVideosLoading &&
+                !localVideosError &&
+                localVideoSourceType === "file" &&
+                (localVideos?.videos.length ?? 0) === 0 && (
+                  <div
+                    className="rounded-md border border-dashed p-4 text-sm text-muted-foreground"
+                    data-testid="local-video-empty"
+                  >
+                    {t("cameraWizard.step1.localVideoEmpty", {
+                      mediaRoot: localVideos?.media_root,
+                    })}
+                  </div>
+                )}
 
-              {!localVideosLoading && (localVideos?.videos.length ?? 0) > 0 && (
-                <div
-                  className="max-h-56 overflow-y-auto rounded-md border"
-                  data-testid="local-video-list"
-                >
-                  {localVideos?.videos.map((video) => (
-                    <button
-                      key={video.path}
-                      type="button"
-                      className={`flex w-full items-center justify-between gap-4 border-b px-3 py-2 text-left text-sm last:border-b-0 ${
-                        localVideoPath === video.path
-                          ? "bg-selected/15 text-selected"
-                          : "hover:bg-secondary/40"
-                      }`}
-                      onClick={() => handleSelectLocalVideo(video)}
-                      data-testid={`local-video-file-${video.name}`}
-                    >
-                      <span className="min-w-0 truncate">{video.name}</span>
-                      <span className="shrink-0 text-xs text-muted-foreground">
-                        {formatFileSize(video.size)} ·{" "}
-                        {new Date(video.modified_at).toLocaleString()}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
+              {!localVideosLoading &&
+                !localVideosError &&
+                localVideoSourceType === "directory" &&
+                (localVideos?.directories?.length ?? 0) === 0 && (
+                  <div
+                    className="rounded-md border border-dashed p-4 text-sm text-muted-foreground"
+                    data-testid="local-video-directory-empty"
+                  >
+                    {t("cameraWizard.step1.localVideoDirectoryEmpty", {
+                      mediaRoot: localVideos?.media_root,
+                    })}
+                  </div>
+                )}
+
+              {!localVideosLoading &&
+                localVideoSourceType === "file" &&
+                (localVideos?.videos.length ?? 0) > 0 && (
+                  <div
+                    className="max-h-56 overflow-y-auto rounded-md border"
+                    data-testid="local-video-list"
+                  >
+                    {localVideos?.videos.map((video) => (
+                      <button
+                        key={video.path}
+                        type="button"
+                        className={`flex w-full items-center justify-between gap-4 border-b px-3 py-2 text-left text-sm last:border-b-0 ${
+                          localVideoPath === video.path
+                            ? "bg-selected/15 text-selected"
+                            : "hover:bg-secondary/40"
+                        }`}
+                        onClick={() => handleSelectLocalVideoFile(video)}
+                        data-testid={`local-video-file-${video.name}`}
+                      >
+                        <span className="min-w-0 truncate">{video.name}</span>
+                        <span className="shrink-0 text-xs text-muted-foreground">
+                          {formatFileSize(video.size)} ·{" "}
+                          {new Date(video.modified_at).toLocaleString()}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+              {!localVideosLoading &&
+                localVideoSourceType === "directory" &&
+                (localVideos?.directories?.length ?? 0) > 0 && (
+                  <div
+                    className="max-h-56 overflow-y-auto rounded-md border"
+                    data-testid="local-video-directory-list"
+                  >
+                    {localVideos?.directories?.map((directory) => (
+                      <button
+                        key={directory.path}
+                        type="button"
+                        className={`flex w-full items-center justify-between gap-4 border-b px-3 py-2 text-left text-sm last:border-b-0 ${
+                          localVideoPath === directory.path
+                            ? "bg-selected/15 text-selected"
+                            : "hover:bg-secondary/40"
+                        }`}
+                        onClick={() =>
+                          handleSelectLocalVideoDirectory(directory)
+                        }
+                        data-testid={`local-video-directory-${directory.name}`}
+                      >
+                        <span className="min-w-0 truncate">
+                          {directory.name}
+                        </span>
+                        <span className="shrink-0 text-xs text-muted-foreground">
+                          {t(
+                            "cameraWizard.step1.localVideoDirectoryVideoCount",
+                            { count: directory.video_count },
+                          )}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
 
               {isProbingLocalVideo && (
                 <div className="text-sm text-muted-foreground">
-                  {t("cameraWizard.step1.localVideoProbing")}
+                  {localVideoSourceType === "directory"
+                    ? t("cameraWizard.step1.localVideoDirectoryProbing")
+                    : t("cameraWizard.step1.localVideoProbing")}
                 </div>
               )}
 
@@ -465,39 +642,98 @@ export default function Step1NameCamera({
                 </div>
               )}
 
-              {localVideoMetadata?.video && (
-                <div
-                  className="space-y-1 rounded-md border border-selected/40 bg-selected/10 p-3 text-sm"
-                  data-testid="local-video-probe-result"
-                >
-                  <div className="font-medium">{localVideoName}</div>
-                  <div>
-                    {t("cameraWizard.step1.localVideoResolution", {
-                      width: localVideoMetadata.video.width,
-                      height: localVideoMetadata.video.height,
-                    })}
-                    {localVideoMetadata.video.fps
-                      ? ` · ${t("cameraWizard.step1.localVideoFps", {
-                          fps: Number(localVideoMetadata.video.fps.toFixed(2)),
-                        })}`
-                      : ""}
+              {localVideoMetadata?.source_type === "directory" &&
+                localVideoMetadata.directory && (
+                  <div
+                    className="space-y-2 rounded-md border border-selected/40 bg-selected/10 p-3 text-sm"
+                    data-testid="local-video-directory-probe-result"
+                  >
+                    <div className="font-medium">
+                      {localVideoMetadata.directory.name || localVideoName}
+                    </div>
+                    <div className="text-muted-foreground">
+                      {t("cameraWizard.step1.localVideoDirectorySummary", {
+                        files: localVideoMetadata.directory.video_count,
+                        duration: Math.round(
+                          localVideoMetadata.total_duration ?? 0,
+                        ),
+                      })}
+                    </div>
+                    <div>
+                      {t("cameraWizard.step1.localVideoDirectoryReference", {
+                        name:
+                          localVideoMetadata.files?.[0]?.name ?? localVideoName,
+                        width: localVideoMetadata.video.width,
+                        height: localVideoMetadata.video.height,
+                      })}
+                    </div>
+                    <div className="text-muted-foreground">
+                      {t("cameraWizard.step1.localVideoDirectoryOrder")}
+                    </div>
+                    <ol
+                      className="max-h-48 space-y-1 overflow-y-auto"
+                      data-testid="local-video-directory-files"
+                    >
+                      {localVideoMetadata.files?.map((file, index) => (
+                        <li
+                          key={file.path}
+                          className="flex items-center justify-between gap-3"
+                          data-testid={`local-video-directory-file-${index}`}
+                        >
+                          <span className="min-w-0 truncate">
+                            {index + 1}. {file.name}
+                          </span>
+                          <span className="shrink-0 text-xs text-muted-foreground">
+                            {file.video.width}x{file.video.height}
+                            {file.video.duration
+                              ? ` · ${Math.round(file.video.duration)}s`
+                              : ""}
+                          </span>
+                        </li>
+                      ))}
+                    </ol>
+                    <div className="text-muted-foreground">
+                      {t("cameraWizard.step1.localVideoDirectoryOrderNotice")}
+                    </div>
                   </div>
-                  <div className="text-muted-foreground">
-                    {localVideoMetadata.video.codec
-                      ? t("cameraWizard.step1.localVideoCodec", {
-                          codec: localVideoMetadata.video.codec,
-                        })
-                      : ""}
-                    {localVideoMetadata.video.duration
-                      ? ` · ${t("cameraWizard.step1.localVideoDuration", {
-                          duration: Math.round(
-                            localVideoMetadata.video.duration,
-                          ),
-                        })}`
-                      : ""}
+                )}
+
+              {localVideoMetadata?.source_type !== "directory" &&
+                localVideoMetadata?.video && (
+                  <div
+                    className="space-y-1 rounded-md border border-selected/40 bg-selected/10 p-3 text-sm"
+                    data-testid="local-video-probe-result"
+                  >
+                    <div className="font-medium">{localVideoName}</div>
+                    <div>
+                      {t("cameraWizard.step1.localVideoResolution", {
+                        width: localVideoMetadata.video.width,
+                        height: localVideoMetadata.video.height,
+                      })}
+                      {localVideoMetadata.video.fps
+                        ? ` · ${t("cameraWizard.step1.localVideoFps", {
+                            fps: Number(
+                              localVideoMetadata.video.fps.toFixed(2),
+                            ),
+                          })}`
+                        : ""}
+                    </div>
+                    <div className="text-muted-foreground">
+                      {localVideoMetadata.video.codec
+                        ? t("cameraWizard.step1.localVideoCodec", {
+                            codec: localVideoMetadata.video.codec,
+                          })
+                        : ""}
+                      {localVideoMetadata.video.duration
+                        ? ` · ${t("cameraWizard.step1.localVideoDuration", {
+                            duration: Math.round(
+                              localVideoMetadata.video.duration,
+                            ),
+                          })}`
+                        : ""}
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
             </div>
           )}
 
