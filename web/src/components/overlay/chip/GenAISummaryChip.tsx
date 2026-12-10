@@ -53,6 +53,12 @@ export function GenAISummaryDialog({
   // data
 
   const aiAnalysis = useMemo(() => review?.data?.metadata, [review]);
+  const completedAt =
+    aiAnalysis?.generated_at &&
+    Number.isFinite(aiAnalysis.generated_at) &&
+    aiAnalysis.generated_at > 0
+      ? aiAnalysis.generated_at
+      : undefined;
   const aiThreatLevel = useMemo(() => {
     if (
       !aiAnalysis ||
@@ -133,6 +139,14 @@ export function GenAISummaryDialog({
         <AnalysisField label={t("concerns.label")}>
           {aiThreatLevel}
         </AnalysisField>
+        {completedAt && (
+          <AnalysisField
+            label={t("aiAnalysis.completedAt")}
+            testId="genai-summary-completed-at"
+          >
+            {new Date(completedAt * 1000).toLocaleString()}
+          </AnalysisField>
+        )}
       </Content>
     </Overlay>
   );

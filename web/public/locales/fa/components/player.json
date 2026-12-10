@@ -34,10 +34,10 @@
   },
   "toast": {
     "success": {
-      "submittedFrigatePlus": "فریم با موفقیت به Frigate+ ارسال شد"
+      "submittedFrigatePlus": "فریم با موفقیت به myVision+ ارسال شد"
     },
     "error": {
-      "submitFrigatePlusFailed": "ارسال فریم به Frigate+ ناموفق بود"
+      "submitFrigatePlusFailed": "ارسال فریم به myVision+ ناموفق بود"
     }
   },
   "cameraOff": "دوربین خاموش است"

@@ -143,7 +143,7 @@ test.describe("System — Health tab @medium", () => {
         frigateApp.page.locator("[data-testid^='health-problem-']"),
       ).toHaveCount(0, { timeout: 5_000 });
       await expect(
-        frigateApp.page.getByText("Your Frigate installation is healthy"),
+        frigateApp.page.getByText("Your myVision installation is healthy"),
       ).toBeVisible();
     });
   }
@@ -156,7 +156,7 @@ test.describe("System — Health tab @medium", () => {
     await frigateApp.goto("/system#health");
 
     await expect(
-      frigateApp.page.getByText("Your Frigate installation is healthy"),
+      frigateApp.page.getByText("Your myVision installation is healthy"),
     ).toBeVisible({
       timeout: 15_000,
     });
@@ -192,7 +192,7 @@ test.describe("System — Health tab @medium", () => {
     );
     await expect(row).toBeVisible({ timeout: 15_000 });
     await expect(row).toHaveAttribute("data-severity", "info");
-    await expect(row).toContainText("Frigate 0.19.0 is available");
+    await expect(row).toContainText("myVision 0.19.0 is available");
     await expect(row.getByRole("link", { name: "Open link" })).toHaveAttribute(
       "href",
       "https://github.com/blakeblackshear/frigate/releases/tag/v0.19.0",
@@ -807,7 +807,7 @@ test.describe("System — Health notices sources @medium", () => {
       frigateApp.page.locator("[data-testid^='health-problem-']"),
     ).toHaveCount(0);
     await expect(
-      frigateApp.page.getByText("Your Frigate installation is healthy"),
+      frigateApp.page.getByText("Your myVision installation is healthy"),
     ).toBeVisible();
   });
 
@@ -949,7 +949,7 @@ test.describe("System — Health notices sources @medium", () => {
     await frigateApp.goto("/system#health");
 
     await expect(
-      frigateApp.page.getByText("Your Frigate installation is healthy"),
+      frigateApp.page.getByText("Your myVision installation is healthy"),
     ).toBeVisible({
       timeout: 15_000,
     });

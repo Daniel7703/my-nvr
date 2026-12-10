@@ -420,6 +420,38 @@ class TestHttpApp(BaseTestHttp):
         assert app.frigate_config.models[0].path == model_path
 
     ####################################################################################################################
+    ###################################  GET /genai/models Endpoint   ##################################################
+    ####################################################################################################################
+    def test_genai_models_reports_the_configured_default_model(self):
+        class FakeClient(GenAIClient):
+            def list_models(self):
+                return ["fake-model", "other-model"]
+
+        self.minimal_config["genai"] = {
+            "llm": {
+                "provider": "openai",
+                "api_key": "sk-test",
+                "base_url": "https://example.invalid",
+                "model": "fake-model",
+            }
+        }
+        app = super().create_app()
+
+        with (
+            AuthTestClient(app) as client,
+            patch.dict(
+                frigate.genai.PROVIDERS,
+                {GenAIProviderEnum.openai: FakeClient},
+            ),
+        ):
+            response = client.get("/genai/models")
+            assert response.status_code == 200
+            payload = response.json()
+            assert payload["llm"]["default_model"] == "fake-model"
+            assert payload["llm"]["models"] == ["fake-model", "other-model"]
+            assert "chat" in payload["llm"]["roles"]
+
+    ####################################################################################################################
     ###################################  POST /genai/probe Endpoint   ##################################################
     ####################################################################################################################
     def test_genai_probe_requires_admin(self):

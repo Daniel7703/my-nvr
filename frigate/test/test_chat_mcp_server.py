@@ -22,12 +22,15 @@ from frigate.api.mcp_server import (
     PARSE_ERROR,
     McpTool,
     build_mcp_settings,
+    clear_artifacts,
     clear_extra_user_messages,
     create_mcp_app,
     create_mcp_server,
+    enqueue_artifact,
     enqueue_extra_user_message,
     extra_mcp_tools,
     register_mcp_tool,
+    take_artifacts,
     take_extra_user_messages,
     unregister_mcp_tool,
     validate_mcp_port,
@@ -44,6 +47,7 @@ WRITE_TOOLS = {
     "start_camera_watch",
     "stop_camera_watch",
     "create_export",
+    "create_report",
 }
 
 
@@ -85,7 +89,9 @@ class McpServerTestCase(unittest.TestCase):
 
         for run_id in ("run-1", "run-2"):
             clear_extra_user_messages(run_id)
+            clear_artifacts(run_id)
             self.addCleanup(clear_extra_user_messages, run_id)
+            self.addCleanup(clear_artifacts, run_id)
 
     def token(
         self,
@@ -288,7 +294,54 @@ class TestMcpToolCalls(McpServerTestCase):
         self.assertEqual(cameras, ["front", "back"])
         self.assertEqual(request.headers.get("remote-user"), "alice")
         self.assertEqual(request.headers.get("remote-role"), "admin")
+        self.assertEqual(getattr(request.state, "conversation_id", None), None)
         self.assertIs(request.app, self.frigate_app)
+
+    def test_synthetic_request_carries_the_run_conversation(self):
+        with patch(
+            "frigate.api.mcp_server._execute_tool_internal",
+            new=AsyncMock(return_value={}),
+        ) as execute:
+            self.call_tool(
+                "search_objects",
+                {"camera": "front"},
+                token=self.token(conversation_id="conv-1"),
+            )
+
+        request = execute.await_args.args[2]
+        self.assertEqual(request.state.conversation_id, "conv-1")
+
+    def test_artifact_result_is_queued_for_the_run(self):
+        with patch(
+            "frigate.api.mcp_server._execute_tool_internal",
+            new=AsyncMock(
+                return_value={
+                    "artifact_id": "artifact1",
+                    "name": "report.md",
+                    "kind": "markdown",
+                    "status": "ready",
+                }
+            ),
+        ):
+            response = self.call_tool(
+                "search_objects",
+                {"camera": "front"},
+                token=self.token(),
+            )
+
+        self.assertFalse(self.result_of(response)["isError"])
+        self.assertEqual(
+            take_artifacts("run-1"),
+            [
+                {
+                    "id": "artifact1",
+                    "name": "report.md",
+                    "kind": "markdown",
+                    "status": "ready",
+                }
+            ],
+        )
+        self.assertEqual(take_artifacts("run-1"), [])
 
     def test_camera_outside_the_token_scope_is_rejected(self):
         with patch(
@@ -549,6 +602,33 @@ class TestMcpImageResults(McpServerTestCase):
 
         self.assertEqual(messages[0]["content"], "first")
         self.assertEqual(messages[1]["role"], "user")
+
+
+class TestMcpArtifactQueue(McpServerTestCase):
+    def test_enqueue_keeps_the_order_of_the_calls(self):
+        enqueue_artifact("run-1", {"id": "first"})
+        enqueue_artifact("run-1", {"id": "second"})
+
+        self.assertEqual(take_artifacts("run-1"), [{"id": "first"}, {"id": "second"}])
+
+    def test_queued_artifacts_are_drained_once(self):
+        enqueue_artifact("run-1", {"id": "artifact1"})
+
+        self.assertEqual(len(take_artifacts("run-1")), 1)
+        self.assertEqual(take_artifacts("run-1"), [])
+
+    def test_queued_artifacts_are_scoped_to_their_run(self):
+        enqueue_artifact("run-1", {"id": "artifact1"})
+        enqueue_artifact("run-2", {"id": "artifact2"})
+
+        self.assertEqual(take_artifacts("run-1"), [{"id": "artifact1"}])
+        self.assertEqual(take_artifacts("run-2"), [{"id": "artifact2"}])
+
+    def test_clearing_drops_the_queued_artifacts(self):
+        enqueue_artifact("run-1", {"id": "artifact1"})
+        clear_artifacts("run-1")
+
+        self.assertEqual(take_artifacts("run-1"), [])
 
 
 class TestMcpProtocol(McpServerTestCase):

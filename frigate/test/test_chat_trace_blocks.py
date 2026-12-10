@@ -222,7 +222,10 @@ class TestChatStreamTraceChunks(ChatDatabaseTestCase):
 
         request = SimpleNamespace(
             app=SimpleNamespace(
-                genai_manager=SimpleNamespace(chat_client=client),
+                genai_manager=SimpleNamespace(
+                    chat_client=client,
+                    chat_model_override=lambda model: None,
+                ),
                 frigate_config=SimpleNamespace(
                     cameras={},
                     semantic_search=SimpleNamespace(enabled=False, model="other"),

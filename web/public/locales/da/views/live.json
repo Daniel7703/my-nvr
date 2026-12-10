@@ -1,5 +1,5 @@
 {
-  "documentTitle.withCamera": "{{camera}} - Live - Frigate",
+  "documentTitle.withCamera": "{{camera}} - Live - myVision",
   "twoWayTalk": {
     "enable": "Aktivér tovejskommunikation",
     "disable": "Deaktiver tovejskommunikation",
@@ -118,7 +118,7 @@
     "failedToEnd": "Kunne ikke afslutte manuel optagelse."
   },
   "documentTitle": {
-    "default": "Live - Frigate"
+    "default": "Live - myVision"
   },
   "camera": {
     "turnOn": "Tænd kamera",

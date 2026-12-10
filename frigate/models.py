@@ -346,3 +346,31 @@ class ChatPendingApproval(Model):
             (("run_id", "call_id"), True),
             (("conversation_id", "status"), False),
         )
+
+
+class ChatArtifact(Model):
+    """A downloadable file produced during a chat conversation."""
+
+    id = CharField(null=False, primary_key=True, max_length=32)
+    conversation_id = CharField(max_length=32)
+    # Set once the assistant message the artifact belongs to has been stored
+    message_id = CharField(null=True, max_length=32)
+    # video, image, docx, xlsx, pdf, markdown, yaml or json
+    kind = CharField(max_length=20)
+    name = CharField(max_length=200)
+    media_type = CharField(max_length=100)
+    storage_path = CharField(max_length=500)
+    size_bytes = IntegerField(default=0)
+    # queued, ready or failed
+    status = CharField(default="ready", max_length=20)
+    # Cameras whose scope the artifact was created under
+    cameras = JSONField(null=True)
+    preview = JSONField(null=True)
+    created_at = DateTimeField()
+    expires_at = DateTimeField(null=True)
+
+    class Meta:
+        indexes = (
+            (("conversation_id", "created_at"), False),
+            (("expires_at",), False),
+        )

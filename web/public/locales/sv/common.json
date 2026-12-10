@@ -1,7 +1,7 @@
 {
   "time": {
     "untilForTime": "Till {{time}}",
-    "untilForRestart": "Tills Frigate startar om.",
+    "untilForRestart": "Tills myVision startar om.",
     "untilRestart": "Tills omstart",
     "ago": "{{timeAgo}} sedan",
     "justNow": "Just nu",
@@ -228,10 +228,10 @@
     "help": "Hjälp",
     "documentation": {
       "title": "Dokumentation",
-      "label": "Frigate-dokumentation"
+      "label": "myVision-dokumentation"
     },
     "uiPlayground": "Testmiljö för gränssnittet",
-    "restart": "Starta om Frigate",
+    "restart": "Starta om myVision",
     "review": "Granska",
     "languages": "Språk",
     "configurationEditor": "Konfigurationsredigerare",
@@ -258,7 +258,7 @@
   "accessDenied": {
     "title": "Åtkomst nekad",
     "desc": "Du har inte rättigheter att visa den här sidan.",
-    "documentTitle": "Åtkomst nekad – Frigate"
+    "documentTitle": "Åtkomst nekad – myVision"
   },
   "role": {
     "admin": "Administratör",
@@ -267,7 +267,7 @@
     "title": "Roll"
   },
   "notFound": {
-    "documentTitle": "Sidan hittades inte – Frigate",
+    "documentTitle": "Sidan hittades inte – myVision",
     "desc": "Sidan hittades inte",
     "title": "404"
   },
@@ -321,7 +321,7 @@
   },
   "field": {
     "optional": "Valfritt",
-    "internalID": "Det interna ID som Frigate använder i konfigurationen och databasen"
+    "internalID": "Det interna ID som myVision använder i konfigurationen och databasen"
   },
   "no_items": "Inga objekt",
   "validation_errors": "Valideringsfel",
@@ -335,7 +335,7 @@
     "copyFailed": "Kunde inte kopiera detaljer till klippbordet",
     "desc": "Sidan råkade ut för ett oväntat fel. Att läsa om sidan löser det vanligtvis. Om det fortsätter att hända kan du kopiera detaljerna och bifoga dem i en diskussion på GitHub.",
     "staleTitle": "Omläsning krävs",
-    "staleDesc": "En del av gränssnittet kunde inte läsas in, vilket vanligtvis betyder att Frigate uppdaterades medan den här fliken var öppen. Läs om sidan för att hämta den nya versionen."
+    "staleDesc": "En del av gränssnittet kunde inte läsas in, vilket vanligtvis betyder att myVision uppdaterades medan den här fliken var öppen. Läs om sidan för att hämta den nya versionen."
   },
   "commandMenu": {
     "description": "Sök sidor, kameror, inställningar och åtgärder",
@@ -360,7 +360,7 @@
     }
   },
   "plusRateLimited": {
-    "retryIn": "Frigate+ hastighetsbegränsansar antalet förfrågningar. Prova igen om {{duration}}.",
-    "retryLater": "Frigate+ hastighetsbegränsar antalet förfrågningar. Försök igen senare."
+    "retryIn": "myVision+ hastighetsbegränsansar antalet förfrågningar. Prova igen om {{duration}}.",
+    "retryLater": "myVision+ hastighetsbegränsar antalet förfrågningar. Försök igen senare."
   }
 }

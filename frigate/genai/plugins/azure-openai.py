@@ -69,6 +69,12 @@ class AzureOpenAIClient(OpenAIClient):
         """Create an async Azure client for streaming chat."""
         return AsyncAzureOpenAI(**self._client_options())
 
+    def get_chat_model_endpoint(
+        self, model: str | None = None
+    ) -> dict[str, Any] | None:
+        """Azure needs its own endpoint shape and auth, so the sidecar cannot use it."""
+        return None
+
     def get_context_size(self) -> int:
         """Azure does not reliably surface per-model context size; use 128K."""
         return 128000

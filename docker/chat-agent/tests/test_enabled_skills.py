@@ -57,6 +57,13 @@ class TestSkillAllowList(unittest.TestCase):
                 self.assertEqual(outcome["enabled"], [a.NO_SKILL])
                 self.assertEqual(outcome["skills"], [[]])
 
+    def test_the_allowed_skill_body_is_readable(self) -> None:
+        for key, seen in support.seen()["instances"].items():
+            with self.subTest(key=key):
+                read = seen["skill_read"]
+                self.assertEqual(read["description"], "The alpha skill.")
+                self.assertIn("# alpha", read["body"])
+
     def test_no_allow_list_offers_every_skill(self) -> None:
         for key, seen in support.seen()["instances"].items():
             with self.subTest(key=key):

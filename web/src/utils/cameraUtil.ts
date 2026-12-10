@@ -2,6 +2,7 @@ import { baseUrl } from "@/api/baseUrl";
 import { generateFixedHash, isValidId } from "./stringUtil";
 import type { LiveStreamMetadata } from "@/types/live";
 import type { StreamConfig } from "@/types/cameraWizard";
+import type { FrigateConfig } from "@/types/frigateConfig";
 
 /**
  * Processes a user-entered camera name and returns both the final camera name
@@ -262,6 +263,34 @@ const REPLAY_CAMERA_PREFIX = "_replay_";
  */
 export function isReplayCamera(name: string): boolean {
   return name.startsWith(REPLAY_CAMERA_PREFIX);
+}
+
+/**
+ * Cameras that can appear in review and recording filters.
+ *
+ * A camera must be allowed for the user, enabled in configuration, visible in
+ * review, and not a debug replay camera. Runtime pause state is intentionally
+ * ignored: a camera temporarily turned off remains available for reviewing its
+ * recorded history.
+ */
+export function getReviewCameras(
+  config: FrigateConfig | undefined,
+  allowedCameras: string[],
+): string[] {
+  if (!config?.cameras) {
+    return [];
+  }
+
+  return Object.values(config.cameras)
+    .filter(
+      (camera) =>
+        allowedCameras.includes(camera.name) &&
+        camera.enabled_in_config === true &&
+        camera.ui?.review !== false &&
+        !isReplayCamera(camera.name),
+    )
+    .sort((a, b) => (a.ui?.order ?? 0) - (b.ui?.order ?? 0))
+    .map((camera) => camera.name);
 }
 
 const HEVC_CODEC_NAMES = ["hevc", "h265"];

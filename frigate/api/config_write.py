@@ -7,8 +7,11 @@ running process never sees.
 """
 
 import logging
+import os
+import shutil
 import traceback
 import urllib
+from datetime import UTC, datetime
 from typing import Any
 
 import ruamel.yaml
@@ -252,11 +255,57 @@ def _config_path_exists(data: Any, key_path: str) -> bool:
     return True
 
 
-def apply_config_set(request: Request, body: AppConfigSetBody) -> JSONResponse:
+_BACKUP_KEEP = 5
+
+
+def _backup_config_file(config_file: str) -> str:
+    """Copy the config beside itself and keep only the newest backups.
+
+    Raises:
+        OSError: The copy failed and no update may be written.
+
+    Returns:
+        The path of the new backup.
+    """
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S-%f")
+    backup_path = f"{config_file}.bak.{stamp}"
+    shutil.copy2(config_file, backup_path)
+
+    directory = os.path.dirname(config_file) or "."
+    prefix = os.path.basename(config_file) + ".bak."
+    backups = sorted(
+        os.path.join(directory, name)
+        for name in os.listdir(directory)
+        if name.startswith(prefix)
+    )
+
+    for stale in backups[:-_BACKUP_KEEP]:
+        try:
+            os.remove(stale)
+        except OSError:
+            logger.warning("Failed to remove old config backup %s", stale)
+
+    return backup_path
+
+
+def apply_config_set(
+    request: Request,
+    body: AppConfigSetBody,
+    *,
+    backup: bool = False,
+    backup_out: list[str] | None = None,
+) -> JSONResponse:
     """Apply a validated config update with rollback and runtime synchronization.
 
     This is the shared implementation behind `PUT /config/set` and the local
     video camera creation endpoint.
+
+    Args:
+        request: The request the update was made with.
+        body: The update to apply.
+        backup: Copy the config file before writing it. Internal callers that
+            apply a reviewed patch use this.
+        backup_out: Optional list that receives the backup path on success.
     """
     # Resolve through the app module so existing test patches on
     # frigate.api.app.find_config_file continue to cover this shared path.
@@ -333,6 +382,25 @@ def apply_config_set(request: Request, body: AppConfigSetBody) -> JSONResponse:
                     }
 
                 # apply all updates in a single operation
+                backup_path: str | None = None
+                if backup:
+                    try:
+                        backup_path = _backup_config_file(config_file)
+                    except OSError:
+                        logger.exception(
+                            "Failed to back up config before update; nothing written"
+                        )
+                        return JSONResponse(
+                            content={
+                                "success": False,
+                                "message": (
+                                    "Unable to back up the config; "
+                                    "no changes were written."
+                                ),
+                            },
+                            status_code=500,
+                        )
+
                 update_yaml_file_bulk(config_file, updates)
 
                 # validate the updated config
@@ -472,18 +540,29 @@ def apply_config_set(request: Request, body: AppConfigSetBody) -> JSONResponse:
                                 request.app, config, CameraConfigUpdateEnum.lpr
                             )
 
-            return JSONResponse(
-                content={
-                    "success": True,
-                    "message": (
-                        "Config successfully updated"
-                        if body.requires_restart == 0
-                        else "Config successfully updated, restart to apply"
-                    ),
-                    "go2rtc_synced": go2rtc_synced,
-                },
-                status_code=200,
+            mcp_restart = any(
+                key in updates
+                for key in ("chat.harness.mcp_host", "chat.harness.mcp_port")
             )
+            response: dict[str, Any] = {
+                "success": True,
+                "message": (
+                    "Config successfully updated"
+                    if body.requires_restart == 0
+                    else "Config successfully updated, restart to apply"
+                ),
+                "go2rtc_synced": go2rtc_synced,
+                "restart_required": mcp_restart,
+            }
+            if mcp_restart:
+                response["restart_message"] = (
+                    "Restart myVision to apply the MCP host or port change."
+                )
+
+            if backup_path is not None and backup_out is not None:
+                backup_out.append(backup_path)
+
+            return JSONResponse(content=response, status_code=200)
     except Timeout:
         return JSONResponse(
             content={

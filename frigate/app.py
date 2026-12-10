@@ -42,6 +42,7 @@ from frigate.config.holder import ConfigHolder
 from frigate.config.profile_manager import ProfileManager
 from frigate.const import (
     CACHE_DIR,
+    CHAT_ARTIFACTS_DIR,
     CLIPS_DIR,
     CONFIG_DIR,
     EXPORT_DIR,
@@ -67,6 +68,7 @@ from frigate.jobs.export import reap_stale_exports
 from frigate.jobs.motion_search import stop_all_motion_search_jobs
 from frigate.log import _stop_logging
 from frigate.models import (
+    ChatArtifact,
     ChatConversation,
     ChatMessage,
     ChatPendingApproval,
@@ -176,6 +178,9 @@ class FrigateApp:
             MODEL_CACHE_DIR,
             EXPORT_DIR,
         ]
+
+        if self.config.chat.artifacts.enabled:
+            dirs.append(CHAT_ARTIFACTS_DIR)
 
         if self.config.face_recognition.enabled:
             dirs.append(FACE_DIR)
@@ -295,6 +300,18 @@ class FrigateApp:
             if os.path.exists(db_file):
                 chown_to_runtime(db_file)
 
+    def cleanup_chat_artifacts(self) -> None:
+        """Purge expired and orphaned chat artifact files after migrations."""
+        if not self.config.chat.artifacts.enabled:
+            return
+
+        from frigate.chat_artifacts.lifecycle import cleanup_on_startup
+
+        try:
+            cleanup_on_startup()
+        except Exception:
+            logger.exception("Failed to clean up chat artifacts on startup")
+
     def init_go2rtc(self) -> None:
         for proc in psutil.process_iter(["pid", "name"]):
             if proc.info["name"] == "go2rtc":
@@ -343,6 +360,7 @@ class FrigateApp:
             load_vec_extension=True,
         )
         models = [
+            ChatArtifact,
             ChatConversation,
             ChatMessage,
             ChatPendingApproval,
@@ -776,6 +794,7 @@ class FrigateApp:
         self.init_embeddings_manager()
         self.bind_database()
         self.check_db_data_migrations()
+        self.cleanup_chat_artifacts()
         self.install_notice_registry()
 
         # Clean up any stale replay camera artifacts (filesystem + DB)

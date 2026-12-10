@@ -9,6 +9,9 @@ type ChatStartingStateProps = {
   supportsThinking: boolean;
   thinkingEnabled: boolean;
   setThinkingEnabled: (value: boolean | undefined) => void;
+  models?: string[];
+  model?: string;
+  setModel?: (value: string) => void;
 };
 
 export function ChatStartingState({
@@ -16,6 +19,9 @@ export function ChatStartingState({
   supportsThinking,
   thinkingEnabled,
   setThinkingEnabled,
+  models,
+  model,
+  setModel,
 }: ChatStartingStateProps) {
   const { t } = useTranslation(["views/chat"]);
   const [input, setInput] = useState("");
@@ -86,6 +92,9 @@ export function ChatStartingState({
           supportsThinking={supportsThinking}
           thinkingEnabled={thinkingEnabled}
           setThinkingEnabled={setThinkingEnabled}
+          models={models}
+          model={model}
+          setModel={setModel}
           large
         />
       </div>

@@ -60,6 +60,15 @@ export default function Step4Validation({
   const localDetectDimensions = localVideo
     ? calculateDetectDimensions(localVideo.width, localVideo.height)
     : undefined;
+  const localCameraDevice = wizardData.localCameraDevice;
+  const localCameraDetectDimensions =
+    localCameraDevice?.width && localCameraDevice?.height
+      ? calculateDetectDimensions(
+          localCameraDevice.width,
+          localCameraDevice.height,
+        )
+      : undefined;
+  const localCameraMode = wizardData.localCameraMode ?? "device";
 
   const handleBandwidthUpdate = useCallback(
     (streamId: string, bandwidth: number) => {
@@ -246,6 +255,28 @@ export default function Step4Validation({
       return;
     }
 
+    if (wizardData.sourceType === "local_device") {
+      const mode = wizardData.localCameraMode ?? "device";
+
+      if (
+        !wizardData.cameraName ||
+        (mode === "device" && !wizardData.localCameraDevicePath)
+      ) {
+        toast.error(t("cameraWizard.step4.saveError"));
+        return;
+      }
+
+      onSave({
+        cameraName: wizardData.cameraName,
+        sourceType: "local_device",
+        localCameraMode: mode,
+        localCameraDevicePath: wizardData.localCameraDevicePath,
+        localCameraDevice: wizardData.localCameraDevice,
+        streams: [],
+      });
+      return;
+    }
+
     if (!wizardData.cameraName || !wizardData.streams?.length) {
       toast.error(t("cameraWizard.step4.saveError"));
       return;
@@ -300,6 +331,14 @@ export default function Step4Validation({
       return !!wizardData.cameraName;
     }
 
+    if (wizardData.sourceType === "local_device") {
+      return !!(
+        wizardData.cameraName &&
+        (wizardData.localCameraMode === "browser" ||
+          wizardData.localCameraDevicePath)
+      );
+    }
+
     if (wizardData.sourceType === "local_video") {
       return !!(
         wizardData.cameraName &&
@@ -321,9 +360,11 @@ export default function Step4Validation({
       <div className="text-sm text-muted-foreground">
         {wizardData.sourceType === "phone"
           ? t("cameraWizard.step4.phoneDescription")
-          : wizardData.sourceType === "local_video"
-            ? t("cameraWizard.step4.localVideoDescription")
-            : t("cameraWizard.step4.description")}
+          : wizardData.sourceType === "local_device"
+            ? t("cameraWizard.step4.localDeviceDescription")
+            : wizardData.sourceType === "local_video"
+              ? t("cameraWizard.step4.localVideoDescription")
+              : t("cameraWizard.step4.description")}
       </div>
 
       {wizardData.sourceType === "phone" ? (
@@ -342,6 +383,61 @@ export default function Step4Validation({
             <div className="rounded-md border border-selected/40 bg-selected/10 p-3 text-sm">
               {t("cameraWizard.step4.phoneRestartNotice")}
             </div>
+          </CardContent>
+        </Card>
+      ) : wizardData.sourceType === "local_device" ? (
+        <Card
+          className="bg-secondary text-primary"
+          data-testid="local-device-summary"
+        >
+          <CardContent className="space-y-3 p-4">
+            <h3 className="text-lg font-medium">
+              {localCameraMode === "browser"
+                ? t("cameraWizard.step4.localBrowserTitle")
+                : t("cameraWizard.step4.localDeviceTitle")}
+            </h3>
+            <div className="font-medium">{wizardData.cameraName}</div>
+            {localCameraMode === "device" ? (
+              <>
+                <div className="text-sm">
+                  {t("cameraWizard.step4.localDevicePath", {
+                    device: wizardData.localCameraDevicePath,
+                  })}
+                </div>
+                {localCameraDevice && (
+                  <div className="text-sm text-muted-foreground">
+                    {localCameraDevice.width ?? "?"}x
+                    {localCameraDevice.height ?? "?"}
+                    {localCameraDevice.fps
+                      ? ` · ${localCameraDevice.fps} ${t("cameraWizard.testResultLabels.fps")}`
+                      : ""}
+                    {localCameraDevice.pixel_format
+                      ? ` · ${localCameraDevice.pixel_format}`
+                      : ""}
+                  </div>
+                )}
+                {localCameraDetectDimensions && (
+                  <div className="text-sm">
+                    {t("cameraWizard.step4.localDeviceDetect", {
+                      width: localCameraDetectDimensions.width,
+                      height: localCameraDetectDimensions.height,
+                    })}
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="text-sm text-muted-foreground">
+                {t("cameraWizard.step4.localBrowserNotice")}
+              </div>
+            )}
+            <div className="rounded-md border border-selected/40 bg-selected/10 p-3 text-sm">
+              {t("cameraWizard.step4.localDeviceRestartNotice")}
+            </div>
+            {localCameraMode === "browser" && (
+              <div className="rounded-md border border-selected/40 bg-selected/10 p-3 text-sm">
+                {t("cameraWizard.step4.localBrowserForegroundNotice")}
+              </div>
+            )}
           </CardContent>
         </Card>
       ) : wizardData.sourceType === "local_video" ? (

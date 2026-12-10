@@ -1,16 +1,16 @@
 {
   "documentTitle": {
-    "cameras": "Statistika kamera - Frigate",
-    "storage": "Statistika skladišta - Frigate",
-    "general": "Opšta statistika - Frigate",
-    "enrichments": "Statistika poboljšanja - Frigate",
+    "cameras": "Statistika kamera - myVision",
+    "storage": "Statistika skladišta - myVision",
+    "general": "Opšta statistika - myVision",
+    "enrichments": "Statistika poboljšanja - myVision",
     "logs": {
-      "frigate": "Dnevnik Frigate sistema - Frigate",
-      "go2rtc": "Go2RTC dnevnik - Frigate",
-      "nginx": "Nginx dnevnik - Frigate",
-      "websocket": "Dnevnik poruka - Frigate"
+      "frigate": "Dnevnik myVision sistema - myVision",
+      "go2rtc": "Go2RTC dnevnik - myVision",
+      "nginx": "Nginx dnevnik - myVision",
+      "websocket": "Dnevnik poruka - myVision"
     },
-    "health": "Stanje sistema - Frigate"
+    "health": "Stanje sistema - myVision"
   },
   "title": "Sistem",
   "metrics": "Sistemska metrika",
@@ -20,7 +20,7 @@
     "title": "Stanje",
     "notices": {
       "title": "Napomene",
-      "empty": "Vaš Frigate sistem radi ispravno",
+      "empty": "Vaš myVision sistem radi ispravno",
       "acknowledge": "Uvaži",
       "acknowledgeHint": "Sakrij dok se ne ponovi",
       "mute": "Utišaj",
@@ -53,11 +53,11 @@
         "ffmpeg_high_cpu": "Zauzeće procesora od strane FFmpeg-a je visoko (prosečno {{cpu}}%)",
         "detect_high_cpu": "Zauzeće procesora od strane sistema za detekciju je visoko (prosečno {{cpu}}%)",
         "shm_too_low": "/dev/shm dodeljena memorija (trenutno {{total}} MB) bi trebalo da se poveća na najmanje {{min}} MB",
-        "object_processing_behind": "Obrada praćenih objekata nije uspevala da isprati brzinu, pa su kadrovi sa kamere odbačeni. Proverite iskorišćenost procesora i da li ograničenja procesora ili dodeljivanje jezgara na kontejneru ili virtuelnoj mašini ostavljaju premalo procesorske snage za Frigate",
+        "object_processing_behind": "Obrada praćenih objekata nije uspevala da isprati brzinu, pa su kadrovi sa kamere odbačeni. Proverite iskorišćenost procesora i da li ograničenja procesora ili dodeljivanje jezgara na kontejneru ili virtuelnoj mašini ostavljaju premalo procesorske snage za myVision",
         "failed_login_one": "Neuspešan pokušaj prijave za korisnika {{user}}",
         "failed_login_other": "Neuspešni pokušaji prijave za korisnika {{user}}",
-        "update_available": "Dostupna je verzija Frigate {{version}}",
-        "analytics_prompt": "Razmislite o deljenju anonimne statistike korišćenja kako biste pomogli programerima da unaprede Frigate"
+        "update_available": "Dostupna je verzija myVision {{version}}",
+        "analytics_prompt": "Razmislite o deljenju anonimne statistike korišćenja kako biste pomogli programerima da unaprede myVision"
       },
       "streamPrefix": "Strim {{index}}: {{message}}",
       "streamPrefixRestream": "Strim {{index}} (putem go2rtc): {{message}}",
@@ -81,7 +81,7 @@
       "nothingConfigured": "Ništa nije konfigurisano",
       "allCameras": "Sve kamere",
       "probeUnavailable": "Hardverska detekcija je nedostupna",
-      "justStarted": "Frigate je upravo pokrenut",
+      "justStarted": "myVision je upravo pokrenut",
       "deviceNotFound": "Uređaj {{devices}} nije pronađen na ovom sistemu",
       "detectorNotRunning": "Proces detektora nije pokrenut",
       "inferenceVerySlow": "Obrada (inferencija) je veoma spora ({{speed}} ms)",
@@ -226,7 +226,7 @@
   "storage": {
     "recordings": {
       "title": "Snimci",
-      "tips": "Ova vrednost predstavlja ukupno skladište koje zauzimaju snimci u Frigate bazi podataka. Frigate ne prati zauzeće skladišta za sve datoteke na vašem disku.",
+      "tips": "Ova vrednost predstavlja ukupno skladište koje zauzimaju snimci u myVision bazi podataka. myVision ne prati zauzeće skladišta za sve datoteke na vašem disku.",
       "earliestRecording": "Najraniji dostupni snimak:"
     },
     "overview": "Pregled",
@@ -248,7 +248,7 @@
       "bandwidth": "Propusni opseg",
       "unused": {
         "title": "Neiskorišćeno",
-        "tips": "Ova vrednost možda neće tačno prikazati slobodan prostor dostupan Frigate-u ako na vašem disku imate sačuvane druge datoteke pored Frigate snimaka. Frigate ne prati zauzeće skladišta izvan svojih snimaka."
+        "tips": "Ova vrednost možda neće tačno prikazati slobodan prostor dostupan myVision-u ako na vašem disku imate sačuvane druge datoteke pored myVision snimaka. myVision ne prati zauzeće skladišta izvan svojih snimaka."
       },
       "subStream": {
         "information": "Podaci o skladištu pomoćnog strima",

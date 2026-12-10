@@ -1,5 +1,5 @@
 {
-  "documentTitle.withCamera": "{{camera}} – livevy - Frigate",
+  "documentTitle.withCamera": "{{camera}} – livevy - myVision",
   "twoWayTalk": {
     "enable": "Aktivera tvåvägssamtal",
     "disable": "Inaktivera tvåvägssamtal",
@@ -185,7 +185,7 @@
     },
     "mode": "Strömningsteknik",
     "technology": {
-      "description": "Välj önskad strömningsteknik. Frigate kan ändå falla tillbaka till läget för låg bandbredd vid uppspelnings- eller nätverksfel.",
+      "description": "Välj önskad strömningsteknik. myVision kan ändå falla tillbaka till läget för låg bandbredd vid uppspelnings- eller nätverksfel.",
       "name": {
         "mse": "MSE",
         "webrtc": "WebRTC",
@@ -216,7 +216,7 @@
   },
   "noCameras": {
     "title": "Inga kameror konfigurerade",
-    "description": "Börja med att ansluta en kamera till Frigate.",
+    "description": "Börja med att ansluta en kamera till myVision.",
     "buttonText": "Lägg till kamera",
     "restricted": {
       "title": "Inga kameror tillgängliga",
@@ -224,7 +224,7 @@
     },
     "default": {
       "title": "Ingen kamera konfigurerad",
-      "description": "Börja med att ansluta en kamera till Frigate.",
+      "description": "Börja med att ansluta en kamera till myVision.",
       "buttonText": "Lägg till kamera"
     },
     "group": {
@@ -240,7 +240,7 @@
     "downloadStarted": "Nedladdning av ögonblicksbild har startat."
   },
   "documentTitle": {
-    "default": "Live - Frigate"
+    "default": "Live - myVision"
   },
   "camera": {
     "turnOn": "Slå på kameran",

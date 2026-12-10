@@ -185,6 +185,19 @@ class TestShippedSkills(unittest.TestCase):
                 self.assertEqual(skill.root, builtin_skills_dir())
                 self.assertTrue(skill.description.strip())
 
+    def test_camera_tuning_skill_is_discoverable_and_valid(self) -> None:
+        root = SkillRoot(builtin_skills_dir(), "builtin")
+        found = discover_skills((root,), enabled=["camera-tuning"])
+
+        self.assertEqual(found.problems, [])
+        self.assertEqual(found.names(), ["camera-tuning"])
+
+        skill = found.skills[0]
+        front_matter = parse_front_matter(skill.path.read_text(encoding="utf-8"))
+        self.assertEqual(front_matter["name"], "camera-tuning")
+        self.assertIn("tune", front_matter["description"].lower())
+        self.assertIn("apply_camera_trial", skill.path.read_text(encoding="utf-8"))
+
     def test_the_user_root_comes_first_and_is_dedicated(self) -> None:
         roots = default_roots()
 

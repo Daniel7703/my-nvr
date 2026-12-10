@@ -183,6 +183,11 @@ class RunManager:
                 503, "too_many_runs", "The harness is serving too many runs."
             )
 
+        # A paused run holds its agent instance until its approvals are
+        # answered, so an approval the user abandoned would keep that
+        # instance busy forever. The next run the user starts takes over.
+        await self._supersede_paused(request)
+
         # A driver that cannot serve the run says so before any state exists,
         # so a refused run leaves nothing behind.
         check = getattr(self._driver, "check", None)
@@ -207,6 +212,32 @@ class RunManager:
             request.mode,
         )
         return record
+
+    async def _supersede_paused(self, request: CreateRunRequest) -> None:
+        """Cancel paused runs that hold the instance this run needs.
+
+        An instance stays locked while its run waits for approvals, which is
+        what keeps the tool calls and the framework state of that run attached.
+        When the user starts a new run for the same instance instead of
+        answering, the pause is abandoned and the new run takes over.
+
+        Args:
+            request: The run that is about to start.
+        """
+        for run_id, record in list(self._runs.items()):
+            if (
+                record.status == AWAITING_APPROVAL
+                and record.request.agent == request.agent
+                and record.request.mode == request.mode
+            ):
+                logger.info(
+                    "Run %s replaces paused run %s on %s/%s",
+                    request.run_id,
+                    run_id,
+                    request.agent,
+                    request.mode,
+                )
+                await self.cancel(run_id)
 
     async def resume(self, run_id: str, decisions: list[tuple[str, str]]) -> RunRecord:
         """Continue a paused run with a decision on every pending approval.

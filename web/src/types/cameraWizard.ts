@@ -104,7 +104,79 @@ export type CandidateTestMap = Record<
   TestResult | { success: false; error: string }
 >;
 
-export type CameraSourceType = "network" | "local_video" | "phone";
+export type CameraSourceType =
+  "network" | "local_video" | "phone" | "local_device";
+
+export type LocalCameraMode = "device" | "browser";
+
+export type LocalCameraDevice = {
+  path: string;
+  name: string;
+  available: boolean;
+  readable: boolean;
+  capture: boolean;
+  error?: string | null;
+  width?: number | null;
+  height?: number | null;
+  fps?: number | null;
+  pixel_format?: string | null;
+  codec?: string | null;
+  formats: string[];
+};
+
+export type LocalCameraDevicesResponse = {
+  devices: LocalCameraDevice[];
+  sysfs_available: boolean;
+};
+
+export type LocalCameraProbeResponse = {
+  success: boolean;
+  device?: LocalCameraDevice;
+  code?: string;
+  message?: string;
+};
+
+export type LocalCameraCreateRequest = {
+  name: string;
+  kind: LocalCameraMode;
+  device?: string;
+};
+
+export type LocalCameraStatus = {
+  camera: string;
+  kind: LocalCameraMode;
+  device?: string | null;
+  version: number;
+  configured: boolean;
+  stream_configured: boolean;
+  online: boolean;
+  device_available?: boolean | null;
+  last_publish_at: number;
+  never_published: boolean;
+  error?: string | null;
+};
+
+export type LocalCameraCreateResponse = {
+  success: boolean;
+  camera: LocalCameraStatus;
+  device_token?: string;
+  token_type?: string;
+  expires_at?: number;
+  publish_path?: string;
+};
+
+export type LocalCameraTokenResponse = {
+  success: boolean;
+  camera: LocalCameraStatus;
+  device_token: string;
+  token_type: string;
+  expires_at: number;
+  publish_path: string;
+};
+
+export type LocalCameraListResponse = {
+  cameras: LocalCameraStatus[];
+};
 
 export type LocalVideoSourceType = "file" | "directory";
 
@@ -194,6 +266,11 @@ export type WizardFormData = {
   localVideoName?: string;
   localVideoSourceType?: LocalVideoSourceType;
   localVideoMetadata?: LocalVideoProbeResponse;
+  localCameraMode?: LocalCameraMode;
+  localCameraDevicePath?: string;
+  localCameraDevice?: LocalCameraDevice;
+  localCameraProbeError?: string | null;
+  browserCameraResolution?: string;
   cameraName?: string;
   host?: string;
   username?: string;

@@ -10,8 +10,10 @@ from unittest.mock import patch
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
+from frigate.api.local_video import LocalVideoError
 from frigate.test.http_api.base_http_test import AuthTestClient, BaseTestHttp
 from frigate.util import local_video_directory
+from frigate.util.local_video_loop import write_source_metadata
 
 
 class TestHttpLocalVideo(BaseTestHttp):
@@ -623,6 +625,232 @@ class TestHttpLocalVideo(BaseTestHttp):
 
         self.assertEqual(response.status_code, 400)
         cleanup_loop.assert_called_once_with("local_demo")
+
+
+class TestUpdateLocalVideoSource(BaseTestHttp):
+    def setUp(self):
+        super().setUp([])
+        labels = patch(
+            "frigate.detectors.detector_config.load_labels",
+            return_value={0: "person"},
+        )
+        labels.start()
+        self.addCleanup(labels.stop)
+        self.app = self.create_app()
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.media_root = Path(self.temp_dir.name)
+        self.media_patch = patch("frigate.api.local_video.MEDIA_ROOT", self.media_root)
+        self.media_patch.start()
+        self.addCleanup(self.media_patch.stop)
+
+        self.loop_dir = self.media_root / ".local_video_loop" / "front_door"
+        self.loop_dir.mkdir(parents=True)
+        self.playlist = self.loop_dir / "loop.ffconcat"
+        self.playlist.write_text("ffconcat version 1.0\n")
+        write_source_metadata(self.loop_dir, self.media_root / "old.mp4", "file")
+        self.app.frigate_config.cameras["front_door"].ffmpeg.inputs[0].path = str(
+            self.playlist
+        )
+        managed = patch(
+            "frigate.api.local_video.local_video_loop.managed_loop_camera",
+            side_effect=lambda path: (
+                "front_door"
+                if Path(path).parent.resolve() == self.loop_dir.resolve()
+                else None
+            ),
+        )
+        managed.start()
+        self.addCleanup(managed.stop)
+
+    def _put(self, path: Path | str, headers: dict | None = None):
+        with AuthTestClient(self.app) as client:
+            return client.put(
+                "/local_videos/cameras/front_door/source",
+                json={"path": str(path)},
+                headers=headers,
+            )
+
+    def _prepare_file(self, metadata=None, *, error=None):
+        def prepare(_ffmpeg, _camera, _path, _metadata):
+            if error is not None:
+                raise error
+            self.loop_dir.mkdir(parents=True, exist_ok=True)
+            (self.loop_dir / "loop.ffconcat").write_text("ffconcat version 1.0\n")
+            return self.loop_dir / "loop.ffconcat"
+
+        return patch(
+            "frigate.api.local_video.probe_local_video",
+            return_value=metadata
+            or {"video": {"width": 1280, "height": 720, "fps": 5.0}},
+        ), patch(
+            "frigate.api.local_video.prepare_local_video_loop",
+            side_effect=prepare,
+        )
+
+    def test_replaces_a_file_source(self):
+        new_file = self.media_root / "new.mp4"
+        new_file.write_bytes(b"new")
+        probe, prepare = self._prepare_file()
+        apply_response = JSONResponse(status_code=200, content={"success": True})
+
+        with (
+            probe,
+            prepare as prepare_mock,
+            patch(
+                "frigate.api.local_video.apply_config_set",
+                return_value=apply_response,
+            ) as apply_config,
+        ):
+            response = self._put(new_file)
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertTrue(payload["applied"])
+        self.assertEqual(payload["source_type"], "file")
+        self.assertTrue(payload["restart_required"])
+        prepare_mock.assert_called_once()
+        config_body = apply_config.call_args.args[1]
+        self.assertEqual(config_body.requires_restart, 1)
+        self.assertEqual(config_body.update_topic, "config/cameras/front_door/detect")
+        detect = config_body.config_data["cameras"]["front_door"]["detect"]
+        self.assertEqual(
+            (detect["width"], detect["height"], detect["fps"]), (1280, 720, 5)
+        )
+        self.assertEqual(new_file.read_bytes(), b"new")
+
+    def test_replaces_a_directory_source(self):
+        directory = self.media_root / "new_clips"
+        directory.mkdir()
+        (directory / "a.mp4").write_bytes(b"a")
+        write_source_metadata(self.loop_dir, self.media_root / "old_clips", "directory")
+
+        def prepare(_ffmpeg, _camera, _path, _metadata):
+            self.loop_dir.mkdir(parents=True, exist_ok=True)
+            (self.loop_dir / "loop.ffconcat").write_text("ffconcat version 1.0\n")
+            return (
+                self.loop_dir / "loop.ffconcat",
+                {},
+                SimpleNamespace(width=1280, height=720, fps=8.0),
+            )
+
+        with (
+            patch(
+                "frigate.api.local_video.probe_local_video_directory",
+                return_value={"video": {"width": 1920, "height": 1080, "fps": 30.0}},
+            ),
+            patch(
+                "frigate.api.local_video.prepare_local_video_directory_loop",
+                side_effect=prepare,
+            ),
+            patch(
+                "frigate.api.local_video.apply_config_set",
+                return_value=JSONResponse(status_code=200, content={"success": True}),
+            ) as apply_config,
+        ):
+            response = self._put(directory)
+
+        self.assertEqual(response.status_code, 200)
+        detect = apply_config.call_args.args[1].config_data["cameras"]["front_door"][
+            "detect"
+        ]
+        self.assertEqual(
+            (detect["width"], detect["height"], detect["fps"]), (1280, 720, 8)
+        )
+
+    def test_rejects_a_source_type_change(self):
+        directory = self.media_root / "new_clips"
+        directory.mkdir()
+        (directory / "a.mp4").write_bytes(b"a")
+
+        with patch("frigate.api.local_video.apply_config_set") as apply_config:
+            response = self._put(directory)
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["error"], "source_type_mismatch")
+        apply_config.assert_not_called()
+
+    def test_rejects_an_invalid_source(self):
+        with patch("frigate.api.local_video.apply_config_set") as apply_config:
+            response = self._put("relative.mp4")
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(response.json()["success"])
+        apply_config.assert_not_called()
+
+    def test_rolls_back_when_generation_fails(self):
+        new_file = self.media_root / "new.mp4"
+        new_file.write_bytes(b"new")
+        probe, prepare = self._prepare_file(
+            error=LocalVideoError("generation_failed", "Could not generate.")
+        )
+
+        with (
+            probe,
+            prepare,
+            patch("frigate.api.local_video.apply_config_set") as apply_config,
+        ):
+            response = self._put(new_file)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"], "generation_failed")
+        apply_config.assert_not_called()
+        self.assertTrue((self.loop_dir / "source.json").exists())
+        self.assertTrue(self.playlist.exists())
+
+    def test_rolls_back_when_the_config_is_rejected(self):
+        new_file = self.media_root / "new.mp4"
+        new_file.write_bytes(b"new")
+        probe, prepare = self._prepare_file()
+
+        with (
+            probe,
+            prepare,
+            patch(
+                "frigate.api.local_video.apply_config_set",
+                return_value=JSONResponse(
+                    status_code=400,
+                    content={"success": False, "error": "invalid_config"},
+                ),
+            ),
+        ):
+            response = self._put(new_file)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertTrue((self.loop_dir / "source.json").exists())
+        self.assertTrue(self.playlist.exists())
+
+    def test_requires_admin(self):
+        new_file = self.media_root / "new.mp4"
+        new_file.write_bytes(b"new")
+
+        response = self._put(
+            new_file,
+            headers={"remote-user": "viewer", "remote-role": "viewer"},
+        )
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_rejects_unknown_camera(self):
+        with AuthTestClient(self.app) as client:
+            response = client.put(
+                "/local_videos/cameras/missing/source",
+                json={"path": str(self.media_root / "new.mp4")},
+            )
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_rejects_a_camera_without_a_local_video_input(self):
+        self.app.frigate_config.cameras["front_door"].ffmpeg.inputs[
+            0
+        ].path = "rtsp://10.0.0.1/live"
+        new_file = self.media_root / "new.mp4"
+        new_file.write_bytes(b"new")
+
+        response = self._put(new_file)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"], "not_local_video")
 
 
 if __name__ == "__main__":

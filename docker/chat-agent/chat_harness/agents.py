@@ -71,8 +71,8 @@ SYSTEM_PROMPT_PRIORITY = 20
 
 MAX_ITERATIONS = 12
 AGENT_DESCRIPTION = (
-    "The Frigate assistant, answering questions about the cameras and events "
-    "of a Frigate NVR."
+    "The myVision 智能助手, answering questions about the cameras and events "
+    "of a myVision NVR."
 )
 
 # A Frigate config root holds the JWT secret and the database. Mounting one into
@@ -433,11 +433,16 @@ async def _reconnect(client: Any, timeout: float = RECONNECT_TIMEOUT) -> None:
         raise
 
 
-def _sys_operation(workspace_root: str) -> SysOperation:
-    """Register and return the one system operation every instance shares.
+def _sys_operation(
+    sandbox_roots: Sequence[str],
+    *,
+    card_id: str = SYSOP_CARD_ID,
+) -> SysOperation:
+    """Register and return a system operation limited to the given roots.
 
     Args:
-        workspace_root: The only directory the operation may touch.
+        sandbox_roots: The only directories the operation may touch.
+        card_id: The resource id of the operation.
 
     Returns:
         The registered operation.
@@ -446,12 +451,12 @@ def _sys_operation(workspace_root: str) -> SysOperation:
         RuntimeError: If the operation cannot be registered or read back.
     """
     card = SysOperationCard(
-        id=SYSOP_CARD_ID,
+        id=card_id,
         mode=OperationMode.LOCAL,
         work_config=LocalWorkConfig(
             shell_allowlist=None,
             restrict_to_sandbox=True,
-            sandbox_root=[workspace_root],
+            sandbox_root=list(sandbox_roots),
         ),
     )
     result = Runner.resource_mgr.add_sys_operation(card)
@@ -469,12 +474,61 @@ def _sys_operation(workspace_root: str) -> SysOperation:
     return operation
 
 
+def _skill_sys_operation(settings: GatewaySettings, owner_id: str) -> SysOperation:
+    """Build the reader a skill rail uses for front matter and bodies.
+
+    The skill rail is given its own operation rooted at the mounted skill
+    directories, so it never needs the workspace operation and never exposes
+    execution tools.
+
+    Args:
+        settings: The gateway settings, for the skill roots.
+        owner_id: The id that keeps the operations of the instances apart.
+
+    Returns:
+        The registered operation.
+    """
+    return _sys_operation(
+        list(settings.skills_dirs),
+        card_id=f"{SYSOP_CARD_ID}-skills-{owner_id}",
+    )
+
+
 async def _initialize(agent: Any) -> None:
     """Run the lazy initialization of an agent, when it has one."""
     initializer = getattr(agent, "ensure_initialized", None)
 
     if callable(initializer):
         await initializer()
+
+
+def _bind_deep_model_setter(agent: Any) -> None:
+    """Let a deep agent take the model of each run.
+
+    A deep agent has no public model setter, but it delegates every model call
+    to its inner react agent. The run model is applied to that agent so a user
+    can pick a model in chat without rebuilding the prebuilt instance.
+
+    Args:
+        agent: The deep agent built by the factory.
+    """
+    if callable(getattr(agent, "set_llm", None)):
+        return
+
+    def set_llm(model: Any) -> None:
+        react_agent = getattr(agent, "_react_agent", None)
+        setter = getattr(react_agent, "set_llm", None)
+
+        if not callable(setter):
+            raise RuntimeError("The deep agent has no model to replace")
+
+        setter(model)
+        config = getattr(agent, "_deep_config", None)
+
+        if config is not None:
+            config.model = model
+
+    agent.set_llm = set_llm
 
 
 async def _build_deep_agent(
@@ -508,6 +562,8 @@ async def _build_deep_agent(
         enabled_skills=list(settings.enabled_skills),
         include_tools=False,
     )
+    skill_rail.set_sys_operation(_skill_sys_operation(settings, owner_id))
+    skill_operation = skill_rail.sys_operation
     rails: list[Any] = [
         skill_rail,
         ToolTrackingRail(),
@@ -536,7 +592,12 @@ async def _build_deep_agent(
         tools=[] if full else [ReadFileTool(operation, "en", owner_id)],
         rails=rails,
     )
+    # DeepAgent.register_rail hands every DeepAgentRail the workspace
+    # operation. The skill rail must keep its own reader rooted at the skill
+    # mounts instead.
     await _initialize(agent)
+    skill_rail.set_sys_operation(skill_operation)
+    _bind_deep_model_setter(agent)
     return agent, skill_rail
 
 
@@ -573,6 +634,8 @@ async def _build_react_agent(
         enabled_skills=list(settings.enabled_skills),
         include_tools=False,
     )
+    skill_rail.set_sys_operation(_skill_sys_operation(settings, owner_id))
+    skill_operation = skill_rail.sys_operation
     rails: list[Any] = [skill_rail, ToolTrackingRail(), approval]
 
     if mode == "full":
@@ -590,6 +653,7 @@ async def _build_react_agent(
         await agent.register_rail(rail)
 
     await _initialize(agent)
+    skill_rail.set_sys_operation(skill_operation)
     return agent, skill_rail
 
 
@@ -619,7 +683,7 @@ async def build_instances(
     for skills_dir in settings.skills_dirs:
         os.makedirs(skills_dir, exist_ok=True)
 
-    operation = _sys_operation(workspace_root)
+    operation = _sys_operation([workspace_root])
     instances: dict[str, AgentInstance] = {}
 
     for agent_type in contract.AGENT_TYPES:

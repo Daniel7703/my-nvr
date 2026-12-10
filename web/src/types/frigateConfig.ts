@@ -472,6 +472,40 @@ export type DetectionModelConfig = {
   } | null;
 };
 
+export type ChatModelConfig = {
+  base_url: string;
+  model: string;
+  api_key?: string | null;
+};
+
+export type ChatRuntimeConfig = {
+  temperature: number;
+  max_tokens: number;
+  timeout_seconds: number;
+  max_retries: number;
+};
+
+export type ChatHarnessConfig = {
+  enabled: boolean;
+  url: string;
+  agent: "react" | "deep";
+  mode: "readonly" | "full";
+  mcp_host: string;
+  mcp_port: number;
+  mcp_url: string;
+  model?: ChatModelConfig | null;
+  runtime?: ChatRuntimeConfig | null;
+};
+
+export type ChatSkillsConfig = {
+  enabled: string[];
+};
+
+export type ChatConfig = {
+  harness: ChatHarnessConfig;
+  skills: ChatSkillsConfig;
+};
+
 export interface FrigateConfig {
   version: string;
   safe_mode: boolean;
@@ -506,6 +540,8 @@ export interface FrigateConfig {
   cameras: {
     [cameraName: string]: CameraConfig;
   };
+
+  chat: ChatConfig;
 
   classification: {
     bird: {

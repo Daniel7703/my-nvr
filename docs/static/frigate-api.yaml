@@ -1286,6 +1286,190 @@ paths:
       security:
         - frigateAdminAuth: []
       x-required-role: admin
+  /chat/artifacts:
+    get:
+      tags:
+        - Chat
+      summary: List chat artifacts
+      description: |-
+        **Access:** Admin role required.
+
+        Returns the artifacts created in a conversation, oldest first.
+      operationId: list_artifacts_chat_artifacts_get
+      parameters:
+        - name: conversation_id
+          in: query
+          required: true
+          schema:
+            type: string
+            description: Conversation to list
+            title: Conversation Id
+          description: Conversation to list
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+  /chat/artifacts/{artifact_id}/content:
+    get:
+      tags:
+        - Chat
+      summary: Read chat artifact content
+      description: |-
+        **Access:** Admin role required.
+
+        Returns an artifact inline, or as an attachment with download=1.
+      operationId: get_artifact_content_chat_artifacts__artifact_id__content_get
+      parameters:
+        - name: artifact_id
+          in: path
+          required: true
+          schema:
+            type: string
+            title: Artifact Id
+        - name: download
+          in: query
+          required: false
+          schema:
+            type: boolean
+            description: Return the artifact as an attachment
+            default: false
+            title: Download
+          description: Return the artifact as an attachment
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                title: Response Get Artifact Content Chat Artifacts  Artifact Id  
+                  Content Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+  /chat/artifacts/{artifact_id}:
+    delete:
+      tags:
+        - Chat
+      summary: Delete a chat artifact
+      description: |-
+        **Access:** Admin role required.
+
+        Deletes an artifact and its file. Deleting a missing artifact succeeds.
+      operationId: delete_artifact_chat_artifacts__artifact_id__delete
+      parameters:
+        - name: artifact_id
+          in: path
+          required: true
+          schema:
+            type: string
+            title: Artifact Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+  /chat/skills:
+    get:
+      tags:
+        - Chat
+      summary: List chat agent skills
+      description: |-
+        **Access:** Admin role required.
+
+        Return the installed chat agent skills and the directories that could not be loaded. Skill file bodies and configuration roots are never returned.
+      operationId: get_chat_skills_chat_skills_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Get Chat Skills Chat Skills Get
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+  /chat/harness/status:
+    get:
+      tags:
+        - Chat
+      summary: Read chat harness status
+      description: |-
+        **Access:** Admin role required.
+
+        Return whether the harness is enabled and reachable, which Generative AI provider and model serve chat, how many skills are installed, and the last readable error. Model API keys are never returned.
+      operationId: get_harness_status_chat_harness_status_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Get Harness Status Chat Harness Status Get
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+  /chat/harness/probe:
+    post:
+      tags:
+        - Chat
+      summary: Test chat harness settings
+      description: |-
+        **Access:** Admin role required.
+
+        Test a harness connection with the submitted settings and, when a model is given, ask the sidecar to build and use it. Nothing is written and no chat run is created.
+      operationId: probe_harness_chat_harness_probe_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HarnessProbeBody'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
   /faces:
     get:
       tags:
@@ -6957,6 +7141,107 @@ paths:
       security:
         - frigateAdminAuth: []
       x-required-role: admin
+  /cameras/{camera}/connection:
+    get:
+      tags:
+        - Camera
+      summary: Get Camera Connection
+      description: |-
+        **Access:** Admin role required.
+
+        Return masked connection details for one camera.
+      operationId: get_camera_connection_cameras__camera__connection_get
+      parameters:
+        - name: camera
+          in: path
+          required: true
+          schema:
+            type: string
+            title: Camera
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+    put:
+      tags:
+        - Camera
+      summary: Update Camera Connection
+      description: |-
+        **Access:** Admin role required.
+
+        Update the network source for one camera.
+      operationId: update_camera_connection_cameras__camera__connection_put
+      parameters:
+        - name: camera
+          in: path
+          required: true
+          schema:
+            type: string
+            title: Camera
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CameraConnectionUpdateBody'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+  /cameras/{camera}/connection/raw:
+    get:
+      tags:
+        - Camera
+      summary: Get Camera Connection Raw
+      description: |-
+        **Access:** Admin role required.
+
+        Return unmasked connection details for an explicit admin reveal.
+      operationId: get_camera_connection_raw_cameras__camera__connection_raw_get
+      parameters:
+        - name: camera
+          in: path
+          required: true
+          schema:
+            type: string
+            title: Camera
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
   /local_videos/probe:
     post:
       tags:
@@ -7019,6 +7304,45 @@ paths:
       security:
         - frigateAdminAuth: []
       x-required-role: admin
+  /local_videos/cameras/{camera}/source:
+    put:
+      tags:
+        - Camera
+      summary: Replace the source of a local video camera
+      description: |-
+        **Access:** Admin role required.
+
+        Replace a local video camera's file or directory with another source of the same type. Generated loop artifacts and detect dimensions are rebuilt, and the old source remains untouched.
+      operationId: 
+        update_local_video_source_local_videos_cameras__camera__source_put
+      parameters:
+        - name: camera
+          in: path
+          required: true
+          schema:
+            type: string
+            title: Camera
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LocalVideoSourceUpdateBody'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
   /local_videos:
     get:
       tags:
@@ -7038,6 +7362,258 @@ paths:
                 type: object
                 additionalProperties: true
                 title: Response Local Videos Local Videos Get
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+  /local_cameras/devices:
+    get:
+      tags:
+        - Local Camera
+      summary: Get Local Camera Devices
+      description: |-
+        **Access:** Admin role required.
+
+        List the V4L2 capture devices exposed to myVision.
+
+        Unreadable devices are returned with an explanatory error instead of
+        failing the whole request.
+      operationId: get_local_camera_devices_local_cameras_devices_get
+      parameters:
+        - name: refresh
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+            title: Refresh
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LocalCameraDevicesResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+  /local_cameras/probe:
+    post:
+      tags:
+        - Local Camera
+      summary: Probe Local Camera Device
+      description: |-
+        **Access:** Admin role required.
+
+        Probe one device that is still present in the current enumeration.
+      operationId: probe_local_camera_device_local_cameras_probe_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LocalCameraProbeBody'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LocalCameraProbeResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+  /local_cameras/cameras:
+    post:
+      tags:
+        - Local Camera
+      summary: Create Local Camera
+      description: |-
+        **Access:** Admin role required.
+
+        Create a server device or browser camera managed by this feature.
+      operationId: create_local_camera_local_cameras_cameras_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LocalCameraCreateBody'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LocalCameraCreateResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+    get:
+      tags:
+        - Local Camera
+      summary: Get Local Cameras
+      description: |-
+        **Access:** Admin role required.
+
+        Return every local camera with its current device and publish status.
+      operationId: get_local_cameras_local_cameras_cameras_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LocalCamerasResponse'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+  /local_cameras/cameras/{camera}:
+    get:
+      tags:
+        - Local Camera
+      summary: Get Local Camera
+      description: |-
+        **Access:** Admin role required.
+
+        Return one local camera's state and publish status.
+      operationId: get_local_camera_local_cameras_cameras__camera__get
+      parameters:
+        - name: camera
+          in: path
+          required: true
+          schema:
+            type: string
+            title: Camera
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LocalCameraStatus'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+    delete:
+      tags:
+        - Local Camera
+      summary: Delete Local Camera
+      description: |-
+        **Access:** Admin role required.
+
+        Delete a local camera, its stream, and its state.
+      operationId: delete_local_camera_local_cameras_cameras__camera__delete
+      parameters:
+        - name: camera
+          in: path
+          required: true
+          schema:
+            type: string
+            title: Camera
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LocalCameraDeleteResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+  /local_cameras/cameras/{camera}/publish-token:
+    post:
+      tags:
+        - Local Camera
+      summary: Create Local Camera Publish Token
+      description: |-
+        **Access:** Admin role required.
+
+        Issue a fresh short-lived publish token for a browser camera.
+      operationId: 
+        create_local_camera_publish_token_local_cameras_cameras__camera__publish_token_post
+      parameters:
+        - name: camera
+          in: path
+          required: true
+          schema:
+            type: string
+            title: Camera
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LocalCameraTokenResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+    delete:
+      tags:
+        - Local Camera
+      summary: Revoke Local Camera Publish Token
+      description: |-
+        **Access:** Admin role required.
+
+        Revoke every publish token issued for a browser camera.
+      operationId: 
+        revoke_local_camera_publish_token_local_cameras_cameras__camera__publish_token_delete
+      parameters:
+        - name: camera
+          in: path
+          required: true
+          schema:
+            type: string
+            title: Camera
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LocalCameraMutationResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
       security:
         - frigateAdminAuth: []
       x-required-role: admin
@@ -9552,6 +10128,33 @@ components:
       required:
         - file
       title: Body_register_face_faces__name__register_post
+    CameraConnectionUpdateBody:
+      properties:
+        source:
+          type: string
+          title: Source address
+          description: New upstream source. Credentials may be left masked.
+        input_index:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          title: Input index
+          description: ffmpeg input to update for a direct network camera.
+        confirm_probe_failure:
+          type: boolean
+          title: Confirm probe failure
+          description: Save even when the new source cannot be probed.
+          default: false
+        clear_credential:
+          type: boolean
+          title: Clear credentials
+          description: Require the new source to contain no credentials.
+          default: false
+      type: object
+      required:
+        - source
+      title: CameraConnectionUpdateBody
+      description: Update the upstream source for one camera connection.
     CameraSetBody:
       properties:
         value:
@@ -9640,6 +10243,16 @@ components:
           description: "What this request may do: 'readonly' only offers read tools,
             'full' also offers write tools, which still pause for approval. None uses
             the mode configured for the harness."
+        model:
+          anyOf:
+            - type: string
+              maxLength: 256
+              minLength: 1
+            - type: 'null'
+          title: Model
+          description: Model to use for this request. It must be one of the 
+            models the Generative AI provider with the chat role serves. None 
+            uses the model configured for that role.
       type: object
       title: ChatCompletionRequest
       description: Request for chat completion with tool calling.
@@ -9685,6 +10298,74 @@ components:
         - role
       title: ChatMessage
       description: A single message in a chat conversation.
+    ChatModelConfig:
+      properties:
+        base_url:
+          type: string
+          title: Model base URL
+          description: OpenAI compatible API base URL, for example 
+            https://api.openai.com/v1.
+          default: ''
+        model:
+          type: string
+          title: Model name
+          description: Model name the harness sends to the API.
+          default: ''
+        api_key:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: API key
+          description: Credential for the model API. It is stored masked in the 
+            myVision configuration.
+      additionalProperties: false
+      type: object
+      title: ChatModelConfig
+      description: |-
+        Deprecated OpenAI compatible harness model.
+
+        Kept so existing configurations still load. Chat now uses the model of the
+        Generative AI provider that serves the chat role, so this block is ignored.
+    ChatRuntimeConfig:
+      properties:
+        temperature:
+          type: number
+          maximum: 2.0
+          minimum: 0.0
+          title: Temperature
+          description: Sampling temperature. Lower values make answers more 
+            deterministic.
+          default: 0.0
+        max_tokens:
+          type: integer
+          maximum: 131072.0
+          minimum: 1.0
+          title: Max output tokens
+          description: Upper bound on tokens the model may answer with in one 
+            run.
+          default: 2048
+        timeout_seconds:
+          type: number
+          maximum: 600.0
+          exclusiveMinimum: 0.0
+          title: Model timeout
+          description: Seconds a single model request may take before it fails.
+          default: 60.0
+        max_retries:
+          type: integer
+          maximum: 10.0
+          minimum: 0.0
+          title: Model retries
+          description: How often a failed model request is retried.
+          default: 2
+      additionalProperties: false
+      type: object
+      title: ChatRuntimeConfig
+      description: |-
+        Deprecated generation parameters for harness runs.
+
+        Kept for compatibility. Harness runs now use the provider and sidecar
+        defaults, so this block is ignored.
     ConversationCreateRequest:
       properties:
         title:
@@ -10810,6 +11491,30 @@ components:
         - label
       title: HardwareUnit
       description: One physical piece of hardware.
+    HarnessProbeBody:
+      properties:
+        url:
+          type: string
+          title: Url
+          description: Harness base URL to test.
+        model:
+          anyOf:
+            - $ref: '#/components/schemas/ChatModelConfig'
+            - type: 'null'
+          description: Temporary model to probe. Omit to test the connection 
+            only.
+        runtime:
+          anyOf:
+            - $ref: '#/components/schemas/ChatRuntimeConfig'
+            - type: 'null'
+          description: Temporary runtime parameters to include in the model 
+            probe.
+      type: object
+      required:
+        - url
+      title: HarnessProbeBody
+      description: Temporary settings for one harness connection and model 
+        probe.
     HwaccelFamily:
       properties:
         key:
@@ -10946,6 +11651,304 @@ components:
 
         Returns the result of attempting to read a license plate from an uploaded
         crop of a camera frame.
+    LocalCameraCreateBody:
+      properties:
+        name:
+          type: string
+          title: Name
+          description: Name for the new local camera
+        kind:
+          type: string
+          enum:
+            - device
+            - browser
+          title: Kind
+          description: device for a /dev/videoN capture device on the server, 
+            browser for a camera published by the administrator's browser
+        device:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Device
+          description: Device path for kind=device, returned by the device list
+      type: object
+      required:
+        - name
+        - kind
+      title: LocalCameraCreateBody
+    LocalCameraCreateResponse:
+      properties:
+        success:
+          type: boolean
+          title: Success
+        camera:
+          $ref: '#/components/schemas/LocalCameraStatus'
+        device_token:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Device Token
+        token_type:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Token Type
+        expires_at:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          title: Expires At
+        publish_path:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Publish Path
+      type: object
+      required:
+        - success
+        - camera
+      title: LocalCameraCreateResponse
+      description: |-
+        Result of creating a local camera.
+
+        Browser cameras also include a short-lived publish token; device cameras
+        leave the token fields unset.
+    LocalCameraDeleteResponse:
+      properties:
+        success:
+          type: boolean
+          title: Success
+      type: object
+      required:
+        - success
+      title: LocalCameraDeleteResponse
+      description: Result of deleting a local camera.
+    LocalCameraDeviceResponse:
+      properties:
+        path:
+          type: string
+          title: Path
+          description: Device path such as /dev/video0
+        name:
+          type: string
+          title: Name
+          description: Device name reported by the kernel or sysfs
+        available:
+          type: boolean
+          title: Available
+          description: Whether the device can capture video
+        readable:
+          type: boolean
+          title: Readable
+          description: Whether myVision can open the device
+        capture:
+          type: boolean
+          title: Capture
+          description: Whether the device exposes video capture
+        error:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Error
+          description: Human-readable reason the device is unavailable
+        width:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          title: Width
+          description: Detected frame width
+        height:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          title: Height
+          description: Detected frame height
+        fps:
+          anyOf:
+            - type: number
+            - type: 'null'
+          title: Fps
+          description: Detected frame rate
+        pixel_format:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Pixel Format
+          description: Pixel format used for the camera stream
+        codec:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Codec
+          description: Detected video codec
+        formats:
+          items:
+            type: string
+          type: array
+          title: Formats
+          description: Pixel formats advertised by the device
+      type: object
+      required:
+        - path
+        - name
+        - available
+        - readable
+        - capture
+      title: LocalCameraDeviceResponse
+      description: A single V4L2 device visible to myVision.
+    LocalCameraDevicesResponse:
+      properties:
+        devices:
+          items:
+            $ref: '#/components/schemas/LocalCameraDeviceResponse'
+          type: array
+          title: Devices
+        sysfs_available:
+          type: boolean
+          title: Sysfs Available
+      type: object
+      required:
+        - devices
+        - sysfs_available
+      title: LocalCameraDevicesResponse
+      description: Devices exposed to myVision and whether sysfs discovery is 
+        available.
+    LocalCameraMutationResponse:
+      properties:
+        success:
+          type: boolean
+          title: Success
+        camera:
+          $ref: '#/components/schemas/LocalCameraStatus'
+      type: object
+      required:
+        - success
+        - camera
+      title: LocalCameraMutationResponse
+      description: Result of creating, changing, or deleting a local camera.
+    LocalCameraProbeBody:
+      properties:
+        path:
+          type: string
+          title: Path
+          description: Device path returned by /local_cameras/devices, for 
+            example /dev/video0
+      type: object
+      required:
+        - path
+      title: LocalCameraProbeBody
+    LocalCameraProbeResponse:
+      properties:
+        success:
+          type: boolean
+          title: Success
+        device:
+          $ref: '#/components/schemas/LocalCameraDeviceResponse'
+      type: object
+      required:
+        - success
+        - device
+      title: LocalCameraProbeResponse
+      description: Result of probing one selected device.
+    LocalCameraStatus:
+      properties:
+        camera:
+          type: string
+          title: Camera
+        kind:
+          type: string
+          enum:
+            - device
+            - browser
+          title: Kind
+        device:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Device
+        version:
+          type: integer
+          title: Version
+        configured:
+          type: boolean
+          title: Configured
+        stream_configured:
+          type: boolean
+          title: Stream Configured
+        online:
+          type: boolean
+          title: Online
+        device_available:
+          anyOf:
+            - type: boolean
+            - type: 'null'
+          title: Device Available
+        last_publish_at:
+          anyOf:
+            - type: number
+            - type: 'null'
+          title: Last Publish At
+        never_published:
+          type: boolean
+          title: Never Published
+        error:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Error
+      type: object
+      required:
+        - camera
+        - kind
+        - version
+        - configured
+        - stream_configured
+        - online
+        - never_published
+      title: LocalCameraStatus
+      description: Current configuration and publishing state of one local 
+        camera.
+    LocalCameraTokenResponse:
+      properties:
+        success:
+          type: boolean
+          title: Success
+        camera:
+          $ref: '#/components/schemas/LocalCameraStatus'
+        device_token:
+          type: string
+          title: Device Token
+        token_type:
+          type: string
+          title: Token Type
+        expires_at:
+          type: integer
+          title: Expires At
+        publish_path:
+          type: string
+          title: Publish Path
+      type: object
+      required:
+        - success
+        - camera
+        - device_token
+        - token_type
+        - expires_at
+        - publish_path
+      title: LocalCameraTokenResponse
+      description: A short-lived token used to publish one browser camera.
+    LocalCamerasResponse:
+      properties:
+        cameras:
+          items:
+            $ref: '#/components/schemas/LocalCameraStatus'
+          type: array
+          title: Cameras
+      type: object
+      required:
+        - cameras
+      title: LocalCamerasResponse
+      description: All local cameras managed by this feature.
     LocalVideoCameraBody:
       properties:
         name:
@@ -10973,6 +11976,15 @@ components:
       required:
         - path
       title: LocalVideoProbeBody
+    LocalVideoSourceUpdateBody:
+      properties:
+        path:
+          type: string
+          title: Path
+      type: object
+      required:
+        - path
+      title: LocalVideoSourceUpdateBody
     MediaSyncBody:
       properties:
         dry_run:

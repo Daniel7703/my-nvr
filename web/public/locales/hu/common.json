@@ -2,7 +2,7 @@
   "time": {
     "untilForTime": "{{time}} ideig",
     "s": "{{time}} másodperc",
-    "untilForRestart": "Amíg a Frigate újraindul.",
+    "untilForRestart": "Amíg a myVision újraindul.",
     "untilRestart": "Amíg újraindul",
     "justNow": "Most",
     "ago": "Ennyi ideje: {{timeAgo}}",
@@ -99,7 +99,7 @@
     },
     "documentation": {
       "title": "Dokumentáció",
-      "label": "Frigate dokumentáció"
+      "label": "myVision dokumentáció"
     },
     "help": "Segítség",
     "explore": "Felfedezés",
@@ -163,7 +163,7 @@
     },
     "uiPlayground": "UI játszótér",
     "faceLibrary": "Arc Könyvtár",
-    "restart": "Frigate Újraindítása",
+    "restart": "myVision Újraindítása",
     "live": {
       "title": "Élő",
       "allCameras": "Minden Kamera",
@@ -207,14 +207,14 @@
     "label": "lapozás"
   },
   "accessDenied": {
-    "documentTitle": "Belépés Megtagadva - Frigate",
+    "documentTitle": "Belépés Megtagadva - myVision",
     "title": "Belépés Megtagadva",
     "desc": "Nincs jogolultsága ehhez az oldalhoz."
   },
   "notFound": {
     "title": "404",
     "desc": "Oldal nem található",
-    "documentTitle": "Nem található - Frigate"
+    "documentTitle": "Nem található - myVision"
   },
   "toast": {
     "copyUrlToClipboard": "URL kimásolva a vágólapra.",
@@ -316,7 +316,7 @@
   },
   "field": {
     "optional": "Opcionális",
-    "internalID": "A belső ID, amelyet a Frigate használ a konfigurációban és az adatbázisban"
+    "internalID": "A belső ID, amelyet a myVision használ a konfigurációban és az adatbázisban"
   },
   "no_items": "Nincsenek elemek",
   "validation_errors": "Érvényesítési Hibák",

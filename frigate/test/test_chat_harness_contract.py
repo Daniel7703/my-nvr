@@ -416,6 +416,43 @@ class TestHarnessSettings(unittest.TestCase):
 
         self.assertEqual(settings.mcp_url, "http://sidecar:9000/mcp")
 
+    def test_model_and_runtime_are_absent_by_default(self) -> None:
+        settings = resolve_harness_settings(_harness_config())
+
+        self.assertIsNone(settings.model)
+        self.assertIsNone(settings.runtime)
+
+    def test_an_explicit_model_is_used(self) -> None:
+        model = {
+            "base_url": "http://llm:8000/v1",
+            "model": "qwen",
+            "api_key": "secret",
+        }
+        settings = resolve_harness_settings(_harness_config(), model=model)
+
+        self.assertEqual(settings.model, model)
+        self.assertIsNone(settings.runtime)
+
+    def test_deprecated_config_model_and_runtime_are_ignored(self) -> None:
+        settings = resolve_harness_settings(
+            _harness_config(
+                model=SimpleNamespace(
+                    base_url="http://llm:8000/v1/",
+                    model="qwen",
+                    api_key="secret",
+                ),
+                runtime=SimpleNamespace(
+                    temperature=0.2,
+                    max_tokens=128,
+                    timeout_seconds=30.0,
+                    max_retries=1,
+                ),
+            )
+        )
+
+        self.assertIsNone(settings.model)
+        self.assertIsNone(settings.runtime)
+
 
 class TestRunRegistry(unittest.TestCase):
     def test_runs_and_approvals_are_tracked(self) -> None:
@@ -611,6 +648,27 @@ class TestHarnessClient(unittest.TestCase):
 
 
 class TestHarnessAdapter(HarnessTestCase):
+    def test_run_is_created_with_the_selected_model(self) -> None:
+        fake = FakeHarness([{"type": "run.terminal", "status": "completed"}])
+        model = {
+            "base_url": "https://llm.example/v1",
+            "model": "qwen-mini",
+            "api_key": "secret",
+        }
+
+        self._complete(
+            fake,
+            body=ChatCompletionRequest(
+                message=WireMessage(role="user", content="hi"),
+                stream=False,
+            ),
+            settings=self._settings(model=model),
+        )
+
+        payload = self._created(fake).body
+        self.assertEqual(payload["model"], model)
+        self.assertIsNone(payload["runtime"])
+
     def test_run_is_created_with_the_transcript_and_a_run_token(self) -> None:
         fake = FakeHarness([{"type": "run.terminal", "status": "completed"}])
 
@@ -635,6 +693,8 @@ class TestHarnessAdapter(HarnessTestCase):
             payload["messages"], [{"role": "user", "content": "what happened?"}]
         )
         self.assertEqual(payload["auto_approve"], [])
+        self.assertIsNone(payload["model"])
+        self.assertIsNone(payload["runtime"])
 
         claims = validate_run_token(
             payload["run_token"],
@@ -1368,7 +1428,10 @@ class TestHarnessAdapter(HarnessTestCase):
         harness_client = HarnessClient(HARNESS_URL, transport=fake.transport)
         request = SimpleNamespace(
             app=SimpleNamespace(
-                genai_manager=SimpleNamespace(chat_client=client),
+                genai_manager=SimpleNamespace(
+                    chat_client=client,
+                    chat_model_override=lambda model: None,
+                ),
                 jwt_token=SECRET,
                 frigate_config=SimpleNamespace(
                     cameras={},
@@ -1436,7 +1499,10 @@ class TestHarnessAdapter(HarnessTestCase):
 
         return SimpleNamespace(
             app=SimpleNamespace(
-                genai_manager=SimpleNamespace(chat_client=client),
+                genai_manager=SimpleNamespace(
+                    chat_client=client,
+                    chat_model_override=lambda model: None,
+                ),
                 jwt_token=SECRET,
                 frigate_config=SimpleNamespace(
                     cameras={},

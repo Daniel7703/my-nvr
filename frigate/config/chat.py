@@ -4,9 +4,100 @@ from typing import Literal, Self
 
 from pydantic import Field, model_validator
 
+from frigate.util.env import EnvString
+
 from .base import FrigateBaseModel
 
-__all__ = ["ChatConfig", "ChatHarnessConfig", "ChatSkillsConfig"]
+__all__ = [
+    "ChatCameraTuningConfig",
+    "ChatConfig",
+    "ChatHarnessConfig",
+    "ChatModelConfig",
+    "ChatRuntimeConfig",
+    "ChatSkillsConfig",
+]
+
+
+class ChatModelConfig(FrigateBaseModel):
+    """Deprecated OpenAI compatible harness model.
+
+    Kept so existing configurations still load. Chat now uses the model of the
+    Generative AI provider that serves the chat role, so this block is ignored.
+    """
+
+    base_url: str = Field(
+        default="",
+        title="Model base URL",
+        description="OpenAI compatible API base URL, for example https://api.openai.com/v1.",
+    )
+    model: str = Field(
+        default="",
+        title="Model name",
+        description="Model name the harness sends to the API.",
+    )
+    api_key: EnvString | None = Field(
+        default=None,
+        title="API key",
+        description="Credential for the model API. It is stored masked in the myVision configuration.",
+    )
+
+    @model_validator(mode="after")
+    def validate_model(self) -> Self:
+        """Reject a model override that cannot be used."""
+        base_url = self.base_url.strip()
+
+        if not base_url:
+            raise ValueError("chat.harness.model.base_url is required")
+
+        if not base_url.startswith(("http://", "https://")):
+            raise ValueError(
+                "chat.harness.model.base_url must start with http:// or https://"
+            )
+
+        if not self.model.strip():
+            raise ValueError("chat.harness.model.model is required")
+
+        if not self.api_key:
+            raise ValueError("chat.harness.model.api_key is required")
+
+        return self
+
+
+class ChatRuntimeConfig(FrigateBaseModel):
+    """Deprecated generation parameters for harness runs.
+
+    Kept for compatibility. Harness runs now use the provider and sidecar
+    defaults, so this block is ignored.
+    """
+
+    temperature: float = Field(
+        default=0.0,
+        ge=0.0,
+        le=2.0,
+        title="Temperature",
+        description="Sampling temperature. Lower values make answers more deterministic.",
+    )
+    max_tokens: int = Field(
+        default=2048,
+        ge=1,
+        le=131072,
+        title="Max output tokens",
+        description="Upper bound on tokens the model may answer with in one run.",
+    )
+    timeout_seconds: float = Field(
+        default=60.0,
+        gt=0,
+        le=600,
+        title="Model timeout",
+        description="Seconds a single model request may take before it fails.",
+    )
+    max_retries: int = Field(
+        default=2,
+        ge=0,
+        le=10,
+        title="Model retries",
+        description="How often a failed model request is retried.",
+    )
 
 
 class ChatHarnessConfig(FrigateBaseModel):
@@ -35,19 +126,31 @@ class ChatHarnessConfig(FrigateBaseModel):
     mcp_host: str = Field(
         default="0.0.0.0",
         title="MCP host",
-        description="Address the MCP tool endpoint binds to. It must never be Frigate's internal port.",
+        description="Address the MCP tool endpoint binds to. It must never be myVision's internal port.",
     )
     mcp_port: int = Field(
         default=5002,
         ge=1,
         le=65535,
         title="MCP port",
-        description="Port the MCP tool endpoint listens on. It must not be Frigate's internal port.",
+        description="Port the MCP tool endpoint listens on. It must not be myVision's internal port.",
     )
     mcp_url: str = Field(
         default="",
         title="MCP URL",
         description="Full URL the harness reaches the MCP tool endpoint at. Defaults to http://127.0.0.1:<mcp_port>/mcp.",
+    )
+    model: ChatModelConfig | None = Field(
+        default=None,
+        title="Model override",
+        description="Deprecated and ignored. Chat uses the model of the Generative AI provider that serves the chat role.",
+        deprecated=True,
+    )
+    runtime: ChatRuntimeConfig | None = Field(
+        default=None,
+        title="Runtime parameters",
+        description="Deprecated and ignored. Harness runs use the sidecar defaults.",
+        deprecated=True,
     )
 
     @model_validator(mode="after")
@@ -78,7 +181,57 @@ class ChatSkillsConfig(FrigateBaseModel):
     enabled: list[str] = Field(
         default_factory=list,
         title="Enabled skills",
-        description="Names of the skills a run may use. Empty allows every installed skill. A skill is a directory with a SKILL.md file, from the config directory's chat_skills folder or from the skills that ship with Frigate.",
+        description="Names of the skills a run may use. Empty allows every installed skill. A skill is a directory with a SKILL.md file, from the config directory's chat_skills folder or from the skills that ship with myVision.",
+    )
+
+
+class ChatArtifactsConfig(FrigateBaseModel):
+    """Limits and retention for files produced by chat tools."""
+
+    enabled: bool = Field(
+        default=True,
+        title="Enable chat artifacts",
+        description="Allow chat tools to create downloadable files and show them in the chat preview panel.",
+    )
+    ttl_days: int = Field(
+        default=30,
+        ge=0,
+        le=3650,
+        title="Artifact retention",
+        description="Days to keep a chat artifact after it was created. Set to 0 to keep artifacts indefinitely.",
+    )
+    max_per_conversation: int = Field(
+        default=100,
+        ge=1,
+        le=10000,
+        title="Artifacts per conversation",
+        description="Maximum number of artifacts a single conversation may hold.",
+    )
+    max_total_mb: int = Field(
+        default=200,
+        ge=1,
+        le=102400,
+        title="Artifact storage per conversation",
+        description="Maximum total size in megabytes of the artifacts a single conversation may hold.",
+    )
+    video_pending_timeout_minutes: int = Field(
+        default=60,
+        ge=1,
+        le=10080,
+        title="Video export timeout",
+        description="Minutes to wait for an exported video before its artifact is marked as failed.",
+    )
+
+
+class ChatCameraTuningConfig(FrigateBaseModel):
+    """Limits for camera tuning trials."""
+
+    trial_timeout_minutes: int = Field(
+        default=30,
+        ge=1,
+        le=240,
+        title="Trial timeout",
+        description="Minutes a camera tuning trial stays active before it is rolled back.",
     )
 
 
@@ -94,4 +247,14 @@ class ChatConfig(FrigateBaseModel):
         default_factory=ChatSkillsConfig,
         title="Skills",
         description="Which agent skills a run may use.",
+    )
+    artifacts: ChatArtifactsConfig = Field(
+        default_factory=ChatArtifactsConfig,
+        title="Artifacts",
+        description="Limits and retention for files produced by chat tools.",
+    )
+    camera_tuning: ChatCameraTuningConfig = Field(
+        default_factory=ChatCameraTuningConfig,
+        title="Camera tuning",
+        description="Limits for temporary camera setting trials.",
     )

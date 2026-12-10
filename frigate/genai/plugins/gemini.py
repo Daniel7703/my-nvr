@@ -466,6 +466,7 @@ class GeminiClient(GenAIClient):
         tools: list[dict[str, Any]] | None = None,
         tool_choice: str | None = "auto",
         enable_thinking: bool | None = None,
+        model: str | None = None,
     ) -> dict[str, Any]:
         """
         Send chat messages to Gemini with optional tool definitions.
@@ -615,7 +616,7 @@ class GeminiClient(GenAIClient):
                 config_params.update(self.genai_config.runtime_options)
 
             response = self.provider.models.generate_content(
-                model=self.genai_config.model,
+                model=model or self.genai_config.model,
                 contents=gemini_messages,
                 config=types.GenerateContentConfig(**config_params),
             )
@@ -724,6 +725,7 @@ class GeminiClient(GenAIClient):
         tools: list[dict[str, Any]] | None = None,
         tool_choice: str | None = "auto",
         enable_thinking: bool | None = None,
+        model: str | None = None,
     ) -> AsyncGenerator[tuple[str, Any], None]:
         """
         Stream chat with tools; yields content deltas then final message.
@@ -879,7 +881,7 @@ class GeminiClient(GenAIClient):
             usage_stats: dict[str, Any] | None = None
 
             stream = await self.provider.aio.models.generate_content_stream(
-                model=self.genai_config.model,
+                model=model or self.genai_config.model,
                 contents=gemini_messages,
                 config=types.GenerateContentConfig(**config_params),
             )

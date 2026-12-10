@@ -186,7 +186,7 @@
       });
     } catch {
       throw new PublishError(
-        "Could not reach Frigate. Check the HTTPS certificate and that this phone is on the same network.",
+        "Could not reach myVision. Check the HTTPS certificate and that this phone is on the same network.",
       );
     }
 
@@ -210,7 +210,7 @@
     }
     if (response.status === 503) {
       throw new PublishError(
-        "Pairing is unavailable because authentication is disabled on this Frigate server.",
+        "Pairing is unavailable because authentication is disabled on this myVision server.",
       );
     }
 
@@ -314,7 +314,7 @@
   async function getMedia() {
     if (!window.isSecureContext) {
       throw new PublishError(
-        "This page must be opened over HTTPS. Open Frigate with a certificate this phone trusts; HTTP fallback is not supported.",
+        "This page must be opened over HTTPS. Open myVision with a certificate this phone trusts; HTTP fallback is not supported.",
       );
     }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -620,7 +620,7 @@
       );
     } catch {
       throw new PublishError(
-        "Could not reach Frigate. Check the HTTPS certificate and that this phone can reach port 8555 over TCP and UDP.",
+        "Could not reach myVision. Check the HTTPS certificate and that this phone can reach port 8555 over TCP and UDP.",
       );
     }
 
@@ -637,7 +637,7 @@
     if (!response.ok) {
       const detail = (await response.text()).trim();
       throw new PublishError(
-        `Frigate rejected the publish request (HTTP ${response.status}).${
+        `myVision rejected the publish request (HTTP ${response.status}).${
           detail ? ` ${detail.slice(0, 200)}` : ""
         }`,
       );
@@ -645,7 +645,7 @@
 
     const answer = await response.text();
     if (!answer || !/^v=0/m.test(answer)) {
-      throw new PublishError("Frigate returned an invalid SDP answer.");
+      throw new PublishError("myVision returned an invalid SDP answer.");
     }
 
     await pc.setRemoteDescription({ type: "answer", sdp: answer });
@@ -893,7 +893,7 @@
       showPairPanel("", code);
       if (code) {
         showPairingError(
-          "Enter the camera name shown in Frigate together with this pairing code.",
+          "Enter the camera name shown in myVision together with this pairing code.",
         );
       }
     }

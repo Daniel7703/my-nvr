@@ -5,7 +5,7 @@
     },
     "safe_mode": {
         "label": "abgesicherter Modus",
-        "description": "Wenn aktiviert, startet Frigate im abgesicherten Modus mit reduzierten Features für die Fehlersuche."
+        "description": "Wenn aktiviert, startet myVision im abgesicherten Modus mit reduzierten Features für die Fehlersuche."
     },
     "audio": {
         "label": "Audioereignisse",
@@ -49,7 +49,7 @@
     },
     "environment_vars": {
         "label": "Umgebungsvariablen",
-        "description": "Schlüssel-/Wertpaare für Umgebungsvariablen des Frigate-Prozesses in Home Assistant OS. Nicht-HAOS Benutzer müssen anstatt dessen Docker Umgebungsvariablen nutzen."
+        "description": "Schlüssel-/Wertpaare für Umgebungsvariablen des myVision-Prozesses in Home Assistant OS. Nicht-HAOS Benutzer müssen anstatt dessen Docker Umgebungsvariablen nutzen."
     },
     "logger": {
         "label": "Protokollierung",
@@ -68,7 +68,7 @@
         "description": "Einstellungen für die Authentifizierung und Sitzungen, einschließlich Optionen für Cookies und Limits.",
         "enabled": {
             "label": "Authentifizierung aktivieren",
-            "description": "Aktivierung native Authentifizierung für Frigate UI."
+            "description": "Aktivierung native Authentifizierung für myVision UI."
         },
         "reset_admin_password": {
             "label": "Zurücksetzen vom Admin Passwort",
@@ -80,7 +80,7 @@
         },
         "cookie_secure": {
             "label": "Sicheres Cookie-Flag",
-            "description": "Setze für das Authentifizierungs-Cookie stets das „Secure“-Flag. Frigate setzt dieses automatisch, wenn TLS direkt von Frigate bereitgestellt wird; aktiviere es zudem, wenn ein Reverse-Proxy vor Frigate die TLS-Terminierung übernimmt. Ein Proxy, der eine Verbindung zum TLS-Port herstellt, muss Frigate den Browsern über HTTPS zur Verfügung stellen."
+            "description": "Setze für das Authentifizierungs-Cookie stets das „Secure“-Flag. myVision setzt dieses automatisch, wenn TLS direkt von myVision bereitgestellt wird; aktiviere es zudem, wenn ein Reverse-Proxy vor myVision die TLS-Terminierung übernimmt. Ein Proxy, der eine Verbindung zum TLS-Port herstellt, muss myVision den Browsern über HTTPS zur Verfügung stellen."
         },
         "session_length": {
             "label": "Sitzungssdauer",
@@ -135,7 +135,7 @@
             "description": "Modellgröße für die Transkription von Audioereignissen im Offline-Modus."
         },
         "model": {
-            "description": "Das Transkriptions-Backend: 'whisper' für die integrierten lokalen Modelle von Frigate oder der Name eines GenAI-Anbieters mit der Rolle transcribe.",
+            "description": "Das Transkriptions-Backend: 'whisper' für die integrierten lokalen Modelle von myVision oder der Name eines GenAI-Anbieters mit der Rolle transcribe.",
             "label": "Audiotranskriptionsmodell oder Name des GenAI-Anbieters"
         }
     },
@@ -193,10 +193,10 @@
     },
     "database": {
         "label": "Datenbank",
-        "description": "Einstellungen für die SQLite-Datenbank, die von Frigate zum Speichern von verfolgten Objekten und Aufzeichnungsmetadaten verwendet wird.",
+        "description": "Einstellungen für die SQLite-Datenbank, die von myVision zum Speichern von verfolgten Objekten und Aufzeichnungsmetadaten verwendet wird.",
         "path": {
             "label": "Pfad zur Datenbank",
-            "description": "Dateisystempfad, in dem die Frigate-SQLite-Datenbankdatei gespeichert wird."
+            "description": "Dateisystempfad, in dem die myVision-SQLite-Datenbankdatei gespeichert wird."
         }
     },
     "detect": {
@@ -284,7 +284,7 @@
         },
         "topic_prefix": {
             "label": "Themenpräfix",
-            "description": "MQTT-Themenpräfix für alle Frigate-Themen; muss bei Ausführung mehrerer Instanzen eindeutig sein."
+            "description": "MQTT-Themenpräfix für alle myVision-Themen; muss bei Ausführung mehrerer Instanzen eindeutig sein."
         },
         "client_id": {
             "label": "Klient ID",
@@ -465,13 +465,13 @@
     },
     "networking": {
         "label": "Vernetzung",
-        "description": "Netzwerkbezogene Einstellungen wie die Aktivierung von IPv6 für Frigate-Endpunkte.",
+        "description": "Netzwerkbezogene Einstellungen wie die Aktivierung von IPv6 für myVision-Endpunkte.",
         "ipv6": {
             "label": "IPv6-Konfiguration",
-            "description": "IPv6-spezifische Einstellungen für Frigate-Netzwerkdienste.",
+            "description": "IPv6-spezifische Einstellungen für myVision-Netzwerkdienste.",
             "enabled": {
                 "label": "IPv6 aktivieren",
-                "description": "Aktivieren Sie die IPv6-Unterstützung für Frigate-Dienste (API und Benutzeroberfläche), wo dies möglich ist."
+                "description": "Aktivieren Sie die IPv6-Unterstützung für myVision-Dienste (API und Benutzeroberfläche), wo dies möglich ist."
             }
         },
         "listen": {
@@ -479,20 +479,20 @@
             "description": "Konfiguration für interne und externe Listening-Ports. Dies ist für fortgeschrittene Benutzer gedacht. Für die meisten Anwendungsfälle wird empfohlen, den Abschnitt „Ports“ Ihrer Docker-Compose-Datei zu ändern.",
             "internal": {
                 "label": "interne port",
-                "description": "Interner Listening-Port für Frigate (Standard 5000)."
+                "description": "Interner Listening-Port für myVision (Standard 5000)."
             },
             "external": {
                 "label": "Externer Anschluss",
-                "description": "Externer Listening-Port für Frigate (Standard 8971)."
+                "description": "Externer Listening-Port für myVision (Standard 8971)."
             }
         }
     },
     "proxy": {
         "label": "Proxy",
-        "description": "Einstellungen für die Integration von Frigate hinter einem Reverse-Proxy, der authentifizierte Benutzer-Header weiterleitet.",
+        "description": "Einstellungen für die Integration von myVision hinter einem Reverse-Proxy, der authentifizierte Benutzer-Header weiterleitet.",
         "header_map": {
             "label": "Header-Zuordnung",
-            "description": "Ordnen Sie eingehende Proxy-Header den Frigate-Benutzer- und Rollenfeldern für die proxybasierte Authentifizierung zu.",
+            "description": "Ordnen Sie eingehende Proxy-Header den myVision-Benutzer- und Rollenfeldern für die proxybasierte Authentifizierung zu.",
             "user": {
                 "label": "Benutzerkopfzeile",
                 "description": "Header, der den vom Upstream-Proxy bereitgestellten authentifizierten Benutzernamen enthält."
@@ -503,7 +503,7 @@
             },
             "role_map": {
                 "label": "Rollenabbildung",
-                "description": "Ordnen Sie die Werte der Upstream-Gruppe den Frigate-Rollen zu (z. B. ordnen Sie Admin-Gruppen der Admin-Rolle zu)."
+                "description": "Ordnen Sie die Werte der Upstream-Gruppe den myVision-Rollen zu (z. B. ordnen Sie Admin-Gruppen der Admin-Rolle zu)."
             }
         },
         "logout_url": {
@@ -592,10 +592,10 @@
         },
         "version_check": {
             "label": "Versionscheck",
-            "description": "Aktivieren Sie eine Outbound-Prüfung, um festzustellen, ob eine neuere Version von Frigate verfügbar ist."
+            "description": "Aktivieren Sie eine Outbound-Prüfung, um festzustellen, ob eine neuere Version von myVision verfügbar ist."
         },
         "analytics": {
-            "description": "Sendet täglich einen anonymen Nutzungsbericht, damit die Frigate-Maintainer entscheiden können, was unterstützt werden soll. Es wird nichts gesendet, solange dies nicht aktiviert ist.",
+            "description": "Sendet täglich einen anonymen Nutzungsbericht, damit die myVision-Maintainer entscheiden können, was unterstützt werden soll. Es wird nichts gesendet, solange dies nicht aktiviert ist.",
             "label": "Anonyme Statistiken teilen"
         }
     },
@@ -722,10 +722,10 @@
     },
     "tls": {
         "label": "TLS",
-        "description": "TLS-Einstellungen für die Website von Frigate (Port 8971).",
+        "description": "TLS-Einstellungen für die Website von myVision (Port 8971).",
         "enabled": {
             "label": "Aktivieren TLS",
-            "description": "Aktivieren Sie TLS für die Web-Benutzeroberfläche und die API von Frigate auf dem konfigurierten TLS-Port."
+            "description": "Aktivieren Sie TLS für die Web-Benutzeroberfläche und die API von myVision auf dem konfigurierten TLS-Port."
         }
     },
     "ui": {
@@ -1146,7 +1146,7 @@
             },
             "calibrate_on_startup": {
                 "label": "Beim Start kalibrieren",
-                "description": "Messen Sie die Drehzahlen der PTZ-Motoren beim Start, um die Nachführgenauigkeit zu verbessern. Frigate aktualisiert die Konfiguration nach der Kalibrierung mit den Bewegungsgewichten."
+                "description": "Messen Sie die Drehzahlen der PTZ-Motoren beim Start, um die Nachführgenauigkeit zu verbessern. myVision aktualisiert die Konfiguration nach der Kalibrierung mit den Bewegungsgewichten."
             },
             "zooming": {
                 "label": "Zoom-Modus",
@@ -1197,7 +1197,7 @@
         },
         "ignore_time_mismatch": {
             "label": "Zeitabweichung ignorieren",
-            "description": "Ignoriere Zeitunterschiede zwischen Kamera und Frigate-Server bei der ONVIF-Kommunikation."
+            "description": "Ignoriere Zeitunterschiede zwischen Kamera und myVision-Server bei der ONVIF-Kommunikation."
         },
         "profile": {
             "label": "ONVIF Profile",
@@ -1521,7 +1521,7 @@
         },
         "path": {
             "label": "Pfad zum benutzerdefinierten Objekterkennungsmodell",
-            "description": "Pfad zu einer benutzerdefinierten Modelldatei (oder plus://<model_id> für Frigate+-Modelle)."
+            "description": "Pfad zu einer benutzerdefinierten Modelldatei (oder plus://<model_id> für myVision+-Modelle)."
         },
         "labelmap_path": {
             "label": "Labelmap für benutzerdefinierten Objektdetektor",

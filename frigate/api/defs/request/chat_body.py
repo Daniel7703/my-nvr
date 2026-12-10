@@ -93,3 +93,13 @@ class ChatCompletionRequest(BaseModel):
             "None uses the mode configured for the harness."
         ),
     )
+    model: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=256,
+        description=(
+            "Model to use for this request. It must be one of the models the "
+            "Generative AI provider with the chat role serves. None uses the "
+            "model configured for that role."
+        ),
+    )

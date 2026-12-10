@@ -109,7 +109,7 @@ _PROBE_OUTER_TIMEOUT_SECONDS = 15
     "/", response_class=PlainTextResponse, dependencies=[Depends(allow_public())]
 )
 def is_healthy():
-    return "Frigate is running. Alive and healthy!"
+    return "myVision is running. Alive and healthy!"
 
 
 @router.get("/config/schema.json", dependencies=[Depends(allow_public())])
@@ -462,6 +462,17 @@ def config(request: Request):
             if not is_admin:
                 genai_cfg.pop("base_url", None)
                 genai_cfg.pop("provider_options", None)
+
+    # redact the chat harness model key; harness endpoints can carry proxy auth
+    chat_harness = config.get("chat", {}).get("harness")
+    if isinstance(chat_harness, dict):
+        model_cfg = chat_harness.get("model")
+        if isinstance(model_cfg, dict):
+            redact_credential(model_cfg, "api_key")
+
+        if not is_admin:
+            for key in ("url", "mcp_url", "mcp_host", "mcp_port", "model", "runtime"):
+                chat_harness.pop(key, None)
 
     for camera_name, camera in request.app.frigate_config.cameras.items():
         camera_dict = config["cameras"][camera_name]
@@ -905,7 +916,7 @@ def config_save(save_option: str, body: Any = Body(media_type="text/plain")):
             content=(
                 {
                     "success": False,
-                    "message": "Could not write config file, be sure that Frigate has write permission on the config file.",
+                    "message": "Could not write config file, be sure that myVision has write permission on the config file.",
                 }
             ),
             status_code=400,
@@ -920,7 +931,7 @@ def config_save(save_option: str, body: Any = Body(media_type="text/plain")):
                 content=(
                     {
                         "success": True,
-                        "message": "Config successfully saved, unable to restart Frigate",
+                        "message": "Config successfully saved, unable to restart myVision",
                     }
                 ),
                 status_code=200,
@@ -1381,7 +1392,7 @@ def restart():
             content=(
                 {
                     "success": False,
-                    "message": "Unable to restart Frigate.",
+                    "message": "Unable to restart myVision.",
                 }
             ),
             status_code=500,
@@ -1654,7 +1665,7 @@ def get_audio_labels(request: Request):
 def plusModels(request: Request, filterByCurrentModelDetector: bool = False):
     if not request.app.frigate_config.plus_api.is_active():
         return JSONResponse(
-            content=({"success": False, "message": "Frigate+ is not enabled"}),
+            content=({"success": False, "message": "myVision+ is not enabled"}),
             status_code=400,
         )
 

@@ -11,8 +11,8 @@
       "copyToClipboard": "Konfiguration in Zwischenablage kopiert."
     }
   },
-  "documentTitle": "Konfigurationseditor – Frigate",
+  "documentTitle": "Konfigurationseditor – myVision",
   "confirm": "Verlassen ohne zu Speichern?",
   "safeConfigEditor": "Konfiguration Editor (abgesicherter Modus)",
-  "safeModeDescription": "Frigate ist aufgrund eines Konfigurationsvalidierungsfehlers im abgesicherten Modus."
+  "safeModeDescription": "myVision ist aufgrund eines Konfigurationsvalidierungsfehlers im abgesicherten Modus."
 }

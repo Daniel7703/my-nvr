@@ -99,9 +99,9 @@ export function FrigatePlusDialog({
         )}
       >
         <DialogHeader>
-          <DialogTitle className="sr-only">Submit to Frigate+</DialogTitle>
+          <DialogTitle className="sr-only">Submit to myVision+</DialogTitle>
           <DialogDescription className="sr-only">
-            Submit this snapshot to Frigate+
+            Submit this snapshot to myVision+
           </DialogDescription>
         </DialogHeader>
 

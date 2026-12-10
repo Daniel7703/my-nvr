@@ -481,6 +481,10 @@ test.describe("Review fast behavior triage @high @mobile", () => {
         await expect(dialog.getByText(text, { exact: true })).toBeVisible();
       }
 
+      const completedAt = dialog.getByTestId("fast-triage-completed-at");
+      await expect(completedAt).toContainText("Analysis completed");
+      await expect(completedAt).not.toHaveText(/^Analysis completed\s*$/);
+
       // Results are hints, not identity claims or confirmed events.
       await expect(dialog).not.toContainText(
         /identified person|person identified|confirmed (fall|fight|climb|fare evasion)/i,

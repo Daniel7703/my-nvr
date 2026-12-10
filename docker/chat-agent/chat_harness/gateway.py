@@ -14,7 +14,11 @@ from fastapi import FastAPI, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from chat_harness.config import GatewaySettings, load_settings
-from chat_harness.contract import CreateRunRequest, ResumeRequest
+from chat_harness.contract import (
+    CreateRunRequest,
+    ModelProbeRequest,
+    ResumeRequest,
+)
 from chat_harness.runs import AgentDriver, RunError, RunManager, RunRecord
 
 logger = logging.getLogger(__name__)
@@ -117,6 +121,23 @@ def create_app(
                 "model": resolved.describe_model(),
             }
         )
+
+    @app.post("/v1/model/probe")
+    async def probe_model(
+        request: Request, payload: ModelProbeRequest
+    ) -> JSONResponse:
+        """Validate a model without creating a run."""
+        active = getattr(request.app.state, "driver", None)
+        probe = getattr(active, "probe_model", None)
+
+        if probe is None:
+            raise RunError(
+                503,
+                "not_ready",
+                "The harness cannot probe models yet.",
+            )
+
+        return JSONResponse(await probe(payload.model, payload.runtime))
 
     @app.post(RUNS_PATH, status_code=201)
     async def create_run(request: Request, payload: CreateRunRequest) -> JSONResponse:

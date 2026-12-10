@@ -167,7 +167,7 @@ test.describe("Camera wizard local video @medium @mobile", () => {
         name: "local_demo",
         path: "/media/frigate/demo.mp4",
         restart_required: true,
-        message: "Camera created. Restart Frigate to apply all changes.",
+        message: "Camera created. Restart myVision to apply all changes.",
       },
       (body) => createBodies.push(body),
     );
@@ -247,7 +247,7 @@ test.describe("Camera wizard local video @medium @mobile", () => {
         source_type: "directory",
         file_count: 2,
         restart_required: true,
-        message: "Camera created. Restart Frigate to apply all changes.",
+        message: "Camera created. Restart myVision to apply all changes.",
       },
       (body) => createBodies.push(body),
     );
@@ -377,7 +377,7 @@ test.describe("Camera wizard local video @medium @mobile", () => {
       name: "local_demo",
       path: "/media/frigate/demo.mp4",
       restart_required: true,
-      message: "Camera created. Restart Frigate to apply all changes.",
+      message: "Camera created. Restart myVision to apply all changes.",
     });
 
     await frigateApp.page.goto("/settings?page=cameraManagement");

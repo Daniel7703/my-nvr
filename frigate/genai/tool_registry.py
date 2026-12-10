@@ -195,6 +195,171 @@ def get_tool_definitions(
         },
         {
             "type": "function",
+            "access": "read",
+            "function": {
+                "name": "get_camera_config",
+                "description": (
+                    "Read the tunable configuration of one camera. Only returns "
+                    "motion, detect, object filter, and review values that camera "
+                    "tuning is allowed to change, together with their valid ranges."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "camera": {
+                            "type": "string",
+                            "description": "Camera name to read.",
+                        },
+                        "section": {
+                            "type": "string",
+                            "enum": ["motion", "detect", "objects", "review"],
+                            "description": (
+                                "Optional section to return. Omit to return all "
+                                "tunable sections."
+                            ),
+                        },
+                    },
+                    "required": ["camera"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "access": "read",
+            "function": {
+                "name": "get_camera_health",
+                "description": (
+                    "Read recent health metrics for one camera: FPS, skipped and "
+                    "dropped frames, detection rate, connection quality, reconnects, "
+                    "stalls, detector inference time, and review counts. Uses stats "
+                    "Frigate already collects and never returns images or logs."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "camera": {
+                            "type": "string",
+                            "description": "Camera name to read.",
+                        },
+                        "window_minutes": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 1440,
+                            "description": (
+                                "How many minutes of history to include. Defaults to 15."
+                            ),
+                        },
+                    },
+                    "required": ["camera"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "access": "write",
+            "function": {
+                "name": "apply_camera_trial",
+                "description": (
+                    "Apply a temporary set of whitelisted camera tuning changes in "
+                    "memory for this run. Nothing is written to config.yml. Only one "
+                    "trial per camera may be active in a run. Requires admin."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "camera": {
+                            "type": "string",
+                            "description": "Camera name to tune.",
+                        },
+                        "changes": {
+                            "type": "object",
+                            "description": (
+                                "Map of whitelisted dotted paths to new values, for "
+                                "example motion.threshold or "
+                                "objects.filters.person.min_score. detect.width and "
+                                "detect.height must be changed together."
+                            ),
+                            "additionalProperties": True,
+                        },
+                    },
+                    "required": ["camera", "changes"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "access": "write",
+            "function": {
+                "name": "end_camera_trial",
+                "description": (
+                    "End a camera trial. discard restores the values from before the "
+                    "trial; keep leaves them applied in memory for the rest of the "
+                    "run, but config.yml is still unchanged. Requires admin."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "trial_id": {
+                            "type": "string",
+                            "description": "Trial id returned by apply_camera_trial.",
+                        },
+                        "decision": {
+                            "type": "string",
+                            "enum": ["keep", "discard"],
+                            "description": "Whether to keep or discard the trial.",
+                        },
+                    },
+                    "required": ["trial_id", "decision"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "access": "write",
+            "function": {
+                "name": "create_config_patch",
+                "description": (
+                    "Create a reviewable YAML patch for whitelisted camera tuning "
+                    "changes. The patch records the current value and the proposed "
+                    "value, but does not write config.yml. An admin must apply it "
+                    "from the chat panel. Requires admin and an active conversation."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "camera": {
+                            "type": "string",
+                            "description": "Camera name the patch targets.",
+                        },
+                        "changes": {
+                            "type": "object",
+                            "description": (
+                                "Map of whitelisted dotted paths to new values, for "
+                                "example motion.threshold or "
+                                "objects.filters.person.min_score. detect.width and "
+                                "detect.height must be changed together."
+                            ),
+                            "additionalProperties": True,
+                        },
+                        "rationale": {
+                            "type": "string",
+                            "description": "Why these changes are recommended.",
+                        },
+                        "observations": {
+                            "type": "object",
+                            "description": (
+                                "Measurements that support the patch, such as fps, "
+                                "skipped percentage, or review counts."
+                            ),
+                            "additionalProperties": True,
+                        },
+                    },
+                    "required": ["camera", "changes", "rationale"],
+                },
+            },
+        },
+        {
+            "type": "function",
             "access": "write",
             "function": {
                 "name": "set_camera_state",
@@ -214,7 +379,7 @@ def get_tool_definitions(
                             "type": "string",
                             "enum": [
                                 "detect",
-                                "record",
+                                "recordings",
                                 "snapshots",
                                 "audio",
                                 "motion",
@@ -409,8 +574,9 @@ def get_tool_definitions(
                 "description": (
                     "Export a camera's recording for a time range to a "
                     "downloadable file, optionally attached to an existing export "
-                    "case. Only call this when the user explicitly asks to export "
-                    "or save a clip."
+                    "case. The finished file is attached to the chat answer as a "
+                    "clickable card. Only call this when the user explicitly asks "
+                    "to export or save a clip."
                 ),
                 "parameters": {
                     "type": "object",
@@ -449,6 +615,206 @@ def get_tool_definitions(
                         },
                     },
                     "required": ["camera", "start_time", "end_time"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "access": "write",
+            "function": {
+                "name": "create_report",
+                "description": (
+                    "Create a downloadable report file from structured content. "
+                    "Use for Word, Excel, PDF, Markdown, YAML, or JSON reports the "
+                    "user explicitly asks to generate or save. The report is "
+                    "stored as a chat artifact with a preview and a link. Only "
+                    "call this when the user asks for a document, report, "
+                    "spreadsheet, or data file."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "format": {
+                            "type": "string",
+                            "enum": [
+                                "docx",
+                                "xlsx",
+                                "pdf",
+                                "markdown",
+                                "yaml",
+                                "json",
+                            ],
+                            "description": "Output file format.",
+                        },
+                        "title": {
+                            "type": "string",
+                            "description": "Report title shown in the document and artifact link.",
+                        },
+                        "sections": {
+                            "type": "array",
+                            "description": (
+                                "Report content in display order. Each section has "
+                                "a type: heading, paragraph, bullets, table, or code."
+                            ),
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "type": {
+                                        "type": "string",
+                                        "enum": [
+                                            "heading",
+                                            "paragraph",
+                                            "bullets",
+                                            "table",
+                                            "code",
+                                        ],
+                                        "description": "Section type.",
+                                    },
+                                    "text": {
+                                        "type": "string",
+                                        "description": (
+                                            "Text for heading, paragraph, or code sections."
+                                        ),
+                                    },
+                                    "level": {
+                                        "type": "integer",
+                                        "enum": [1, 2, 3],
+                                        "description": "Heading level, defaults to 1.",
+                                    },
+                                    "items": {
+                                        "type": "array",
+                                        "items": {"type": "string"},
+                                        "description": "Bullet items for bullets sections.",
+                                    },
+                                    "columns": {
+                                        "type": "array",
+                                        "items": {"type": "string"},
+                                        "description": "Column headers for table sections.",
+                                    },
+                                    "rows": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "array",
+                                            "items": {"type": "string"},
+                                        },
+                                        "description": (
+                                            "Table rows; each row matches the columns order."
+                                        ),
+                                    },
+                                    "language": {
+                                        "type": "string",
+                                        "description": (
+                                            "Optional language label for code sections."
+                                        ),
+                                    },
+                                },
+                                "required": ["type"],
+                            },
+                        },
+                        "file_name": {
+                            "type": "string",
+                            "description": (
+                                "Optional file name without extension. Defaults to a "
+                                "name derived from the title."
+                            ),
+                        },
+                    },
+                    "required": ["format", "title", "sections"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "access": "write",
+            "function": {
+                "name": "create_skill",
+                "description": (
+                    "Create a reusable skill for future chats. A skill is a "
+                    "short name, a description of when to use it, and a body "
+                    "of instructions. Only use this when the user asks to "
+                    "save a workflow, checklist, or way of working as a "
+                    "skill. Requires an administrator."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "name": {
+                            "type": "string",
+                            "description": (
+                                "Skill name: letters, numbers, hyphens and "
+                                "underscores only, at most 64 characters."
+                            ),
+                        },
+                        "description": {
+                            "type": "string",
+                            "description": (
+                                "When the skill applies, at most 500 characters."
+                            ),
+                        },
+                        "body": {
+                            "type": "string",
+                            "description": (
+                                "Instructions the agent reads when the skill applies."
+                            ),
+                        },
+                    },
+                    "required": ["name", "description", "body"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "access": "write",
+            "function": {
+                "name": "update_skill",
+                "description": (
+                    "Change the description or body of a user-created skill. "
+                    "Builtin skills cannot be changed. Requires an "
+                    "administrator."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "name": {
+                            "type": "string",
+                            "description": "Name of the user-created skill.",
+                        },
+                        "description": {
+                            "type": "string",
+                            "description": (
+                                "Replacement description. Omit to keep the "
+                                "current description."
+                            ),
+                        },
+                        "body": {
+                            "type": "string",
+                            "description": (
+                                "Replacement body. Omit to keep the current body."
+                            ),
+                        },
+                    },
+                    "required": ["name"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "access": "write",
+            "function": {
+                "name": "delete_skill",
+                "description": (
+                    "Delete a user-created skill. Builtin skills cannot be "
+                    "deleted. Requires an administrator."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "name": {
+                            "type": "string",
+                            "description": "Name of the user-created skill.",
+                        },
+                    },
+                    "required": ["name"],
                 },
             },
         },

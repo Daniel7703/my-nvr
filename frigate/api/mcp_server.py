@@ -94,7 +94,7 @@ def validate_mcp_port(port: int, *, internal_port: int) -> int:
 
     if port == internal_port:
         raise ValueError(
-            "The MCP endpoint must not listen on Frigate's internal port "
+            "The MCP endpoint must not listen on myVision's internal port "
             f"({internal_port})"
         )
 
@@ -229,6 +229,40 @@ def clear_extra_user_messages(run_id: str) -> None:
     _PENDING_USER_MESSAGES.pop(run_id, None)
 
 
+_PENDING_ARTIFACTS: dict[str, list[dict[str, Any]]] = {}
+
+
+def enqueue_artifact(run_id: str, artifact: dict[str, Any]) -> None:
+    """Queue an artifact announcement for a run.
+
+    Args:
+        run_id: The run the artifact belongs to.
+        artifact: The artifact summary in chunk payload shape.
+    """
+    _PENDING_ARTIFACTS.setdefault(run_id, []).append(artifact)
+
+
+def take_artifacts(run_id: str) -> list[dict[str, Any]]:
+    """Return the queued artifact announcements of a run and clear the queue.
+
+    Args:
+        run_id: The run to drain.
+
+    Returns:
+        The queued artifact summaries in the order the tools produced them.
+    """
+    return _PENDING_ARTIFACTS.pop(run_id, [])
+
+
+def clear_artifacts(run_id: str) -> None:
+    """Drop the queued artifact announcements of a run.
+
+    Args:
+        run_id: The run to forget, for example once it has ended.
+    """
+    _PENDING_ARTIFACTS.pop(run_id, None)
+
+
 def bearer_token(headers: Any) -> str | None:
     """Return the bearer token of a request, or None when there is none.
 
@@ -326,25 +360,31 @@ def tool_result(result: Any) -> dict[str, Any]:
 
 def _synthetic_request(frigate_app: Any, claims: AgentRunClaims) -> StarletteRequest:
     """Build the request the chat tools run against for this run token."""
-    return StarletteRequest(
-        {
-            "type": "http",
-            "http_version": "1.1",
-            "method": "POST",
-            "scheme": "http",
-            "path": MCP_PATH,
-            "raw_path": MCP_PATH.encode(),
-            "query_string": b"",
-            "root_path": "",
-            "headers": [
-                (b"remote-user", claims.user.encode()),
-                (b"remote-role", claims.role.encode()),
-            ],
-            "app": frigate_app,
-            "client": None,
-            "server": None,
+    scope: dict[str, Any] = {
+        "type": "http",
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": MCP_PATH,
+        "raw_path": MCP_PATH.encode(),
+        "query_string": b"",
+        "root_path": "",
+        "headers": [
+            (b"remote-user", claims.user.encode()),
+            (b"remote-role", claims.role.encode()),
+        ],
+        "app": frigate_app,
+        "client": None,
+        "server": None,
+    }
+
+    if claims.conversation_id or claims.run_id:
+        scope["state"] = {
+            "conversation_id": claims.conversation_id,
+            "run_id": claims.run_id,
         }
-    )
+
+    return StarletteRequest(scope)
 
 
 def _rpc_error(request_id: Any, code: int, message: str) -> JSONResponse:
@@ -468,6 +508,12 @@ def create_mcp_app(
         result, image_message = split_tool_image(result)
         if image_message is not None:
             enqueue_extra_user_message(claims.run_id, image_message)
+
+        from frigate.genai.artifacts import artifact_payload_from_result
+
+        artifact = artifact_payload_from_result(result)
+        if artifact is not None:
+            enqueue_artifact(claims.run_id, artifact)
 
         return tool_result(result)
 

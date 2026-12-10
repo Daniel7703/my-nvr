@@ -1,13 +1,13 @@
 {
   "documentTitle": {
-    "cameras": "Στατιστικά Καμερών - Frigate",
-    "storage": "Στατιστικά αποθήκευσης - Frigate",
-    "general": "Γενικά στατιστικά - Frigate",
-    "enrichments": "Στατιστικά Εμπλουτισμού - Frigate",
+    "cameras": "Στατιστικά Καμερών - myVision",
+    "storage": "Στατιστικά αποθήκευσης - myVision",
+    "general": "Γενικά στατιστικά - myVision",
+    "enrichments": "Στατιστικά Εμπλουτισμού - myVision",
     "logs": {
-      "frigate": "Frigate αρχέιο καταγραφών - Frigate",
-      "go2rtc": "Αρχείο καταγραφής Go2RTC - Frigate",
-      "nginx": "Αρχείο καταγραφών Nginx - Frigate"
+      "frigate": "myVision αρχέιο καταγραφών - myVision",
+      "go2rtc": "Αρχείο καταγραφής Go2RTC - myVision",
+      "nginx": "Αρχείο καταγραφών Nginx - myVision"
     }
   },
   "title": "Σύστημα",

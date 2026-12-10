@@ -1,14 +1,14 @@
 {
   "documentTitle": {
-    "cameras": "Статистика камер - Frigate",
-    "storage": "Статистика хранилища - Frigate",
-    "general": "Общая статистика - Frigate",
-    "enrichments": "Статистика обогащений - Frigate",
+    "cameras": "Статистика камер - myVision",
+    "storage": "Статистика хранилища - myVision",
+    "general": "Общая статистика - myVision",
+    "enrichments": "Статистика обогащений - myVision",
     "logs": {
-      "frigate": "Логи Frigate - Frigate",
-      "go2rtc": "Логи Go2RTC - Frigate",
-      "nginx": "Логи Nginx - Frigate",
-      "websocket": "Логи сообщений - Frigate"
+      "frigate": "Логи myVision - myVision",
+      "go2rtc": "Логи Go2RTC - myVision",
+      "nginx": "Логи Nginx - myVision",
+      "websocket": "Логи сообщений - myVision"
     }
   },
   "title": "Система",
@@ -127,7 +127,7 @@
     "overview": "Обзор",
     "recordings": {
       "title": "Записи",
-      "tips": "Это значение показывает, сколько места в хранилище занимают записи из базы данных Frigate. Frigate не учитывает другие файлы на диске.",
+      "tips": "Это значение показывает, сколько места в хранилище занимают записи из базы данных myVision. myVision не учитывает другие файлы на диске.",
       "earliestRecording": "Первая запись:"
     },
     "cameraStorage": {
@@ -139,7 +139,7 @@
       "bandwidth": "Пропускная способность",
       "unused": {
         "title": "Не используется",
-        "tips": "Это значение может неточно отражать свободное место, доступное Frigate, если на вашем диске есть другие файлы помимо записей Frigate. Frigate не отслеживает использование хранилища за пределами своих записей."
+        "tips": "Это значение может неточно отражать свободное место, доступное myVision, если на вашем диске есть другие файлы помимо записей myVision. myVision не отслеживает использование хранилища за пределами своих записей."
       }
     },
     "shm": {

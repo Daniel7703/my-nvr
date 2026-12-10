@@ -43,3 +43,7 @@ class ReviewMetadata(BaseModel):
         description="Other concerns highlighted by the user that are observed.",
     )
     time: str | None = Field(default=None, description="Time of activity.")
+    generated_at: float | None = Field(
+        default=None,
+        description="Unix timestamp when the review description was generated.",
+    )

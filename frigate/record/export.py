@@ -1095,6 +1095,23 @@ class RecordingExporter(threading.Thread):
 
         return meta_path
 
+    def _thumbnail_ffmpeg(self) -> str:
+        """Return an ffmpeg binary that can encode a webp thumbnail.
+
+        The bundled build is preferred because it always has libwebp, but the
+        dev and source installs resolve ffmpeg from the camera configuration
+        instead of the image layout.
+        """
+        bundled = "/usr/lib/ffmpeg/8.0/bin/ffmpeg"
+        if os.path.isfile(bundled):
+            return bundled
+
+        configured = self.config.ffmpeg.ffmpeg_path
+        if configured and os.path.isfile(configured):
+            return configured
+
+        return shutil.which("ffmpeg") or "ffmpeg"
+
     def save_thumbnail(self, id: str) -> str:
         thumb_path = os.path.join(CLIPS_DIR, f"export/{id}.webp")
 
@@ -1140,7 +1157,7 @@ class RecordingExporter(threading.Thread):
                 0.0, float(self.start_time) - float(cast(Any, preview.start_time))
             )
             ffmpeg_cmd = [
-                "/usr/lib/ffmpeg/8.0/bin/ffmpeg",  # hardcode path for exports thumbnail due to missing libwebp support
+                self._thumbnail_ffmpeg(),
                 "-hide_banner",
                 "-loglevel",
                 "warning",
@@ -1155,10 +1172,16 @@ class RecordingExporter(threading.Thread):
                 thumb_path,
             ]
 
-            process = sp.run(
-                ffmpeg_cmd,
-                capture_output=True,
-            )
+            try:
+                process = sp.run(
+                    ffmpeg_cmd,
+                    capture_output=True,
+                )
+            except OSError:
+                logger.exception(
+                    "Failed to render the thumbnail for export %s", self.export_id
+                )
+                return ""
 
             if process.returncode != 0:
                 logger.error(process.stderr)

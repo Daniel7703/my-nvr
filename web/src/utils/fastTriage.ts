@@ -23,6 +23,7 @@ export type NormalizedFastTriageResult = {
   risk_level: number;
   reason?: string | null;
   frames: number;
+  generated_at?: number;
 };
 
 const STATUSES: FastTriageStatus[] = [
@@ -190,6 +191,11 @@ export function normalizeFastTriageResult(
 
   const score = normalizeScore(result.score, behaviors);
   const risk_level = normalizeRiskLevel(result.risk_level, behaviors);
+  const generated_at =
+    typeof result.generated_at === "number" &&
+    Number.isFinite(result.generated_at)
+      ? result.generated_at
+      : undefined;
 
   return {
     status,
@@ -203,5 +209,6 @@ export function normalizeFastTriageResult(
     risk_level,
     reason,
     frames: Number.isFinite(result.frames) ? result.frames : 0,
+    generated_at,
   };
 }

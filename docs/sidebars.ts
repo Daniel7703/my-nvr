@@ -91,6 +91,7 @@ const sidebars: SidebarsConfig = {
           "configuration/live",
           "configuration/restream",
           "configuration/local_video",
+          "configuration/local_camera",
           "configuration/phone_camera",
           "configuration/xiaomi_camera",
           "configuration/autotracking",

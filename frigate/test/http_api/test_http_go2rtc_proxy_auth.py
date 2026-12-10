@@ -10,6 +10,8 @@ from fastapi.testclient import TestClient
 from joserfc.jwk import OctKey
 
 from frigate.api.auth import create_encoded_jwt
+from frigate.local_camera.state import LocalCameraState, LocalCameraStateStore
+from frigate.local_camera.tokens import create_publish_token
 from frigate.models import Event, Recordings, ReviewSegment, User
 from frigate.phone_camera.state import PhoneCameraState, PhoneCameraStateStore
 from frigate.phone_camera.tokens import create_device_token
@@ -53,12 +55,23 @@ class TestGo2rtcProxyAuth(BaseTestHttp):
         self.state_store.put("front_door", PhoneCameraState())
         self.app.state.phone_camera_state_store = self.state_store
 
+        local_state_path = os.path.join(state_dir.name, "local_state.json")
+        self.local_state_store = LocalCameraStateStore(local_state_path)
+        self.local_state_store.put("front_door", LocalCameraState(kind="browser"))
+        self.app.state.local_camera_state_store = self.local_state_store
+
         get_patch = patch(
             "frigate.api.auth.requests.get",
             side_effect=requests.ConnectionError("go2rtc unavailable"),
         )
         get_patch.start()
         self.addCleanup(get_patch.stop)
+
+        publisher_patch = patch(
+            "frigate.api.auth._local_camera_has_publisher", return_value=False
+        )
+        publisher_patch.start()
+        self.addCleanup(publisher_patch.stop)
 
     def _auth(self, role: str, original_url: str):
         token = create_encoded_jwt(
@@ -89,6 +102,24 @@ class TestGo2rtcProxyAuth(BaseTestHttp):
             camera,
             version,
         )
+
+    def _local_auth(
+        self,
+        token: str,
+        original_url: str,
+        header: str = "x-local-camera-token",
+    ):
+        with TestClient(self.app) as client:
+            return client.get(
+                "/auth",
+                headers={
+                    header: token,
+                    "x-original-url": original_url,
+                },
+            )
+
+    def _local_token(self, camera: str = "front_door", version: int = 1):
+        return create_publish_token(self.app.jwt_token, camera, version)
 
     def test_viewer_ad_hoc_mse_source_denied(self):
         resp = self._auth("viewer", f"/live/mse/api/ws?src={_AD_HOC_SRC}")
@@ -256,3 +287,112 @@ class TestGo2rtcProxyAuth(BaseTestHttp):
         )
         resp = self._phone_auth(token, "/api/go2rtc/webrtc?dst=front_door")
         assert resp.status_code == 401
+
+    def test_local_token_publishes_to_its_camera(self):
+        before = self.local_state_store.get("front_door").last_publish_at
+        resp = self._local_auth(
+            self._local_token(),
+            "/api/go2rtc/webrtc?dst=front_door",
+        )
+
+        assert resp.status_code == 202
+        assert resp.headers["remote-user"] == "local_camera"
+        assert "remote-role" not in resp.headers
+        assert self.local_state_store.get("front_door").last_publish_at > before
+
+    def test_local_token_publishes_through_the_phone_header(self):
+        resp = self._local_auth(
+            self._local_token(),
+            "/api/go2rtc/webrtc?dst=front_door",
+            header="x-phone-camera-token",
+        )
+
+        assert resp.status_code == 202
+        assert resp.headers["remote-user"] == "local_camera"
+
+    def test_local_header_rejects_a_phone_token(self):
+        resp = self._local_auth(
+            self._phone_token(),
+            "/api/go2rtc/webrtc?dst=front_door",
+        )
+
+        assert resp.status_code == 401
+
+    def test_local_token_rejects_wrong_camera_and_version(self):
+        self.local_state_store.put("other_camera", LocalCameraState(kind="browser"))
+
+        assert (
+            self._local_auth(
+                self._local_token(camera="other_camera"),
+                "/api/go2rtc/webrtc?dst=front_door",
+            ).status_code
+            == 401
+        )
+
+        self.local_state_store.increment_version("front_door")
+
+        assert (
+            self._local_auth(
+                self._local_token(version=1),
+                "/api/go2rtc/webrtc?dst=front_door",
+            ).status_code
+            == 401
+        )
+
+    def test_local_browser_publish_rejects_an_active_publisher(self):
+        before = self.local_state_store.get("front_door").last_publish_at
+
+        with patch("frigate.api.auth._local_camera_has_publisher", return_value=True):
+            resp = self._local_auth(
+                self._local_token(),
+                "/api/go2rtc/webrtc?dst=front_door",
+            )
+
+        assert resp.status_code == 403
+        assert "already publishing" in resp.text
+        assert self.local_state_store.get("front_door").last_publish_at == before
+
+    def test_local_browser_publish_fails_closed_when_go2rtc_is_unavailable(self):
+        with patch("frigate.api.auth._local_camera_has_publisher", return_value=None):
+            resp = self._local_auth(
+                self._local_token(),
+                "/api/go2rtc/webrtc?dst=front_door",
+            )
+
+        assert resp.status_code == 503
+
+    def test_local_device_publish_skips_the_publisher_check(self):
+        self.local_state_store.put(
+            "front_door", LocalCameraState(kind="device", device="/dev/video0")
+        )
+        token = create_publish_token(self.app.jwt_token, "front_door", 1, kind="device")
+
+        with patch(
+            "frigate.api.auth._local_camera_has_publisher",
+            side_effect=AssertionError("device cameras must not be checked"),
+        ):
+            resp = self._local_auth(token, "/api/go2rtc/webrtc?dst=front_door")
+
+        assert resp.status_code == 202
+
+    def test_local_token_rejects_a_kind_mismatch(self):
+        self.local_state_store.put(
+            "front_door", LocalCameraState(kind="device", device="/dev/video0")
+        )
+
+        resp = self._local_auth(
+            self._local_token(),
+            "/api/go2rtc/webrtc?dst=front_door",
+        )
+
+        assert resp.status_code == 401
+
+    def test_local_token_rejects_other_paths(self):
+        token = self._local_token()
+        for url in (
+            "/api/go2rtc/webrtc",
+            "/live/mse/api/ws?dst=front_door",
+            "/api/go2rtc/webrtc?src=front_door",
+        ):
+            resp = self._local_auth(token, url)
+            assert resp.status_code == 401, url

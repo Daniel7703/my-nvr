@@ -24,6 +24,7 @@ import PlatformAwareDialog from "../overlay/dialog/PlatformAwareDialog";
 import { useTranslation } from "react-i18next";
 import { getTranslatedLabel } from "@/utils/i18n";
 import { useAllowedCameras } from "@/hooks/use-allowed-cameras";
+import { getReviewCameras } from "@/utils/cameraUtil";
 import { cn } from "@/lib/utils";
 
 type ReviewFilters = "cameras" | "reviewed" | "date" | "general" | "motionOnly";
@@ -136,18 +137,36 @@ export default function ReviewFilterGroup({
 
   const filterValues = useMemo(
     () => ({
-      cameras: allowedCameras
-        .filter((cam) => config?.cameras[cam]?.ui?.review !== false)
-        .sort(
-          (a, b) =>
-            (config?.cameras[a]?.ui?.order ?? 0) -
-            (config?.cameras[b]?.ui?.order ?? 0),
-        ),
+      cameras: getReviewCameras(config, allowedCameras),
       labels: Object.values(allLabels || {}),
       zones: Object.values(allZones || {}),
     }),
     [config, allLabels, allZones, allowedCameras],
   );
+
+  useEffect(() => {
+    if (!config?.cameras || !filter?.cameras) {
+      return;
+    }
+
+    if (filter.cameras.length === 0) {
+      onUpdateFilter({ ...filter, cameras: undefined });
+      return;
+    }
+
+    const validCameras = filter.cameras.filter((camera) =>
+      filterValues.cameras.includes(camera),
+    );
+
+    if (validCameras.length === filter.cameras.length) {
+      return;
+    }
+
+    onUpdateFilter({
+      ...filter,
+      cameras: validCameras.length > 0 ? validCameras : undefined,
+    });
+  }, [config?.cameras, filter, filterValues.cameras, onUpdateFilter]);
 
   const groups = useMemo(() => {
     if (!config) {

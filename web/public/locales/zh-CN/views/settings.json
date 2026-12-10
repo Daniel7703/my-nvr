@@ -1,21 +1,21 @@
 {
   "documentTitle": {
-    "default": "设置 - Frigate",
-    "authentication": "身份验证设置 - Frigate",
-    "masksAndZones": "遮罩和区域编辑器 - Frigate",
-    "motionTuner": "画面变动调整 - Frigate",
-    "object": "调试 - Frigate",
-    "general": "界面设置 - Frigate",
-    "frigatePlus": "Frigate+ 设置 - Frigate",
-    "notifications": "通知设置 - Frigate",
-    "enrichments": "增强功能设置 - Frigate",
-    "cameraManagement": "管理摄像头 - Frigate",
-    "cameraReview": "摄像头核查设置 - Frigate",
-    "globalConfig": "全局配置 - Frigate",
-    "cameraConfig": "摄像头配置 - Frigate",
-    "maintenance": "维护 - Frigate",
-    "profiles": "配置模板 - Frigate",
-    "detectorsAndModel": "检测器和模型 - Frigate"
+    "default": "设置 - myVision",
+    "authentication": "身份验证设置 - myVision",
+    "masksAndZones": "遮罩和区域编辑器 - myVision",
+    "motionTuner": "画面变动调整 - myVision",
+    "object": "调试 - myVision",
+    "general": "界面设置 - myVision",
+    "frigatePlus": "myVision+ 设置 - myVision",
+    "notifications": "通知设置 - myVision",
+    "enrichments": "增强功能设置 - myVision",
+    "cameraManagement": "管理摄像头 - myVision",
+    "cameraReview": "摄像头核查设置 - myVision",
+    "globalConfig": "全局配置 - myVision",
+    "cameraConfig": "摄像头配置 - myVision",
+    "maintenance": "维护 - myVision",
+    "profiles": "配置模板 - myVision",
+    "detectorsAndModel": "检测器和模型 - myVision"
   },
   "menu": {
     "ui": "界面设置",
@@ -25,7 +25,7 @@
     "debug": "调试",
     "users": "用户",
     "notifications": "通知",
-    "frigateplus": "Frigate+",
+    "frigateplus": "myVision+",
     "enrichments": "增强功能",
     "triggers": "触发器",
     "roles": "权限组",
@@ -59,6 +59,7 @@
     "systemMqtt": "MQTT",
     "integrationSemanticSearch": "语义搜索",
     "integrationGenerativeAi": "生成式 AI",
+    "integrationChatAgent": "助手智能体",
     "integrationFaceRecognition": "人脸识别",
     "integrationLpr": "车牌识别",
     "integrationObjectClassification": "目标分类",
@@ -168,8 +169,8 @@
         "exportUiSettingsFailed": "导出设置失败",
         "importNothingToApply": "导入设置失败：文件中没有可应用的设置",
         "importInvalidJson": "导入设置失败：文件不是有效的 JSON",
-        "importWrongType": "导入设置失败：文件不是 Frigate 导出的设置",
-        "importUnsupportedVersion": "导入设置失败：此文件需要更新版本的 Frigate",
+        "importWrongType": "导入设置失败：文件不是 myVision 导出的设置",
+        "importUnsupportedVersion": "导入设置失败：此文件需要更新版本的 myVision",
         "importInvalidSchema": "导入设置失败：文件格式不正确",
         "importUiSettingsFailed": "导入设置失败"
       }
@@ -184,8 +185,8 @@
       },
       "importDialog": {
         "title": "导入设置",
-        "desc": "选择要从此文件应用的内容。导入完成后，Frigate 会重新加载。",
-        "exportedFrom": "由 Frigate 配置版本 {{version}} 于 {{date}} 导出",
+        "desc": "选择要从此文件应用的内容。导入完成后，myVision 会重新加载。",
+        "exportedFrom": "由 myVision 配置版本 {{version}} 于 {{date}} 导出",
         "layouts_other": "摄像头组布局（{{count}} 个组）",
         "layoutsPhone": "手机上不会导入摄像头组布局，手机始终使用标准网格。",
         "layoutsModeOn": "这些布局按摄像头画面比例设置卡片尺寸，因此导入后也会开启“使用原始画面比例”。",
@@ -283,7 +284,7 @@
     },
     "zones": {
       "label": "区域",
-      "documentTitle": "编辑区域 - Frigate",
+      "documentTitle": "编辑区域 - myVision",
       "desc": {
         "title": "该功能允许你定义特定区域，以便你可以确定特定目标或物体是否在该区域内。",
         "documentation": "文档"
@@ -338,7 +339,7 @@
     },
     "motionMasks": {
       "label": "画面变动遮罩",
-      "documentTitle": "编辑画面变动遮罩 - Frigate",
+      "documentTitle": "编辑画面变动遮罩 - myVision",
       "desc": {
         "title": "画面变动遮罩用于防止触发不必要的画面变动检测。过度的设置遮罩将使目标更加难以被追踪。",
         "documentation": "文档"
@@ -369,7 +370,7 @@
     },
     "objectMasks": {
       "label": "目标遮罩",
-      "documentTitle": "编辑目标遮罩 - Frigate",
+      "documentTitle": "编辑目标遮罩 - myVision",
       "desc": {
         "title": "目标过滤器用于防止特定位置出现对某个目标/物体的误报。",
         "documentation": "文档"
@@ -413,7 +414,7 @@
   "motionDetectionTuner": {
     "title": "画面变动检测调整",
     "desc": {
-      "title": "Frigate 将首先使用画面变动检测来确认每一帧画面中是否有变动的区域，然后再对该区域使用目标检测。",
+      "title": "myVision 将首先使用画面变动检测来确认每一帧画面中是否有变动的区域，然后再对该区域使用目标检测。",
       "documentation": "阅读有关画面变动检测的文档"
     },
     "Threshold": {
@@ -435,7 +436,7 @@
   },
   "debug": {
     "title": "调试",
-    "detectorDesc": "Frigate 将使用检测器（{{detectors}}）来检测摄像头视频流中的目标或物体。",
+    "detectorDesc": "myVision 将使用检测器（{{detectors}}）来检测摄像头视频流中的目标或物体。",
     "desc": "调试界面将实时显示被追踪的目标以及统计信息，目标列表将显示检测到的目标和延迟显示的概览。",
     "debugging": "调试选项",
     "objectList": "目标列表",
@@ -500,7 +501,7 @@
     "title": "用户",
     "management": {
       "title": "用户管理",
-      "desc": "管理此 Frigate 实例的用户账户。",
+      "desc": "管理此 myVision 实例的用户账户。",
       "authDisabled": "内置身份验证已关闭。这些账户只在开启身份验证后用于登录。"
     },
     "addUser": "添加用户",
@@ -567,7 +568,7 @@
       },
       "createUser": {
         "title": "创建新用户",
-        "desc": "创建一个新用户账户，并指定一个权限组以控制访问 Frigate 页面的权限。",
+        "desc": "创建一个新用户账户，并指定一个权限组以控制访问 myVision 页面的权限。",
         "usernameOnlyInclude": "用户名只能包含字母、数字和 _",
         "confirmPassword": "请确认你的密码",
         "usernameOnlyDots": "用户名不能只由句点组成"
@@ -608,15 +609,15 @@
     "title": "通知",
     "notificationSettings": {
       "title": "通知设置",
-      "desc": "Frigate 在浏览器中运行或作为 PWA 安装时，可以原生向你的设备发送推送通知。"
+      "desc": "myVision 在浏览器中运行或作为 PWA 安装时，可以原生向你的设备发送推送通知。"
     },
     "globalSettings": {
       "title": "全局设置",
       "desc": "临时暂停所有已注册设备上特定摄像头的通知。"
     },
     "notificationUnavailable": {
-      "desc": "网页推送通知需要安全连接（<code>https://…</code>）。这是浏览器的限制。请通过安全方式访问 Frigate 以使用通知功能。",
-      "descPwa": "在 iOS 设备上，只有将 Frigate 安装到主屏幕后，才能使用网页推送通知。请打开<strong>分享</strong>菜单，选择<strong>添加到主屏幕</strong>，然后从新生成的图标打开 Frigate，即可注册此设备以接收通知。"
+      "desc": "网页推送通知需要安全连接（<code>https://…</code>）。这是浏览器的限制。请通过安全方式访问 myVision 以使用通知功能。",
+      "descPwa": "在 iOS 设备上，只有将 myVision 安装到主屏幕后，才能使用网页推送通知。请打开<strong>分享</strong>菜单，选择<strong>添加到主屏幕</strong>，然后从新生成的图标打开 myVision，即可注册此设备以接收通知。"
     },
     "email": {
       "title": "电子邮箱",
@@ -648,7 +649,7 @@
     "cancelSuspension": "取消暂停",
     "toast": {
       "success": {
-        "registered": "已成功注册通知。需要重启 Frigate 才能发送任何通知（包括测试通知）。",
+        "registered": "已成功注册通知。需要重启 myVision 才能发送任何通知（包括测试通知）。",
         "settingSaved": "通知设置已保存。"
       },
       "error": {
@@ -665,22 +666,22 @@
     }
   },
   "frigatePlus": {
-    "title": "Frigate+ 设置",
+    "title": "myVision+ 设置",
     "apiKey": {
-      "title": "Frigate+ API 密钥",
-      "desc": "Frigate+ API 密钥用于连接 Frigate+ 服务。",
-      "plusLink": "了解更多关于 Frigate+",
-      "formatValid": "已检测到 Frigate+ API 密钥，且格式符合要求",
-      "formatInvalid": "未检测到 Frigate+ API 密钥，或格式不符合要求",
-      "validate": "向 Frigate+ 验证",
+      "title": "myVision+ API 密钥",
+      "desc": "myVision+ API 密钥用于连接 myVision+ 服务。",
+      "plusLink": "了解更多关于 myVision+",
+      "formatValid": "已检测到 myVision+ API 密钥，且格式符合要求",
+      "formatInvalid": "未检测到 myVision+ API 密钥，或格式不符合要求",
+      "validate": "向 myVision+ 验证",
       "validating": "验证中…",
-      "serverValid": "Frigate+ 已接受此 API 密钥",
-      "serverInvalid": "Frigate+ 拒绝了这个 API 密钥",
-      "serverUnreachable": "无法连接 Frigate+ 来验证此 API 密钥"
+      "serverValid": "myVision+ 已接受此 API 密钥",
+      "serverInvalid": "myVision+ 拒绝了这个 API 密钥",
+      "serverUnreachable": "无法连接 myVision+ 来验证此 API 密钥"
     },
     "snapshotConfig": {
       "title": "快照配置",
-      "desc": "提交到 Frigate+ 需要同时在配置中开启快照功能。",
+      "desc": "提交到 myVision+ 需要同时在配置中开启快照功能。",
       "cleanCopyWarning": "部分摄像头未开启快照功能",
       "table": {
         "camera": "摄像头",
@@ -696,14 +697,14 @@
       "cameras": "摄像头",
       "loading": "正在加载模型信息…",
       "error": "加载模型信息失败",
-      "availableModels": "可用 Frigate+ 模型",
+      "availableModels": "可用 myVision+ 模型",
       "loadingAvailableModels": "正在加载可用模型…",
-      "modelSelect": "你可以在Frigate+上选择可用的模型。请注意，只能选择与当前检测器配置兼容的模型。",
+      "modelSelect": "你可以在myVision+上选择可用的模型。请注意，只能选择与当前检测器配置兼容的模型。",
       "plusModelType": {
         "baseModel": "基础模型",
         "userModel": "定向调优"
       },
-      "noModelLoaded": "当前未加载任何Frigate+模型。",
+      "noModelLoaded": "当前未加载任何myVision+模型。",
       "selectModel": "选择一个模型",
       "noModelsAvailable": "无可用模型",
       "filter": {
@@ -714,12 +715,12 @@
       "showIncompatible": "显示不兼容的模型"
     },
     "toast": {
-      "success": "Frigate+ 设置已保存。请重启 Frigate 以应用更改。",
+      "success": "myVision+ 设置已保存。请重启 myVision 以应用更改。",
       "error": "配置更改保存失败：{{errorMessage}}"
     },
-    "restart_required": "需要重启（Frigate+模型已修改）",
-    "unsavedChanges": "未保存Frigate+变更设置",
-    "description": "Frigate+ 是一项订阅服务，可为你的 Frigate 实例提供额外的功能和能力，包括使用基于你自己的数据训练的自定义目标检测模型。你可以在此管理 Frigate+ 的模型设置。",
+    "restart_required": "需要重启（myVision+模型已修改）",
+    "unsavedChanges": "未保存myVision+变更设置",
+    "description": "myVision+ 是一项订阅服务，可为你的 myVision 实例提供额外的功能和能力，包括使用基于你自己的数据训练的自定义目标检测模型。你可以在此管理 myVision+ 的模型设置。",
     "cardTitles": {
       "api": "API",
       "currentModel": "当前模型",
@@ -758,14 +759,14 @@
         }
       },
       "title": "语义搜索",
-      "desc": "Frigate 中的语义搜索功能将能够让你通过图片、用户自定义的文本描述，或自动生成的文本描述等方式在核查项中查找目标/物体。"
+      "desc": "myVision 中的语义搜索功能将能够让你通过图片、用户自定义的文本描述，或自动生成的文本描述等方式在核查项中查找目标/物体。"
     },
     "licensePlateRecognition": {
-      "desc": "Frigate 可以识别车辆的车牌，并自动将检测到的字符添加到 识别的车牌（recognized_license_plate）字段中，或将已知车牌对应的名称作为子标签添加到该车辆目标中。该功能常用于识别驶入车道的车辆车牌或经过街道的车辆车牌。",
+      "desc": "myVision 可以识别车辆的车牌，并自动将检测到的字符添加到 识别的车牌（recognized_license_plate）字段中，或将已知车牌对应的名称作为子标签添加到该车辆目标中。该功能常用于识别驶入车道的车辆车牌或经过街道的车辆车牌。",
       "title": "车牌识别"
     },
     "faceRecognition": {
-      "desc": "人脸识别功能允许为人物分配名称，当识别到他们的面孔时，Frigate 会将人物的名字作为子标签进行分配。这些信息会显示在界面、过滤器以及通知中。",
+      "desc": "人脸识别功能允许为人物分配名称，当识别到他们的面孔时，myVision 会将人物的名字作为子标签进行分配。这些信息会显示在界面、过滤器以及通知中。",
       "title": "人脸识别",
       "modelSize": {
         "label": "模型大小",
@@ -781,7 +782,7 @@
       }
     },
     "toast": {
-      "success": "增强功能设置已保存。请重启 Frigate 以应用更改。",
+      "success": "增强功能设置已保存。请重启 myVision 以应用更改。",
       "error": "配置更改保存失败：{{errorMessage}}"
     },
     "unsavedChanges": "增强功能设置未保存",
@@ -867,7 +868,7 @@
         },
         "actions": {
           "title": "动作",
-          "desc": "默认情况下，Frigate 会为所有触发器发送 MQTT 消息。子标签会将触发器名称添加到目标标签中。属性是可搜索的元数据，独立存储在追踪目标的元数据中。",
+          "desc": "默认情况下，myVision 会为所有触发器发送 MQTT 消息。子标签会将触发器名称添加到目标标签中。属性是可搜索的元数据，独立存储在追踪目标的元数据中。",
           "error": {
             "min": "必须至少选择一项动作。"
           }
@@ -910,7 +911,7 @@
   "roles": {
     "management": {
       "title": "成员权限组管理",
-      "desc": "管理此 Frigate 实例的自定义权限组及其摄像头访问权限。"
+      "desc": "管理此 myVision 实例的自定义权限组及其摄像头访问权限。"
     },
     "addRole": "添加权限组",
     "table": {
@@ -1023,14 +1024,14 @@
     "limits": {
       "foreground": "推流期间保持手机浏览器在前台并让屏幕常亮。",
       "background": "锁屏或切换应用会停止推流。不支持后台和 7x24 持续推流。",
-      "tls": "通过 HTTPS 打开 Frigate，并确保手机信任证书。",
+      "tls": "通过 HTTPS 打开 myVision，并确保手机信任证书。",
       "webrtc": "手机必须能通过 TCP 和 UDP 访问 WebRTC 端口 8555。",
       "h264": "浏览器必须协商 H.264。只协商 VP8/VP9 的会话会被拒绝。"
     }
   },
   "cameraWizard": {
     "title": "添加摄像头",
-    "description": "请按照以下步骤添加摄像头至 Frigate 中。",
+    "description": "请按照以下步骤添加摄像头至 myVision 中。",
     "steps": {
       "nameAndConnection": "名称与连接",
       "streamConfiguration": "视频流配置",
@@ -1041,8 +1042,8 @@
       "success": "已保存新摄像头 {{cameraName}}。",
       "failure": "保存摄像头 {{cameraName}} 遇到了错误。",
       "localInvalid": "请先选择一个视频文件。",
-      "localSuccess": "本地视频摄像头 {{cameraName}} 已创建，请重启 Frigate 完成应用。",
-      "localDirectorySuccess": "本地视频目录摄像头 {{cameraName}} 已从 {{fileCount}} 个视频创建，请重启 Frigate 完成应用。"
+      "localSuccess": "本地视频摄像头 {{cameraName}} 已创建，请重启 myVision 完成应用。",
+      "localDirectorySuccess": "本地视频目录摄像头 {{cameraName}} 已从 {{fileCount}} 个视频创建，请重启 myVision 完成应用。"
     },
     "testResultLabels": {
       "resolution": "分辨率",
@@ -1093,12 +1094,12 @@
       "sourceNetwork": "网络摄像头",
       "sourceLocalVideo": "本地视频",
       "sourcePhone": "手机摄像头",
-      "sourceDescription": "选择网络视频流、Frigate 服务器上已有的视频文件，或手机摄像头。",
-      "localVideoDescription": "从 Frigate 媒体目录中选择单个视频或第一层目录，选中的内容会循环播放。",
+      "sourceDescription": "选择网络视频流、myVision 服务器上已有的视频文件，或手机摄像头。",
+      "localVideoDescription": "从 myVision 媒体目录中选择单个视频或第一层目录，选中的内容会循环播放。",
       "localVideoSourceFile": "单个文件",
       "localVideoSourceDirectory": "目录",
       "localVideoFileDescription": "选择一个受支持的视频文件，文件会在原位置播放，不会被修改。",
-      "localVideoDirectoryDescription": "选择一个第一层目录。Frigate 只读取目录第一层的视频，不会扫描嵌套目录。",
+      "localVideoDirectoryDescription": "选择一个第一层目录。myVision 只读取目录第一层的视频，不会扫描嵌套目录。",
       "localVideoLoopNotice": "视频每播放完一轮会停顿 5 秒，然后从头循环播放。源视频文件不会被修改。",
       "localVideoDirectoryLoopNotice": "视频按文件名自然顺序播放，每个视频之后停顿 5 秒，包括循环回到第一个视频之前。首次保存会转码目录中的每个文件，可能需要数分钟。",
       "phoneDescription": "在本向导中创建并配对手机摄像头，或在下方管理已有手机摄像头。",
@@ -1237,7 +1238,7 @@
       "estimatedBandwidth": "预估带宽",
       "roles": "功能",
       "ffmpegModule": "使用视频流兼容模式",
-      "ffmpegModuleDescription": "若多次尝试后仍无法加载视频流，可尝试开启此功能。开启后，Frigate 将通过 go2rtc 调用 ffmpeg 模块。这可能会提升与部分摄像头视频流的兼容性。",
+      "ffmpegModuleDescription": "若多次尝试后仍无法加载视频流，可尝试开启此功能。开启后，myVision 将通过 go2rtc 调用 ffmpeg 模块。这可能会提升与部分摄像头视频流的兼容性。",
       "none": "无",
       "error": "错误",
       "streamValidated": "视频流 {{number}} 验证成功",
@@ -1273,12 +1274,12 @@
       "localVideoDirectoryReference": "第一个文件（参考）：{{name}}",
       "localVideoDirectoryLoopNotice": "文件按文件名自然顺序播放，每个文件之后停顿 5 秒，包括循环重新开始之前。首次保存会转码每个文件，可能需要数分钟。",
       "localVideoDetectResolution": "检测分辨率：{{width}}x{{height}}",
-      "localVideoRestartNotice": "保存后请重启 Frigate 以应用全部摄像头设置。实时预览使用内置 jsmpeg 播放器，不会创建 go2rtc 流。",
+      "localVideoRestartNotice": "保存后请重启 myVision 以应用全部摄像头设置。实时预览使用内置 jsmpeg 播放器，不会创建 go2rtc 流。",
       "localVideoLoopNotice": "每轮播放结束后会停顿 5 秒，然后从头循环播放。源视频文件不会被修改。",
       "phoneDescription": "创建前请确认手机摄像头信息。创建后会显示配对信息。",
       "phoneTitle": "手机摄像头",
       "phonePairingNotice": "创建完成后，本向导会显示配对码和配对链接。请在手机上打开配对页，并在推流期间保持前台。",
-      "phoneRestartNotice": "摄像头会立即添加。完成配对后请重启 Frigate 以应用全部摄像头设置。"
+      "phoneRestartNotice": "摄像头会立即添加。完成配对后请重启 myVision 以应用全部摄像头设置。"
     }
   },
   "cameraManagement": {
@@ -1289,16 +1290,16 @@
     "backToSettings": "返回摄像头设置",
     "streams": {
       "title": "摄像头状态和详细信息",
-      "enableSuccess": "已开启 {{cameraName}}。请重启 Frigate 以应用。",
+      "enableSuccess": "已开启 {{cameraName}}。请重启 myVision 以应用。",
       "reorderHandle": "拖动以重新排序",
       "saving": "保存中…",
       "saved": "已保存",
       "details": {
         "edit": "编辑摄像头细节",
         "title": "编辑摄像头细节",
-        "description": "更新此摄像头在 Frigate 页面中使用的显示名称、外部设置 URL 地址和是否可见。",
+        "description": "更新此摄像头在 myVision 页面中使用的显示名称、外部设置 URL 地址和是否可见。",
         "friendlyNameLabel": "显示名称",
-        "friendlyNameHelp": "在 Frigate 页面中显示此摄像头的友好名称。留空以使用摄像头 ID。",
+        "friendlyNameHelp": "在 myVision 页面中显示此摄像头的友好名称。留空以使用摄像头 ID。",
         "webuiUrlLabel": "摄像头管理后台 URL",
         "webuiUrlHelp": "从调试页面中直接访问摄像头管理网页界面。留空则不显示链接。",
         "webuiUrlInvalid": "必须是有效的 URL（例如：https://example.com）。",
@@ -1372,7 +1373,7 @@
       "description": "为每路摄像头设置类型。专用车牌识别（LPR）摄像头为单用途设备，配备高倍光学变焦，可抓拍远处车辆的车牌。绝大多数摄像头应选用“通用”类型；只有专为车牌识别部署、且画面聚焦对准车牌的摄像头，才需选择“专用车牌识别”。",
       "normal": "通用",
       "dedicatedLpr": "车牌识别专用",
-      "saveSuccess": "已更新 {{cameraName}} 的摄像头类型，请重启 Frigate 以使更改生效。"
+      "saveSuccess": "已更新 {{cameraName}} 的摄像头类型，请重启 myVision 以使更改生效。"
     },
     "description": "添加、编辑和删除摄像头，控制每个摄像头的状态，并配置每个配置模板和摄像头类型的覆盖设置。要配置视频流、检测、画面变动和其他特定于摄像头的设置，请在“摄像头配置”下选择相关功能。",
     "clone": {
@@ -1448,9 +1449,9 @@
       },
       "toast": {
         "success": "设置已复制到 {{cameraName}}",
-        "successWithRestart": "设置已复制到 {{cameraName}}。请重启 Frigate 以应用所有更改。",
+        "successWithRestart": "设置已复制到 {{cameraName}}。请重启 myVision 以应用所有更改。",
         "successMulti_other": "设置已复制到 {{count}} 个摄像头",
-        "successMultiWithRestart_other": "设置已复制到 {{count}} 个摄像头。请重启 Frigate 以应用所有更改。",
+        "successMultiWithRestart_other": "设置已复制到 {{count}} 个摄像头。请重启 myVision 以应用所有更改。",
         "partialFailure": "{{successCount}} 个部分已应用；'{{failedSection}}' 失败：{{errorMessage}}",
         "partialFailureMulti": "已复制到 {{successCount}} 个摄像头；{{failed}} 个失败：{{errorMessage}}",
         "partialFailureSummary": "设置未完全复制。成功：{{succeeded}}。失败：{{failed}}。",
@@ -1469,21 +1470,21 @@
     "title": "摄像头核查设置",
     "object_descriptions": {
       "title": "生成式 AI 目标描述",
-      "desc": "临时开启或关闭此摄像头的“生成式 AI 目标描述”功能，直到 Frigate 重启。关闭后，系统将不再为该摄像头的追踪目标请求 AI 生成的描述。"
+      "desc": "临时开启或关闭此摄像头的“生成式 AI 目标描述”功能，直到 myVision 重启。关闭后，系统将不再为该摄像头的追踪目标请求 AI 生成的描述。"
     },
     "review_descriptions": {
       "title": "生成式 AI 核查描述",
-      "desc": "临时开启或关闭此摄像头的“生成式 AI 核查描述”功能，直到 Frigate 重启。关闭后，系统将不再为该摄像头的核查项请求 AI 生成的描述。"
+      "desc": "临时开启或关闭此摄像头的“生成式 AI 核查描述”功能，直到 myVision 重启。关闭后，系统将不再为该摄像头的核查项请求 AI 生成的描述。"
     },
     "review": {
       "title": "核查",
-      "desc": "临时开启或关闭此摄像头的警报和检测，直到 Frigate 重启。关闭期间，系统将不再生成新的核查项。 ",
+      "desc": "临时开启或关闭此摄像头的警报和检测，直到 myVision 重启。关闭期间，系统将不再生成新的核查项。 ",
       "alerts": "警报 ",
       "detections": "检测 "
     },
     "reviewClassification": {
       "title": "核查分类",
-      "desc": "Frigate 将核查项的严重程度分为“警报”和“检测”两个等级。默认情况下，所有的 <em>人</em>、<em>汽车</em> 目标都将视为警报。你可以通过修改配置文件中的区域设置来细分。",
+      "desc": "myVision 将核查项的严重程度分为“警报”和“检测”两个等级。默认情况下，所有的 <em>人</em>、<em>汽车</em> 目标都将视为警报。你可以通过修改配置文件中的区域设置来细分。",
       "noDefinedZones": "此摄像头未定义任何区域。",
       "objectAlertsTips": "所有 {{alertsLabels}} 类目标或物体在 {{cameraName}} 下都将视为警报。",
       "zoneObjectAlertsTips": "所有 {{alertsLabels}} 类目标或物体在 {{cameraName}} 下的 {{zone}} 区域内都将视为警报。",
@@ -1892,7 +1893,7 @@
     "title": "维护",
     "sync": {
       "title": "媒体同步",
-      "desc": "Frigate 会根据你的保留配置定期清理媒体文件。出现少量孤立文件是正常现象。使用此功能可以删除磁盘上不再被数据库引用的孤立媒体文件。",
+      "desc": "myVision 会根据你的保留配置定期清理媒体文件。出现少量孤立文件是正常现象。使用此功能可以删除磁盘上不再被数据库引用的孤立媒体文件。",
       "started": "媒体同步已启动。",
       "alreadyRunning": "同步任务已在运行中",
       "error": "启动同步失败",
@@ -1959,10 +1960,10 @@
     },
     "regionGrid": {
       "title": "区域网格",
-      "desc": "区域网格是一种优化功能，它会学习不同大小的目标通常出现在每个摄像头视野中的位置。Frigate 利用这些数据来高效地确定检测区域的大小。该网格会根据追踪目标数据自动构建。",
+      "desc": "区域网格是一种优化功能，它会学习不同大小的目标通常出现在每个摄像头视野中的位置。myVision 利用这些数据来高效地确定检测区域的大小。该网格会根据追踪目标数据自动构建。",
       "clear": "清除区域网格",
       "clearConfirmTitle": "清除区域网格",
-      "clearConfirmDesc": "除非你最近更改了检测器模型大小或摄像头的物理位置，并且遇到了目标追踪问题，否则不建议清除区域网格。网格会随着目标的追踪自动重建。更改需要重启 Frigate 才能生效。",
+      "clearConfirmDesc": "除非你最近更改了检测器模型大小或摄像头的物理位置，并且遇到了目标追踪问题，否则不建议清除区域网格。网格会随着目标的追踪自动重建。更改需要重启 myVision 才能生效。",
       "clearSuccess": "区域网格清除成功",
       "clearError": "清除区域网格失败",
       "restartRequired": "需要重启以使区域网格更改生效"
@@ -1980,7 +1981,7 @@
   "toast": {
     "success": "设置保存成功",
     "applied": "设置应用成功",
-    "successRestartRequired": "设置保存成功。请重启 Frigate 以应用更改。",
+    "successRestartRequired": "设置保存成功。请重启 myVision 以应用更改。",
     "error": "保存设置失败",
     "validationError": "验证失败：{{message}}",
     "resetSuccess": "已重置为全局默认值",
@@ -1988,8 +1989,8 @@
     "saveAllSuccess_other": "所有 {{count}} 个部分保存成功。",
     "saveAllPartial_other": "已保存 {{successCount}} / {{totalCount}} 个部分。{{failCount}} 个失败。",
     "saveAllFailure": "保存所有部分失败。",
-    "saveAllSuccessRestartRequired_other": "成功保存 {{count}} 个部分。重启 Frigate 以生效。",
-    "go2rtcSyncFailed": "已保存，但无法更新 go2rtc。请重启 Frigate 以应用更改。"
+    "saveAllSuccessRestartRequired_other": "成功保存 {{count}} 个部分。重启 myVision 以生效。",
+    "go2rtcSyncFailed": "已保存，但无法更新 go2rtc。请重启 myVision 以应用更改。"
   },
   "unsavedChanges": "你有未保存的更改",
   "confirmReset": "确认重置",
@@ -2012,7 +2013,7 @@
     "overriddenBaseConfigHeading_other": "{{profile}} 配置模板已覆盖基础配置中的 {{count}} 项设置：",
     "overriddenBaseConfigNoDeltas": "{{profile}} 配置模板已覆盖该板块，但各项参数与基础配置完全一致无差异。",
     "overriddenLive": "已覆盖（实时）",
-    "overriddenLiveTooltip": "此摄像头实际运行的值与配置中保存的值不同，这里显示的是配置中保存的值。实时监控、MQTT 或正在使用的配置模板都可能在 Frigate 运行期间改变它。",
+    "overriddenLiveTooltip": "此摄像头实际运行的值与配置中保存的值不同，这里显示的是配置中保存的值。实时监控、MQTT 或正在使用的配置模板都可能在 myVision 运行期间改变它。",
     "overriddenLiveValue": "当前运行值：{{value}}"
   },
   "profiles": {
@@ -2130,10 +2131,10 @@
       "detectDisabled": "目标检测已关闭。核查项需要检测到的目标来区分警报和检测事件。",
       "allNonAlertDetections": "所有非警报类活动都将被记录为检测事件。",
       "fastTriageNoDescriptionsProvider": "快速行为研判已开启，但未配置具有“descriptions”功能的生成式 AI 提供商。快速研判结果将不可用。",
-      "genaiImageSourceRecordingsRecordDisabled": "图像源设置为“录制”，但录制功能已关闭。Frigate 将回退使用预览图片。",
+      "genaiImageSourceRecordingsRecordDisabled": "图像源设置为“录制”，但录制功能已关闭。myVision 将回退使用预览图片。",
       "recordRuntimeDisabled": "配置中已开启录制，但此摄像头当前关闭了录制，因此不会生成核查项。请到摄像头的实时监控页面重新开启，或检查是否有正在使用的配置模板把它关闭了。",
       "detectRuntimeDisabled": "配置中已开启目标检测，但此摄像头当前关闭了目标检测。核查项需要检测到的目标来区分警报和检测事件。请到摄像头的实时监控页面重新开启，或检查是否有正在使用的配置模板把它关闭了。",
-      "genaiImageSourceRecordingsRecordRuntimeDisabled": "图像源设置为“录制”，但此摄像头当前关闭了录制，尽管配置中已开启录制。Frigate 将回退使用预览图片。"
+      "genaiImageSourceRecordingsRecordRuntimeDisabled": "图像源设置为“录制”，但此摄像头当前关闭了录制，尽管配置中已开启录制。myVision 将回退使用预览图片。"
     },
     "lpr": {
       "vehicleNotTracked": "车牌识别需要先追踪到车辆才能工作。请在该摄像头的检测目标中添加“汽车”或其他类型的车辆目标。",
@@ -2189,7 +2190,7 @@
       "inputsMissingGo2rtcStream": "下面的输入指向了一个已不存在的 go2rtc 转流。请选择一个现有的转流或手动输入摄像头的 URL，否则此摄像头将无法连接。"
     },
     "model": {
-      "optimizedFor320": "Frigate 针对了 320x320 的模型进行优化，这是大多数设置的最佳选择。640x640 模型速度较慢，仅在特定场景下有帮助。",
+      "optimizedFor320": "myVision 针对了 320x320 的模型进行优化，这是大多数设置的最佳选择。640x640 模型速度较慢，仅在特定场景下有帮助。",
       "inputDimensionsNotDetectResolution": "模型输入的宽度和高度是目标检测模型的输入尺寸，而不是你摄像头的检测分辨率。它们应该与你正在使用的模型的尺寸相匹配，通常是一个方形尺寸，如320x320或640x640。"
     },
     "live": {
@@ -2344,7 +2345,7 @@
   },
   "analyticsPreview": {
     "show": "预览报告",
-    "desc": "Frigate 在开启分享期间每天发送一次此报告。报告中绝不会包含摄像头名称、区域、标签或地址。",
+    "desc": "myVision 在开启分享期间每天发送一次此报告。报告中绝不会包含摄像头名称、区域、标签或地址。",
     "error": "无法生成预览"
   },
   "notificationTtl": {
@@ -2380,11 +2381,11 @@
       "unitsDescription": "每个单元都会运行自己的检测进程。无法共享的单元（例如 Coral）只能供一个模型使用。"
     },
     "tabs": {
-      "plus": "Frigate+",
+      "plus": "myVision+",
       "custom": "自定义模型"
     },
     "plusModel": {
-      "noModelSelected": "选择 Frigate+ 模型"
+      "noModelSelected": "选择 myVision+ 模型"
     },
     "manage": {
       "tabs": {
@@ -2396,22 +2397,22 @@
       "readOnlyTitle": "只读访问",
       "readOnlyDescription": "需要管理员角色才能导入、删除或分配检测模型。",
       "libraryUnavailableTitle": "模型库不可用",
-      "libraryUnavailableDescription": "服务器未返回已导入的模型列表，因此仅显示配置中的模型。在该端点可用之前，无法导入和删除。如果刚刚更新了 Frigate，请重启。",
+      "libraryUnavailableDescription": "服务器未返回已导入的模型列表，因此仅显示配置中的模型。在该端点可用之前，无法导入和删除。如果刚刚更新了 myVision，请重启。",
       "configErrorTitle": "配置不可用",
-      "configErrorDescription": "Frigate 无法加载当前配置。请刷新页面或检查日志。",
+      "configErrorDescription": "myVision 无法加载当前配置。请刷新页面或检查日志。",
       "unknown": "未知",
       "speedHint": "检测器进程针对此模型报告的平均推理时间。数值越低越快。",
       "restart": {
         "title": "需要重启",
-        "description": "更改已保存。重启 Frigate 以应用更改。",
-        "action": "重启 Frigate"
+        "description": "更改已保存。重启 myVision 以应用更改。",
+        "action": "重启 myVision"
       },
       "source": {
         "config": "配置",
         "upload": "已上传",
         "url": "URL",
         "imported": "已导入",
-        "plus": "Frigate+"
+        "plus": "myVision+"
       },
       "status": {
         "running": "运行中",
@@ -2492,7 +2493,7 @@
         "unsavedAssignments": "更改默认模型前，请保存或重置摄像头分配更改。",
         "confirmTitle": "将 {{scene}} 设为默认模型？",
         "confirmDescription": "{{scene}} 将成为新的默认模型。显式使用 {{scene}} 的摄像头会移至默认场景并继续使用此模型。使用当前默认模型的摄像头（包括未设置场景的摄像头）将在重启后运行 {{scene}}。",
-        "saved": "默认模型已更新。重启 Frigate 以应用。",
+        "saved": "默认模型已更新。重启 myVision 以应用。",
         "failed": "无法更改默认模型。",
         "saving": "正在保存..."
       },
@@ -2522,8 +2523,8 @@
         "saveFailedTitle": "无法保存分配",
         "saveFailed": "无法保存摄像头分配。",
         "confirmTitle": "保存摄像头分配？",
-        "confirmDescription_one": "{{count}} 个摄像头将更换模型。必须重启 Frigate 才能应用更改。",
-        "confirmDescription_other": "{{count}} 个摄像头将更换模型。必须重启 Frigate 才能应用更改。",
+        "confirmDescription_one": "{{count}} 个摄像头将更换模型。必须重启 myVision 才能应用更改。",
+        "confirmDescription_other": "{{count}} 个摄像头将更换模型。必须重启 myVision 才能应用更改。",
         "confirmSave": "保存分配",
         "batchLabel_one": "已选择 {{count}} 个摄像头",
         "batchLabel_other": "已选择 {{count}} 个摄像头",
@@ -2549,7 +2550,7 @@
         "missingFile": "磁盘上缺少模型文件。请重新导入。",
         "save": "添加模型",
         "saving": "正在添加...",
-        "saved": "已为场景 {{scene}} 添加模型。重启 Frigate 以应用。",
+        "saved": "已为场景 {{scene}} 添加模型。重启 myVision 以应用。",
         "failedTitle": "无法添加模型",
         "failed": "无法将模型添加到配置。"
       },
@@ -2561,11 +2562,11 @@
         "failedTitle": "无法删除模型",
         "failed": "无法删除模型文件。",
         "configuredTitle": "模型正在使用中",
-        "configuredDescription": "此模型已配置用于以下场景：{{scenes}}。请在高级配置中移除这些条目，重启 Frigate，然后删除文件。",
+        "configuredDescription": "此模型已配置用于以下场景：{{scenes}}。请在高级配置中移除这些条目，重启 myVision，然后删除文件。",
         "referencedTitle": "摄像头正在使用此模型",
         "referencedDescription": "这些摄像头正在使用该模型：{{cameras}}。请先将它们分配到其他模型。",
-        "plusTitle": "Frigate+ 模型",
-        "plusDescription": "Frigate+ 模型由 Frigate+ 管理，无法在此删除。"
+        "plusTitle": "myVision+ 模型",
+        "plusDescription": "myVision+ 模型由 myVision+ 管理，无法在此删除。"
       },
       "import": {
         "title": "导入检测模型",
@@ -2586,7 +2587,7 @@
         "labelmapCoco80": "COCO-80（YOLO）",
         "labelmapCustom": "自定义标签映射",
         "labelmapFile": "标签映射文件",
-        "labelmapNoneHint": "没有标签映射，Frigate 无法将类别索引映射到目标标签。",
+        "labelmapNoneHint": "没有标签映射，myVision 无法将类别索引映射到目标标签。",
         "labelmapUrl": "标签映射 URL（可选）",
         "labelmapUrlHint": "每行一个类别的文本文件，或索引名称格式。",
         "modelUrl": "模型 URL",
@@ -2630,7 +2631,7 @@
         "reviewInput": "输入",
         "reviewLicense": "许可证",
         "reviewValidationTitle": "导入时运行校验",
-        "reviewValidationDescription": "Frigate 会检查输入和输出形状、类别数以及检测器兼容性。输出头为端到端 (1, 300, 6) 的模型会被拒绝；请导出不带端到端头的 YOLO26。",
+        "reviewValidationDescription": "myVision 会检查输入和输出形状、类别数以及检测器兼容性。输出头为端到端 (1, 300, 6) 的模型会被拒绝；请导出不带端到端头的 YOLO26。",
         "back": "上一步",
         "next": "下一步",
         "importButton": "导入模型",
@@ -2658,6 +2659,69 @@
         "labelmapCoco80Hint_one": "使用 YOLO 顺序的标准 {{count}} 个 COCO 类别名称。",
         "labelmapCoco80Hint_other": "使用 YOLO 顺序的标准 {{count}} 个 COCO 类别名称。"
       }
+    }
+  },
+  "chatAgent": {
+    "title": "助手智能体",
+    "description": "将聊天助手连接到智能体服务，并选择它可以使用的技能。",
+    "loading": "正在加载聊天智能体设置...",
+    "restartHint": "聊天智能体设置已保存。请重启 myVision 以应用所有更改。",
+    "status": {
+      "title": "运行状态",
+      "refresh": "刷新运行状态",
+      "loading": "正在检查运行状态...",
+      "loadError": "无法加载运行状态。",
+      "enabled": "智能体服务",
+      "on": "已启用",
+      "off": "已停用",
+      "reachable": "连接",
+      "unknown": "未知",
+      "online": "在线",
+      "offline": "离线",
+      "modelProvider": "模型提供方",
+      "modelName": "模型",
+      "skillCount": "技能",
+      "mcpUrl": "MCP 地址",
+      "noModel": "尚未配置聊天模型。请在“生成式 AI”中为聊天角色设置模型提供方。",
+      "builtInHint": "智能体服务已停用。对话将使用生成式 AI 聊天模型和内置工具循环。"
+    },
+    "connection": {
+      "title": "智能体服务连接",
+      "description": "智能体服务负责运行智能体循环，并通过 MCP 提供 myVision 工具。",
+      "enabled": "使用智能体服务",
+      "enabledHelp": "停用后，对话将使用内置助手。",
+      "url": "智能体服务地址",
+      "urlHelp": "聊天智能体服务的基础地址，例如 http://chat-agent:8000。",
+      "mcpUrl": "MCP 地址",
+      "mcpUrlHelp": "myVision 访问智能体服务 MCP 服务器所使用的地址。",
+      "mcpHost": "MCP 主机",
+      "mcpHostHelp": "智能体服务访问当前 myVision 实例所使用的主机名。",
+      "mcpPort": "MCP 监听端口",
+      "test": "测试连接",
+      "testSuccess": "智能体服务可达。模型：{{model}}（{{latency}} 毫秒）。"
+    },
+    "skills": {
+      "title": "技能",
+      "description": "选择智能体可以使用的技能。每次运行时会重新发现技能。",
+      "refresh": "刷新技能",
+      "all": "启用所有已安装的技能",
+      "loading": "正在加载技能...",
+      "loadError": "无法加载技能。",
+      "empty": "尚未安装任何技能。",
+      "problems": "无法加载的技能",
+      "missing": "以下已启用的技能已不再安装：{{skills}}",
+      "source": {
+        "builtin": "内置",
+        "user": "自定义"
+      }
+    },
+    "errors": {
+      "url": "请使用 http:// 或 https:// 开头的智能体服务地址。",
+      "mcpUrl": "请输入有效的 HTTP 或 HTTPS MCP 地址。",
+      "mcpPort": "MCP 端口必须在 1 到 65535 之间。",
+      "skills": "请至少选择一个技能，或启用所有技能。",
+      "saveFailed": "保存聊天智能体设置失败。",
+      "probeFailed": "连接测试失败。"
     }
   }
 }

@@ -1,6 +1,7 @@
 {
-  "name": "Frigate",
-  "short_name": "Frigate",
+  "name": "myVision",
+  "short_name": "myVision",
+  "description": "Local NVR with AI object detection.",
   "start_url": "/BASE_PATH/",
   "icons": [
     {
@@ -17,7 +18,7 @@
     },
     {
       "src": "/BASE_PATH/images/maskable-icon.png",
-      "sizes": "180x180",
+      "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
     },

@@ -7,6 +7,7 @@ import os
 import tempfile
 import unittest
 from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -32,14 +33,18 @@ from frigate.genai.tool_registry import (
 )
 from frigate.genai.utils import build_assistant_message_for_conversation
 from frigate.jobs.export import ExportQueueFullError
-from frigate.models import Event, Export, ExportCase, Previews, Recordings
+from frigate.models import ChatArtifact, Event, Export, ExportCase, Previews, Recordings
 
 
 def _run(coro):
     return asyncio.new_event_loop().run_until_complete(coro)
 
 
-def _request(role: str = "admin", supports_vision: bool = True):
+def _request(
+    role: str = "admin",
+    supports_vision: bool = True,
+    conversation_id: str | None = None,
+):
     camera = SimpleNamespace(
         record=SimpleNamespace(export=SimpleNamespace(chapters=None)),
     )
@@ -47,12 +52,24 @@ def _request(role: str = "admin", supports_vision: bool = True):
         frigate_config=SimpleNamespace(
             cameras={"driveway": camera, "garage": camera},
             proxy=SimpleNamespace(separator=","),
+            chat=SimpleNamespace(
+                artifacts=SimpleNamespace(
+                    enabled=True,
+                    max_per_conversation=20,
+                    max_total_mb=100,
+                    ttl_days=7,
+                )
+            ),
         ),
         genai_manager=SimpleNamespace(
             chat_client=SimpleNamespace(supports_vision=supports_vision),
         ),
     )
-    return SimpleNamespace(app=app, headers={"remote-role": role})
+    return SimpleNamespace(
+        app=app,
+        headers={"remote-role": role},
+        state=SimpleNamespace(conversation_id=conversation_id),
+    )
 
 
 def _body(**kwargs) -> ChatCompletionRequest:
@@ -75,6 +92,13 @@ class TestToolRegistry(unittest.TestCase):
                 "start_camera_watch",
                 "stop_camera_watch",
                 "create_export",
+                "create_report",
+                "apply_camera_trial",
+                "end_camera_trial",
+                "create_config_patch",
+                "create_skill",
+                "update_skill",
+                "delete_skill",
             },
         )
 
@@ -87,6 +111,7 @@ class TestToolRegistry(unittest.TestCase):
         names = {t["function"]["name"] for t in get_tool_definitions()}
         self.assertIn("get_export_cases", names)
         self.assertIn("create_export", names)
+        self.assertIn("create_report", names)
         self.assertIn("get_event_image", names)
 
     def test_create_export_requires_time_range(self):
@@ -213,6 +238,29 @@ class TestExecutePendingTools(unittest.TestCase):
         self.assertIn("create export", text)
         self.assertIn("clarification", text)
 
+    def test_rejected_skill_call_is_not_executed(self):
+        execute = AsyncMock(return_value={"success": True})
+        pending = [
+            {
+                "id": "c1",
+                "name": "create_skill",
+                "arguments": {
+                    "name": "alpha",
+                    "description": "Description.",
+                    "body": "Body.",
+                },
+            }
+        ]
+        with patch("frigate.api.chat._execute_tool_internal", execute):
+            _calls, results, extra = _run(
+                _execute_pending_tools(
+                    pending, _request(), ["driveway"], decisions={"c1": "reject"}
+                )
+            )
+        execute.assert_not_called()
+        self.assertEqual(json.loads(results[0]["content"]), TOOL_REJECTED_RESULT)
+        self.assertIn("create skill", extra[0]["content"][0]["text"])
+
     def test_approved_call_is_executed(self):
         execute = AsyncMock(return_value={"success": True})
         pending = [{"id": "c1", "name": "create_export", "arguments": {}}]
@@ -247,7 +295,7 @@ class TestExecutePendingTools(unittest.TestCase):
 
 
 class DatabaseTestCase(unittest.TestCase):
-    models = [Event, Export, ExportCase, Recordings, Previews]
+    models = [ChatArtifact, Event, Export, ExportCase, Recordings, Previews]
 
     def setUp(self):
         self.tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
@@ -339,6 +387,47 @@ class TestGetEventImage(DatabaseTestCase):
         self.assertIn("start_time_local", result)
         self.assertTrue(result["_image_url"].startswith("data:image/jpeg;base64,"))
         self.assertIn("thumbnail", result["_image_text"])
+
+    def test_thumbnail_is_saved_as_a_chat_artifact(self):
+        self.make_event("evt", thumbnail=_jpeg_base64())
+        with tempfile.TemporaryDirectory() as root:
+            with patch("frigate.chat_artifacts.store.ARTIFACT_ROOT", Path(root)):
+                result = _run(
+                    _execute_get_event_image(
+                        _request(conversation_id="conv"),
+                        {"event_id": "evt"},
+                        ["driveway"],
+                    )
+                )
+
+        self.assertEqual(result["artifact_kind"], "image")
+        self.assertEqual(result["artifact_status"], "ready")
+        self.assertIn("evt", result["artifact_name"])
+        self.assertTrue(result["_image_url"].startswith("data:image/jpeg;base64,"))
+        artifact = ChatArtifact.get(ChatArtifact.id == result["artifact_id"])
+        self.assertEqual(artifact.conversation_id, "conv")
+        self.assertEqual(artifact.kind, "image")
+        self.assertEqual(artifact.media_type, "image/jpeg")
+        self.assertEqual(artifact.cameras, ["driveway"])
+        self.assertGreater(artifact.size_bytes, 0)
+
+    def test_artifact_is_saved_without_vision(self):
+        self.make_event("evt", thumbnail=_jpeg_base64())
+        with tempfile.TemporaryDirectory() as root:
+            with patch("frigate.chat_artifacts.store.ARTIFACT_ROOT", Path(root)):
+                result = _run(
+                    _execute_get_event_image(
+                        _request(conversation_id="conv", supports_vision=False),
+                        {"event_id": "evt"},
+                        ["driveway"],
+                    )
+                )
+
+        self.assertNotIn("_image_url", result)
+        self.assertIn("artifact_id", result)
+        self.assertIn("note", result)
+        artifact = ChatArtifact.get(ChatArtifact.id == result["artifact_id"])
+        self.assertEqual(artifact.kind, "image")
 
     def test_snapshot_falls_back_to_thumbnail(self):
         self.make_event("evt", thumbnail=_jpeg_base64(), has_snapshot=False)

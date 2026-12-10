@@ -5,6 +5,9 @@ import { useState, useCallback, useRef, useEffect, useMemo } from "react";
 import axios from "axios";
 import useSWR from "swr";
 import { ChatEventThumbnailsRow } from "@/components/chat/ChatEventThumbnailsRow";
+import { ChatArtifactChips } from "@/components/chat/ChatArtifactChips";
+import { ChatArtifactPanel } from "@/components/chat/ChatArtifactPanel";
+import { ChatArtifactProvider } from "@/components/chat/ChatArtifactProvider";
 import { MessageBubble } from "@/components/chat/ChatMessage";
 import { ReasoningBubble } from "@/components/chat/ReasoningBubble";
 import { ToolCallsGroup } from "@/components/chat/ToolCallsGroup";
@@ -26,6 +29,8 @@ import type {
   ShowStatsMode,
   ToolDecision,
 } from "@/types/chat";
+import type { ChatArtifact } from "@/types/artifact";
+import { deleteChatArtifact, listChatArtifacts } from "@/api/chat";
 import { usePersistence } from "@/hooks/use-persistence";
 import {
   applyTraceChunk,
@@ -53,21 +58,69 @@ type StreamingTurn = {
   stats?: ChatStats;
 };
 
+/**
+ * Output from a turn that paused for approval before the backend added an
+ * assistant message to the transcript. Keeping it separate from `messages`
+ * lets the reasoning stay on screen above the approval card without making it
+ * look like a finished answer.
+ */
+type PausedTurn = {
+  content: string;
+  reasoning: string;
+  blocks: ChatTraceBlock[];
+  stats?: ChatStats;
+};
+
 const hasText = (content: unknown): content is string =>
   typeof content === "string" && content.trim().length > 0;
+
+const mergeArtifacts = (
+  current: ChatArtifact[] | undefined,
+  incoming: ChatArtifact[],
+): ChatArtifact[] => {
+  const merged = [...(current ?? [])];
+  for (const artifact of incoming) {
+    const index = merged.findIndex((item) => item.id === artifact.id);
+    if (index >= 0) {
+      merged[index] = { ...merged[index], ...artifact };
+    } else {
+      merged.push(artifact);
+    }
+  }
+  return merged;
+};
 
 // Stable default so usePersistence does not reload on every render.
 const NO_TOOLS: string[] = [];
 
 type ResumeOptions = {
   toolDecisions: Record<string, ToolDecision>;
+  /**
+   * The paused turn may not have an assistant message in the transcript.
+   * The harness pauses before storing the tool call, so the last message is
+   * still the user's. Skip the assistant-tail check for that case.
+   */
+  paused?: boolean;
 };
 
 export default function ChatPage() {
   const { t } = useTranslation(["views/chat"]);
   const [input, setInput] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [artifactsById, setArtifactsById] = useState<
+    Record<string, ChatArtifact>
+  >({});
+  const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(
+    null,
+  );
+  // A ref mirror lets artifact polling notice a queued export that just
+  // finished without adding the artifact map to every callback dependency.
+  const artifactsByIdRef = useRef<Record<string, ChatArtifact>>({});
+  // Artifacts whose panel the user closed by hand. A finished export does not
+  // reopen a panel the user dismissed.
+  const dismissedArtifactIdsRef = useRef<Set<string>>(new Set());
   const [streaming, setStreaming] = useState<StreamingTurn | null>(null);
+  const [pausedTurn, setPausedTurn] = useState<PausedTurn | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Something the server told the user about this turn, such as agent mode
@@ -120,7 +173,16 @@ export default function ChatPage() {
   );
   const [permissionMode, setPermissionMode] =
     usePersistence<ChatPermissionMode>("chat-permission-mode", "readonly");
+  // The model is a per-browser choice sent with every request. The server
+  // falls back to the model configured for the chat role when it is omitted.
+  const [preferredModel, setPreferredModel] = usePersistence<string | null>(
+    "chat-model",
+    null,
+  );
   const scrollRef = useRef<HTMLDivElement>(null);
+  // The approval card is blocking, so bring it into view even when the user
+  // was not already near the bottom of a restored conversation.
+  const approvalFocusRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const loadingRef = useRef(false);
   // The server owns the conversation, so it hands back the id of the chat it
@@ -147,6 +209,27 @@ export default function ChatPage() {
     }
     return false;
   }, [genaiInfo]);
+
+  const chatModels = useMemo(() => {
+    if (!genaiInfo) return [];
+
+    const models: string[] = [];
+    for (const entry of Object.values(genaiInfo)) {
+      if (!entry.roles?.includes("chat") || !entry.default_model) continue;
+      if (!models.includes(entry.default_model)) {
+        models.push(entry.default_model);
+      }
+    }
+    return models;
+  }, [genaiInfo]);
+
+  // Keep a stale saved choice from hiding the configured default.
+  const chatModel = useMemo(() => {
+    if (preferredModel && chatModels.includes(preferredModel)) {
+      return preferredModel;
+    }
+    return chatModels[0] ?? null;
+  }, [chatModels, preferredModel]);
 
   useEffect(() => {
     document.title = t("documentTitle");
@@ -197,10 +280,28 @@ export default function ChatPage() {
       .then((response) => {
         if (cancelled || loadingRef.current || abortRef.current) return;
         const restored = restoreConversation(response.data);
+        const restoredArtifacts = restored.artifacts ?? [];
         conversationIdRef.current = id;
         setMessages(restored.messages);
+        setArtifactsById(
+          Object.fromEntries(
+            restoredArtifacts.map((artifact) => [artifact.id, artifact]),
+          ),
+        );
+        // Restoring a conversation should surface its newest finished file
+        // instead of hiding it behind a small card. The panel stays open until
+        // the user closes it; clicking another card replaces it.
+        const latestReady = [...restoredArtifacts]
+          .filter((artifact) => artifact.status === "ready")
+          .sort((a, b) =>
+            (a.created_at ?? "").localeCompare(b.created_at ?? ""),
+          )
+          .at(-1);
+        dismissedArtifactIdsRef.current.clear();
+        setSelectedArtifactId(latestReady?.id ?? null);
         setError(null);
         setApprovalDecisions({});
+        setPausedTurn(null);
         setPendingApprovals(
           restored.pendingApprovals.length ? restored.pendingApprovals : null,
         );
@@ -229,6 +330,14 @@ export default function ChatPage() {
     }
   }, [messages, streaming, autoScroll]);
 
+  useEffect(() => {
+    if (!pendingApprovals?.length) return;
+    approvalFocusRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "center",
+    });
+  }, [pendingApprovals]);
+
   const submitConversation = useCallback(
     async function submit(
       messagesToSend: ChatMessage[],
@@ -238,15 +347,23 @@ export default function ChatPage() {
       const last = messagesToSend[messagesToSend.length - 1];
       if (!last) return;
       // A normal turn ends with the user's message; a resume after an
-      // approval pause ends with the assistant's pending tool calls.
+      // approval pause usually ends with the assistant's pending tool calls.
+      // The harness pauses before that message exists, so its resume still
+      // ends with the user's message and opts out of this check.
       if (resume) {
-        if (last.role !== "assistant" || !last.tool_calls?.length) return;
+        if (
+          !resume.paused &&
+          (last.role !== "assistant" || !last.tool_calls?.length)
+        ) {
+          return;
+        }
       } else if (last.role !== "user" || !hasText(last.content)) {
         return;
       }
 
       setError(null);
       setNotice(null);
+      setPausedTurn(null);
       setPendingApprovals(null);
       setApprovalDecisions({});
       setMessages(messagesToSend);
@@ -273,10 +390,15 @@ export default function ChatPage() {
       let segmentReasoning = "";
       let segmentStats: ChatStats | undefined;
       let segmentBlocks: ChatTraceBlock[] = [];
-      let seenChainLength = 0;
+      // Start after the history the browser already sent. The harness can
+      // pause before adding an assistant message, and starting at zero would
+      // credit this turn's reasoning to the previous answer.
+      let seenChainLength = messagesToSend.length;
+      let turnContent = "";
+      let turnArtifacts: ChatArtifact[] = [];
       const extrasByIndex = new Map<
         number,
-        Pick<ChatMessage, "reasoning" | "stats" | "trace_blocks">
+        Pick<ChatMessage, "reasoning" | "stats" | "trace_blocks" | "artifacts">
       >();
 
       // The backend never sees reasoning, stats or blocks, so the chain it
@@ -294,9 +416,41 @@ export default function ChatPage() {
           const reasoning = extras?.reasoning ?? prior?.reasoning;
           const stats = extras?.stats ?? prior?.stats;
           const traceBlocks = extras?.trace_blocks ?? prior?.trace_blocks;
-          return reasoning || stats || traceBlocks
-            ? { ...m, reasoning, stats, trace_blocks: traceBlocks }
+          const artifacts = extras?.artifacts ?? prior?.artifacts;
+          return reasoning || stats || traceBlocks || artifacts
+            ? { ...m, reasoning, stats, trace_blocks: traceBlocks, artifacts }
             : m;
+        });
+      };
+
+      const attachArtifactsToLatestAssistant = () => {
+        if (turnArtifacts.length === 0) return;
+        let assistantIndex = -1;
+        for (let i = chain.length - 1; i >= 0; i--) {
+          if (chain[i].role === "assistant") {
+            assistantIndex = i;
+            break;
+          }
+        }
+        if (assistantIndex < 0) return;
+        const turnIds = new Set(turnArtifacts.map((artifact) => artifact.id));
+        chain = chain.map((msg, index) => {
+          const kept = msg.artifacts?.filter(
+            (artifact) => !turnIds.has(artifact.id),
+          );
+          const artifacts =
+            index === assistantIndex
+              ? mergeArtifacts(kept, turnArtifacts)
+              : kept;
+          return {
+            ...msg,
+            artifacts: artifacts?.length ? artifacts : undefined,
+          };
+        });
+        const extras = extrasByIndex.get(assistantIndex);
+        extrasByIndex.set(assistantIndex, {
+          ...extras,
+          artifacts: mergeArtifacts(extras?.artifacts, turnArtifacts),
         });
       };
 
@@ -324,6 +478,7 @@ export default function ChatPage() {
           },
           onContentDelta: (delta) => {
             if (!owns()) return;
+            turnContent += delta;
             setStreaming((s) => (s ? { ...s, content: s.content + delta } : s));
           },
           onReasoningDelta: (delta) => {
@@ -361,6 +516,7 @@ export default function ChatPage() {
             }
             seenChainLength = fullChain.length;
             chain = decorate(fullChain);
+            attachArtifactsToLatestAssistant();
             const decorated = chain;
             setStreaming((s) =>
               s
@@ -380,6 +536,16 @@ export default function ChatPage() {
             segmentStats = s;
             setStreaming((cur) => (cur ? { ...cur, stats: s } : cur));
           },
+          onArtifact: (artifact) => {
+            if (!owns()) return;
+            turnArtifacts = mergeArtifacts(turnArtifacts, [artifact]);
+            setArtifactsById((previous) => ({
+              ...previous,
+              [artifact.id]: { ...previous[artifact.id], ...artifact },
+            }));
+            attachArtifactsToLatestAssistant();
+            setStreaming((s) => (s ? { ...s, chain } : s));
+          },
           onApprovalRequired: (toolCalls) => {
             approvals = toolCalls;
           },
@@ -398,24 +564,64 @@ export default function ChatPage() {
             // without a final answer (error, stop, or tool iteration limit).
             // Dropping it would make the tool calls and reasoning vanish.
             if (chain.length === 0) return;
-            const committed = chain;
+            let committed = chain;
+            if (turnArtifacts.length > 0) {
+              const turnIds = new Set(
+                turnArtifacts.map((artifact) => artifact.id),
+              );
+              let assistantIndex = -1;
+              for (let i = committed.length - 1; i >= 0; i--) {
+                if (committed[i].role === "assistant") {
+                  assistantIndex = i;
+                  break;
+                }
+              }
+              if (assistantIndex >= 0) {
+                committed = committed.map((msg, index) => {
+                  const kept = msg.artifacts?.filter(
+                    (artifact) => !turnIds.has(artifact.id),
+                  );
+                  const artifacts =
+                    index === assistantIndex
+                      ? mergeArtifacts(kept, turnArtifacts)
+                      : kept;
+                  return {
+                    ...msg,
+                    artifacts: artifacts?.length ? artifacts : undefined,
+                  };
+                });
+              }
+            }
             setMessages(committed);
             const lastMsg = committed[committed.length - 1];
-            if (!hadError && lastMsg?.role === "assistant") {
-              if (approvals?.length) {
-                // Calls to always-allowed tools are answered here without
-                // prompting; anything else waits for the user.
-                const allowed = alwaysAllowRef.current;
-                const auto: Record<string, ToolDecision> = {};
-                for (const tc of approvals) {
-                  if (allowed.includes(tc.name)) auto[tc.id] = "approve";
-                }
-                if (Object.keys(auto).length === approvals.length) {
-                  submit(committed, { toolDecisions: auto });
-                } else {
-                  setApprovalDecisions(auto);
-                  setPendingApprovals(approvals);
-                }
+            // Pausing for approval is not a finished answer. When the paused
+            // backend did not add an assistant message (the harness path), keep
+            // this turn's output above the approval card instead of dropping it
+            // with the streaming state.
+            const paused = !hadError && !!approvals?.length;
+            if (paused && lastMsg?.role !== "assistant") {
+              setPausedTurn({
+                content: turnContent,
+                reasoning: segmentReasoning,
+                blocks: segmentBlocks,
+                stats: segmentStats,
+              });
+            } else {
+              setPausedTurn(null);
+            }
+            if (!hadError && approvals?.length) {
+              // Calls to always-allowed tools are answered here without
+              // prompting; anything else waits for the user.
+              const allowed = alwaysAllowRef.current;
+              const auto: Record<string, ToolDecision> = {};
+              for (const tc of approvals) {
+                if (allowed.includes(tc.name)) auto[tc.id] = "approve";
+              }
+              if (Object.keys(auto).length === approvals.length) {
+                submit(committed, { toolDecisions: auto, paused: true });
+              } else {
+                setApprovalDecisions(auto);
+                setPendingApprovals(approvals);
               }
             }
           },
@@ -429,11 +635,13 @@ export default function ChatPage() {
           toolDecisions: resume?.toolDecisions,
           agent: agentType ?? "react",
           mode: permissionMode ?? "readonly",
+          model: chatModel ?? undefined,
         },
       );
     },
     [
       agentType,
+      chatModel,
       permissionMode,
       setStoredConversationId,
       supportsThinking,
@@ -448,7 +656,10 @@ export default function ChatPage() {
       setApprovalDecisions(next);
       if (!pendingApprovals) return;
       if (!pendingApprovals.every((tc) => next[tc.id] !== undefined)) return;
-      submitConversation(messages, { toolDecisions: next });
+      submitConversation(messages, {
+        toolDecisions: next,
+        paused: true,
+      });
     },
     [messages, pendingApprovals, submitConversation],
   );
@@ -553,6 +764,7 @@ export default function ChatPage() {
     loadingRef.current = false;
     setIsLoading(false);
     setStreaming(null);
+    setPausedTurn(null);
     setMessages([]);
     setInput("");
     setAttachedEventId(null);
@@ -561,9 +773,147 @@ export default function ChatPage() {
     setPendingApprovals(null);
     setApprovalDecisions({});
     setBlockOpenState({});
+    setArtifactsById({});
+    setSelectedArtifactId(null);
+    dismissedArtifactIdsRef.current.clear();
     conversationIdRef.current = null;
     clearStoredConversationId();
   }, [clearStoredConversationId]);
+
+  useEffect(() => {
+    artifactsByIdRef.current = artifactsById;
+  }, [artifactsById]);
+
+  const applyArtifactUpdates = useCallback((updated: ChatArtifact[]) => {
+    if (updated.length === 0) return;
+
+    const updates = new Map(
+      updated.map((artifact) => [artifact.id, artifact] as const),
+    );
+    const previous = artifactsByIdRef.current;
+    setArtifactsById((current) => {
+      const next = { ...current };
+      for (const [id, artifact] of updates) {
+        next[id] = { ...next[id], ...artifact };
+      }
+      return next;
+    });
+
+    // An export finishing on the server is the moment the video becomes
+    // watchable. Open it for the user automatically, unless they dismissed
+    // its panel or are already looking at another artifact. Without this the
+    // answer only says the export is done while the preview stays hidden.
+    const justReady = updated.find(
+      (artifact) =>
+        artifact.status === "ready" &&
+        previous[artifact.id]?.status === "queued" &&
+        !dismissedArtifactIdsRef.current.has(artifact.id),
+    );
+    if (justReady) {
+      setSelectedArtifactId((current) => current ?? justReady.id);
+    }
+
+    const mergeIntoMessages = (list: ChatMessage[]) =>
+      list.map((message) => {
+        if (!message.artifacts?.length) return message;
+        let changed = false;
+        const artifacts = message.artifacts.map((artifact) => {
+          const update = updates.get(artifact.id);
+          if (!update) return artifact;
+          changed = true;
+          return { ...artifact, ...update };
+        });
+        return changed ? { ...message, artifacts } : message;
+      });
+    setMessages(mergeIntoMessages);
+    setStreaming((current) =>
+      current
+        ? { ...current, chain: mergeIntoMessages(current.chain) }
+        : current,
+    );
+  }, []);
+
+  const refetchArtifacts = useCallback(async () => {
+    const conversationId = conversationIdRef.current;
+    if (!conversationId) return;
+    applyArtifactUpdates(await listChatArtifacts(conversationId));
+  }, [applyArtifactUpdates]);
+
+  const hasQueuedArtifacts = useMemo(
+    () =>
+      Object.values(artifactsById).some(
+        (artifact) => artifact.status === "queued",
+      ),
+    [artifactsById],
+  );
+
+  // A queued video flips to ready when the export job finishes. Poll until
+  // every artifact has a final status so the chip becomes clickable and an
+  // already open preview panel picks up the file without a reload.
+  useEffect(() => {
+    if (!hasQueuedArtifacts) return;
+    const timer = window.setInterval(() => {
+      void refetchArtifacts().catch(() => {});
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [hasQueuedArtifacts, refetchArtifacts]);
+
+  const handleOpenArtifact = useCallback(
+    (artifact: ChatArtifact | null, artifactId?: string) => {
+      const targetId = artifact?.id ?? artifactId;
+      if (!targetId) return;
+      if (artifact) {
+        setArtifactsById((previous) => ({
+          ...previous,
+          [artifact.id]: { ...previous[artifact.id], ...artifact },
+        }));
+      }
+      setSelectedArtifactId(targetId);
+
+      // Stream chunks only carry the identity of an artifact, and a queued
+      // video becomes ready later, so refresh the list before showing it.
+      void refetchArtifacts().catch(() => {
+        // Keep whatever the transcript already knew about the artifact.
+      });
+    },
+    [refetchArtifacts],
+  );
+
+  const handleArtifactUpdated = useCallback(
+    (artifact: ChatArtifact) => {
+      applyArtifactUpdates([artifact]);
+    },
+    [applyArtifactUpdates],
+  );
+
+  const handleDeleteArtifact = useCallback(async (artifact: ChatArtifact) => {
+    await deleteChatArtifact(artifact.id);
+    setArtifactsById((previous) => {
+      const next = { ...previous };
+      delete next[artifact.id];
+      return next;
+    });
+    const withoutArtifact = (list: ChatMessage[]) =>
+      list.map((message) => {
+        if (!message.artifacts?.some((item) => item.id === artifact.id)) {
+          return message;
+        }
+        const artifacts = message.artifacts.filter(
+          (item) => item.id !== artifact.id,
+        );
+        return {
+          ...message,
+          artifacts: artifacts.length ? artifacts : undefined,
+        };
+      });
+    setMessages(withoutArtifact);
+    setStreaming((current) =>
+      current ? { ...current, chain: withoutArtifact(current.chain) } : current,
+    );
+    setSelectedArtifactId((current) =>
+      current === artifact.id ? null : current,
+    );
+  }, []);
 
   const handleEditSubmit = useCallback(
     (_messageIndex: number, newContent: string) => {
@@ -589,6 +939,9 @@ export default function ChatPage() {
   const renderTail = renderList[renderList.length - 1];
   const finalShown =
     renderTail?.role === "assistant" && hasText(renderTail.content);
+  const selectedArtifact = selectedArtifactId
+    ? (artifactsById[selectedArtifactId] ?? null)
+    : null;
 
   const renderMessage = (msg: ChatMessage, i: number) => {
     if (msg.role === "system" || msg.role === "tool") return null;
@@ -639,6 +992,9 @@ export default function ChatPage() {
             showStats={showStats}
           />
         )}
+        {msg.artifacts?.length ? (
+          <ChatArtifactChips artifacts={msg.artifacts} />
+        ) : null}
         {similar ? (
           <ChatEventThumbnailsRow
             events={similar.results}
@@ -664,146 +1020,194 @@ export default function ChatPage() {
   );
 
   return (
-    <div className="flex size-full flex-col">
-      <div className="flex shrink-0 items-center justify-end gap-2 px-2 pb-3 pt-2 md:px-4 md:pt-4">
-        {hasStarted && (
-          <Button
-            className="flex items-center md:gap-2"
-            aria-label={t("new_chat")}
-            size="sm"
-            onClick={startNewChat}
-          >
-            <LuMessageSquarePlus className="text-secondary-foreground" />
-            <span className="hidden md:inline">{t("new_chat")}</span>
-          </Button>
-        )}
-        <ChatSettings
-          showStats={showStats ?? "while_generating"}
-          setShowStats={setShowStats}
-          autoScroll={autoScroll ?? true}
-          setAutoScroll={setAutoScroll}
-          alwaysAllowTools={alwaysAllowTools}
-          clearAlwaysAllowTools={clearAlwaysAllowTools}
-          agent={agentType ?? "react"}
-          setAgent={setAgentType}
-          mode={permissionMode ?? "readonly"}
-          setMode={setPermissionMode}
-        />
-      </div>
-      <div
-        ref={scrollRef}
-        className="scrollbar-container flex min-h-0 flex-1 flex-col overflow-y-auto"
-      >
-        <div className="flex flex-1 justify-center px-2 md:px-4">
-          <div className="flex w-full flex-col xl:w-[50%] 3xl:w-[35%]">
-            {hasStarted ? (
-              <div className="flex w-full flex-1 flex-col gap-3 pb-3">
-                {renderList.map((msg, i) => renderMessage(msg, i))}
-                {pendingApprovals && !streaming && (
-                  <div className="flex flex-col gap-2">
-                    {pendingApprovals.map((tc) => (
-                      <ToolApprovalCard
-                        key={tc.id}
-                        toolCall={tc}
-                        decision={approvalDecisions[tc.id]}
-                        onApprove={handleApprove}
-                        onAlwaysAllow={handleAlwaysAllow}
-                        onReject={handleReject}
-                      />
-                    ))}
-                  </div>
-                )}
-                {streaming &&
-                  !finalShown &&
-                  (streaming.content ||
-                  streaming.reasoning ||
-                  streaming.blocks.length ? (
-                    <div className="flex flex-col gap-2">
-                      {(streaming.blocks.length > 0 ||
-                        hasText(streaming.reasoning)) && (
-                        <ReasoningBubble
-                          reasoning={streaming.reasoning}
-                          answerStarted={!!streaming.content}
-                          blocks={streaming.blocks}
-                          openState={blockOpenState}
-                          onOpenStateChange={handleBlockOpenChange}
-                        />
+    <ChatArtifactProvider onOpenArtifact={handleOpenArtifact}>
+      <div className="flex size-full flex-col">
+        <div className="flex shrink-0 items-center justify-end gap-2 px-2 pb-3 pt-2 md:px-4 md:pt-4">
+          {hasStarted && (
+            <Button
+              className="flex items-center md:gap-2"
+              aria-label={t("new_chat")}
+              size="sm"
+              onClick={startNewChat}
+            >
+              <LuMessageSquarePlus className="text-secondary-foreground" />
+              <span className="hidden md:inline">{t("new_chat")}</span>
+            </Button>
+          )}
+          <ChatSettings
+            showStats={showStats ?? "while_generating"}
+            setShowStats={setShowStats}
+            autoScroll={autoScroll ?? true}
+            setAutoScroll={setAutoScroll}
+            alwaysAllowTools={alwaysAllowTools}
+            clearAlwaysAllowTools={clearAlwaysAllowTools}
+            agent={agentType ?? "react"}
+            setAgent={setAgentType}
+            mode={permissionMode ?? "readonly"}
+            setMode={setPermissionMode}
+          />
+        </div>
+        <div
+          ref={scrollRef}
+          className="scrollbar-container flex min-h-0 flex-1 flex-col overflow-y-auto"
+        >
+          <div className="flex flex-1 justify-center px-2 md:px-4">
+            <div className="flex w-full flex-col xl:w-[50%] 3xl:w-[35%]">
+              {hasStarted ? (
+                <div className="flex w-full flex-1 flex-col gap-3 pb-3">
+                  {renderList.map((msg, i) => renderMessage(msg, i))}
+                  {(pausedTurn || pendingApprovals) && (
+                    <div ref={approvalFocusRef} className="flex flex-col gap-2">
+                      {pausedTurn && !streaming && (
+                        <>
+                          {(pausedTurn.blocks.length > 0 ||
+                            hasText(pausedTurn.reasoning)) && (
+                            <ReasoningBubble
+                              reasoning={pausedTurn.reasoning}
+                              answerStarted={!!pausedTurn.content}
+                              blocks={pausedTurn.blocks}
+                              openState={blockOpenState}
+                              onOpenStateChange={handleBlockOpenChange}
+                            />
+                          )}
+                          {pausedTurn.content && (
+                            <MessageBubble
+                              role="assistant"
+                              content={pausedTurn.content}
+                              messageIndex={-1}
+                              isComplete
+                              stats={pausedTurn.stats}
+                              showStats={showStats}
+                            />
+                          )}
+                        </>
                       )}
-                      {streaming.content && (
-                        <MessageBubble
-                          role="assistant"
-                          content={streaming.content}
-                          messageIndex={-1}
-                          isComplete={false}
-                          stats={streaming.stats}
-                          showStats={showStats}
-                        />
-                      )}
+                      {pendingApprovals &&
+                        !streaming &&
+                        pendingApprovals.map((tc) => (
+                          <ToolApprovalCard
+                            key={tc.id}
+                            toolCall={tc}
+                            decision={approvalDecisions[tc.id]}
+                            onApprove={handleApprove}
+                            onAlwaysAllow={handleAlwaysAllow}
+                            onReject={handleReject}
+                          />
+                        ))}
                     </div>
-                  ) : (
-                    processingDots
-                  ))}
-                {error && (
-                  <p
-                    className="flex items-center gap-1.5 self-start text-sm text-destructive"
-                    role="alert"
-                  >
-                    <LuCircleAlert className="size-3.5 shrink-0" />
-                    {error}
-                  </p>
-                )}
-                {notice && (
-                  <p
-                    className="flex items-center gap-1.5 self-start text-sm text-muted-foreground"
-                    role="status"
-                  >
-                    <LuCircleAlert className="size-3.5 shrink-0" />
-                    {notice.code === "harness_unavailable"
-                      ? t("notice.harness_unavailable")
-                      : notice.message}
-                  </p>
-                )}
-              </div>
-            ) : (
-              <ChatStartingState
-                onSendMessage={(message) => {
-                  setInput("");
-                  submitConversation([{ role: "user", content: message }]);
-                }}
+                  )}
+                  {streaming &&
+                    !finalShown &&
+                    (streaming.content ||
+                    streaming.reasoning ||
+                    streaming.blocks.length ? (
+                      <div className="flex flex-col gap-2">
+                        {(streaming.blocks.length > 0 ||
+                          hasText(streaming.reasoning)) && (
+                          <ReasoningBubble
+                            reasoning={streaming.reasoning}
+                            answerStarted={!!streaming.content}
+                            blocks={streaming.blocks}
+                            openState={blockOpenState}
+                            onOpenStateChange={handleBlockOpenChange}
+                          />
+                        )}
+                        {streaming.content && (
+                          <MessageBubble
+                            role="assistant"
+                            content={streaming.content}
+                            messageIndex={-1}
+                            isComplete={false}
+                            stats={streaming.stats}
+                            showStats={showStats}
+                          />
+                        )}
+                      </div>
+                    ) : (
+                      processingDots
+                    ))}
+                  {error && (
+                    <p
+                      className="flex items-center gap-1.5 self-start text-sm text-destructive"
+                      role="alert"
+                    >
+                      <LuCircleAlert className="size-3.5 shrink-0" />
+                      {error}
+                    </p>
+                  )}
+                  {notice && (
+                    <p
+                      className="flex items-center gap-1.5 self-start text-sm text-muted-foreground"
+                      role="status"
+                    >
+                      <LuCircleAlert className="size-3.5 shrink-0" />
+                      {notice.code === "harness_unavailable"
+                        ? t("notice.harness_unavailable")
+                        : notice.message}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <ChatStartingState
+                  onSendMessage={(message) => {
+                    setInput("");
+                    submitConversation([{ role: "user", content: message }]);
+                  }}
+                  supportsThinking={supportsThinking}
+                  thinkingEnabled={!!thinkingEnabled}
+                  setThinkingEnabled={setThinkingEnabled}
+                  models={chatModels}
+                  model={chatModel ?? undefined}
+                  setModel={setPreferredModel}
+                />
+              )}
+            </div>
+          </div>
+        </div>
+        {hasStarted && (
+          <div className="flex shrink-0 justify-center p-2 md:px-4 md:pb-4">
+            <div className="flex w-full xl:w-[50%] 3xl:w-[35%]">
+              <ChatComposer
+                input={input}
+                setInput={setInput}
+                sendMessage={sendMessage}
+                isLoading={isLoading}
+                disabled={pendingApprovals != null}
+                placeholder={
+                  pendingApprovals != null
+                    ? t("approval.placeholder")
+                    : t("placeholder")
+                }
+                attachedEventId={attachedEventId}
+                onClearAttachment={handleClearAttachment}
+                onAttach={setAttachedEventId}
+                onStop={stopGeneration}
+                recentEventIds={recentEventIds}
                 supportsThinking={supportsThinking}
                 thinkingEnabled={!!thinkingEnabled}
                 setThinkingEnabled={setThinkingEnabled}
+                models={chatModels}
+                model={chatModel ?? undefined}
+                setModel={setPreferredModel}
               />
-            )}
+            </div>
           </div>
-        </div>
+        )}
+        <ChatArtifactPanel
+          artifact={selectedArtifact}
+          open={!!selectedArtifactId}
+          onOpenChange={(open) => {
+            if (!open) {
+              setSelectedArtifactId((current) => {
+                if (current) dismissedArtifactIdsRef.current.add(current);
+                return null;
+              });
+            }
+          }}
+          onDelete={handleDeleteArtifact}
+          onArtifactUpdated={handleArtifactUpdated}
+        />
       </div>
-      {hasStarted && (
-        <div className="flex shrink-0 justify-center p-2 md:px-4 md:pb-4">
-          <div className="flex w-full xl:w-[50%] 3xl:w-[35%]">
-            <ChatComposer
-              input={input}
-              setInput={setInput}
-              sendMessage={sendMessage}
-              isLoading={isLoading}
-              disabled={pendingApprovals != null}
-              placeholder={
-                pendingApprovals != null
-                  ? t("approval.placeholder")
-                  : t("placeholder")
-              }
-              attachedEventId={attachedEventId}
-              onClearAttachment={handleClearAttachment}
-              onAttach={setAttachedEventId}
-              onStop={stopGeneration}
-              recentEventIds={recentEventIds}
-              supportsThinking={supportsThinking}
-              thinkingEnabled={!!thinkingEnabled}
-              setThinkingEnabled={setThinkingEnabled}
-            />
-          </div>
-        </div>
-      )}
-    </div>
+    </ChatArtifactProvider>
   );
 }

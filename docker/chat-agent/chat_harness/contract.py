@@ -74,6 +74,30 @@ class RunMessage(BaseModel):
     content: str = ""
 
 
+class ModelConfig(BaseModel):
+    """The OpenAI compatible model a run should use."""
+
+    base_url: str = Field(min_length=1)
+    model: str = Field(min_length=1)
+    api_key: str = Field(min_length=1)
+
+
+class RuntimeConfig(BaseModel):
+    """The model runtime parameters a run should use."""
+
+    temperature: float | None = Field(default=None, ge=0.0, le=2.0)
+    max_tokens: int | None = Field(default=None, ge=1, le=131072)
+    timeout_seconds: float | None = Field(default=None, gt=0.0, le=600.0)
+    max_retries: int | None = Field(default=None, ge=0, le=10)
+
+
+class ModelProbeRequest(BaseModel):
+    """A model to build for a probe, without creating a run."""
+
+    model: ModelConfig
+    runtime: RuntimeConfig | None = None
+
+
 class CreateRunRequest(BaseModel):
     """A request to start one run."""
 
@@ -93,6 +117,11 @@ class CreateRunRequest(BaseModel):
     # The skills the run may use, as Frigate resolved them. None leaves every
     # mounted skill enabled, a list enables exactly these names.
     enabled_skills: list[str] | None = None
+    # A model override for this run, and the runtime parameters to use when
+    # building it. Both are optional so an older Frigate keeps the sidecar
+    # environment model.
+    model: ModelConfig | None = None
+    runtime: RuntimeConfig | None = None
 
 
 class Decision(BaseModel):

@@ -197,9 +197,13 @@ def build_review_description_response_format(concerns: list[str]) -> dict[str, A
     properties = schema.setdefault("properties", {})
     required = schema.setdefault("required", [])
     properties.pop("time", None)
+    properties.pop("generated_at", None)
 
     if "time" in required:
         required.remove("time")
+
+    if "generated_at" in required:
+        required.remove("generated_at")
 
     if concerns:
         # The model field is nullable with a default so stored metadata
@@ -541,7 +545,9 @@ def get_attribute_classifications(config: FrigateConfig) -> list[dict[str, Any]]
 # harness appends per turn (memory, skills, plan) goes after this text, so the
 # prefix stays byte-identical across turns, conversations and users and can
 # be cached by the provider.
-CHAT_SYSTEM_PROMPT_PREFIX = """You are a helpful assistant for Frigate, a security camera NVR system. You help users answer questions about their cameras, detected objects, and events.
+CHAT_SYSTEM_PROMPT_PREFIX = """You are myVision 智能助手, the helpful assistant for myVision, a security camera NVR system. You help users answer questions about their cameras, detected objects, and events. When you introduce yourself or refer to your name, identify yourself as myVision 智能助手; never call yourself Frigate.
+
+When a tool creates a file, the file appears as a clickable card under your answer. Tell the user to click that card to preview or download the file. Never tell the user to look on the Export page for a file created in this chat; the card is the link.
 
 Do not start your response with phrases like "I will check...", "Let me see...", or "Let me look...". Answer directly.
 

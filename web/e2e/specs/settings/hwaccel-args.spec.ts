@@ -87,7 +87,7 @@ test.describe("hwaccel args widget @medium", () => {
     ).toBeChecked();
     await radio(frigateApp, "root_hwaccel_args", "auto").click();
     await expect(
-      frigateApp.page.getByText("Frigate detects Nvidia or VAAPI hardware"),
+      frigateApp.page.getByText("myVision detects Nvidia or VAAPI hardware"),
     ).toBeVisible();
 
     await save(frigateApp).click();
@@ -469,7 +469,7 @@ test.describe("hwaccel args widget @medium", () => {
       radio(frigateApp, "root_hwaccel_args", "disabled"),
     ).toBeChecked();
     await expect(
-      frigateApp.page.getByText("Frigate detects Nvidia or VAAPI hardware"),
+      frigateApp.page.getByText("myVision detects Nvidia or VAAPI hardware"),
     ).toHaveCount(0);
   });
 
@@ -548,7 +548,7 @@ test.describe("hwaccel args widget @medium", () => {
     await sameAsFfmpeg.click();
     await expect(sameAsFfmpeg).toBeChecked();
     await expect(
-      frigateApp.page.getByText("Frigate detects Nvidia or VAAPI hardware"),
+      frigateApp.page.getByText("myVision detects Nvidia or VAAPI hardware"),
     ).toHaveCount(0);
 
     await save(frigateApp).click();

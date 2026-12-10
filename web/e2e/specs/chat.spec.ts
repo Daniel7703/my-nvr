@@ -6,6 +6,7 @@
  */
 
 import { test, expect, type FrigateApp } from "../fixtures/frigate-test";
+import { PLACEHOLDER_PNG } from "../helpers/api-mocker";
 
 /**
  * Install a window.fetch override on the page so that POSTs to
@@ -853,6 +854,100 @@ test.describe("Chat — restoring a conversation @medium", () => {
   });
 });
 
+test.describe("Chat — harness approval pause @medium", () => {
+  test("a pause before the assistant message keeps the reasoning and asks for approval", async ({
+    frigateApp,
+  }) => {
+    const history = [{ role: "user", content: "WORD方式发给我" }];
+    const pausedChunks = [
+      { type: "conversation", conversation_id: "conv-harness-pause" },
+      { type: "reasoning", delta: "I need to write the Word report." },
+      { type: "messages", messages: history },
+      {
+        type: "approval_required",
+        tool_calls: [
+          {
+            id: "call-word",
+            name: "create_report",
+            arguments: { format: "docx" },
+          },
+        ],
+      },
+      { type: "done" },
+    ];
+    const resumeChunks = [
+      { type: "conversation", conversation_id: "conv-harness-pause" },
+      { type: "content", delta: "Word report ready." },
+      {
+        type: "messages",
+        messages: [
+          ...history,
+          { role: "assistant", content: "Word report ready." },
+        ],
+      },
+      { type: "done" },
+    ];
+    await installChatStreamOverride(frigateApp, pausedChunks, {
+      resumeChunks,
+    });
+
+    await frigateApp.goto("/chat");
+    const input = frigateApp.page.getByPlaceholder(/ask/i);
+    await expect(input).toBeVisible({ timeout: 10_000 });
+    await input.fill("WORD方式发给我");
+    await input.press("Enter");
+
+    // The harness paused without adding an assistant message. The reasoning
+    // and the approval prompt must both stay on screen.
+    await expect(
+      frigateApp.page.getByRole("group", { name: /approve create report/i }),
+    ).toBeVisible({ timeout: 10_000 });
+    await expect(
+      frigateApp.page.getByText("I need to write the Word report."),
+    ).toBeVisible();
+
+    const approval = frigateApp.page.getByRole("group", {
+      name: /approve create report/i,
+    });
+    await approval.getByRole("button", { name: "Approve" }).click();
+
+    await expect(frigateApp.page.getByText("Word report ready.")).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect
+      .poll(
+        () =>
+          frigateApp.page.evaluate(
+            () =>
+              (window as unknown as { __chatRequests: unknown[] })
+                .__chatRequests?.length ?? 0,
+          ),
+        { timeout: 5_000 },
+      )
+      .toBe(2);
+
+    const request = await frigateApp.page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            __chatRequests: Array<{
+              body: {
+                conversation_id?: string;
+                message?: unknown;
+                messages?: unknown;
+                tool_decisions?: Record<string, string>;
+              };
+            }>;
+          }
+        ).__chatRequests[1],
+    );
+    expect(request.body.conversation_id).toBe("conv-harness-pause");
+    expect(request.body.message).toBeUndefined();
+    expect(request.body.messages).toBeUndefined();
+    expect(request.body.tool_decisions).toEqual({ "call-word": "approve" });
+  });
+});
+
 test.describe("Chat — trace blocks @medium", () => {
   test("blocks start collapsed and collapsing a parent hides its children", async ({
     frigateApp,
@@ -1671,6 +1766,599 @@ test.describe("Chat — agent unavailable @medium", () => {
     await expect(
       frigateApp.page.getByText("Hello", { exact: true }).first(),
     ).toBeVisible();
+  });
+});
+
+test.describe("Chat — artifacts @medium", () => {
+  const assistantTurn = (content: string) => [
+    { role: "system", content: "sys" },
+    { role: "user", content: "show me the result" },
+    { role: "assistant", content },
+  ];
+
+  const imageArtifact = {
+    id: "art-1",
+    conversation_id: "conv-artifacts",
+    message_id: "m2",
+    name: "snapshot.png",
+    kind: "image",
+    status: "ready",
+    media_type: "image/png",
+    size_bytes: 2048,
+    preview: null,
+  };
+
+  /**
+   * Mock the artifact list, content, and delete endpoints. The returned
+   * array records every request so a test can assert the delete call.
+   */
+  async function installArtifactRoutes(
+    frigateApp: FrigateApp,
+    artifacts: Record<string, unknown>[],
+  ) {
+    const requests: Array<{ method: string; url: string }> = [];
+    await frigateApp.page.route("**/api/chat/artifacts**", (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      requests.push({ method: request.method(), url: url.pathname });
+
+      if (url.pathname.endsWith("/content")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "image/png",
+          body: PLACEHOLDER_PNG,
+        });
+      }
+      if (request.method() === "DELETE") {
+        return route.fulfill({ json: { success: true } });
+      }
+      return route.fulfill({ json: { artifacts } });
+    });
+    return requests;
+  }
+
+  function closePanelButton(frigateApp: FrigateApp) {
+    return frigateApp.page.getByRole("button", {
+      name: frigateApp.isMobile ? "Go back" : "Close",
+    });
+  }
+
+  test("a ready artifact chip opens the panel, closes, and opens again", async ({
+    frigateApp,
+  }) => {
+    await installArtifactRoutes(frigateApp, [imageArtifact]);
+    await installChatStreamOverride(frigateApp, [
+      { type: "conversation", conversation_id: "conv-artifacts" },
+      { type: "content", delta: "The snapshot is ready." },
+      { type: "artifact", artifact: imageArtifact },
+      { type: "messages", messages: assistantTurn("The snapshot is ready.") },
+      { type: "done" },
+    ]);
+
+    await frigateApp.goto("/chat");
+    const input = frigateApp.page.getByPlaceholder(/ask/i);
+    await expect(input).toBeVisible({ timeout: 10_000 });
+    await input.fill("show me the result");
+    await input.press("Enter");
+
+    const chip = frigateApp.page.getByRole("button", {
+      name: "Open snapshot.png (Ready)",
+    });
+    await expect(chip).toBeVisible({ timeout: 10_000 });
+
+    await chip.click();
+    const heading = frigateApp.page.getByRole("heading", {
+      name: "snapshot.png",
+    });
+    await expect(heading).toBeVisible({ timeout: 10_000 });
+    await expect(
+      frigateApp.page.getByRole("img", { name: "snapshot.png" }),
+    ).toBeVisible({ timeout: 10_000 });
+
+    await closePanelButton(frigateApp).click();
+    await expect(heading).toBeHidden({ timeout: 10_000 });
+
+    await chip.click();
+    await expect(heading).toBeVisible({ timeout: 10_000 });
+    if (frigateApp.isMobile) {
+      await closePanelButton(frigateApp).click();
+    } else {
+      // The desktop sheet closes on Escape.
+      await frigateApp.page.keyboard.press("Escape");
+    }
+    await expect(heading).toBeHidden({ timeout: 10_000 });
+  });
+
+  test("an artifact link in the answer opens the panel without navigating", async ({
+    frigateApp,
+  }) => {
+    const reportArtifact = {
+      id: "art-report",
+      conversation_id: "conv-artifacts",
+      message_id: "m2",
+      name: "report.docx",
+      kind: "docx",
+      status: "ready",
+      media_type:
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      size_bytes: 4096,
+      preview: {
+        format: "docx",
+        title: "Report",
+        blocks: [{ type: "paragraph", text: "Report body preview." }],
+      },
+    };
+    await installArtifactRoutes(frigateApp, [reportArtifact]);
+    await installChatStreamOverride(frigateApp, [
+      { type: "conversation", conversation_id: "conv-artifacts" },
+      {
+        type: "content",
+        delta:
+          "Here is the report: [download the report](/chat/artifacts/art-report).",
+      },
+      {
+        type: "messages",
+        messages: assistantTurn(
+          "Here is the report: [download the report](/chat/artifacts/art-report).",
+        ),
+      },
+      { type: "done" },
+    ]);
+
+    await frigateApp.goto("/chat");
+    const input = frigateApp.page.getByPlaceholder(/ask/i);
+    await expect(input).toBeVisible({ timeout: 10_000 });
+    await input.fill("show me the result");
+    await input.press("Enter");
+
+    const link = frigateApp.page.getByRole("link", {
+      name: "download the report",
+    });
+    await expect(link).toBeVisible({ timeout: 10_000 });
+    await link.click();
+
+    await expect(
+      frigateApp.page.getByRole("heading", { name: "report.docx" }),
+    ).toBeVisible({ timeout: 10_000 });
+    await expect(
+      frigateApp.page.getByText("Report body preview."),
+    ).toBeVisible();
+    // The click opened the panel instead of following the link.
+    expect(new URL(frigateApp.page.url()).pathname).toBe("/chat");
+  });
+
+  test("a queued artifact opens a pending panel while a failed one stays closed", async ({
+    frigateApp,
+  }) => {
+    const queued = {
+      id: "art-queued",
+      name: "front door.mp4",
+      kind: "video",
+      status: "queued",
+    };
+    const failed = {
+      id: "art-failed",
+      name: "broken.xlsx",
+      kind: "xlsx",
+      status: "failed",
+    };
+    await installArtifactRoutes(frigateApp, [queued, failed]);
+    await installChatStreamOverride(frigateApp, [
+      { type: "conversation", conversation_id: "conv-artifacts" },
+      { type: "content", delta: "Two artifacts." },
+      { type: "artifact", artifact: queued },
+      { type: "artifact", artifact: failed },
+      { type: "messages", messages: assistantTurn("Two artifacts.") },
+      { type: "done" },
+    ]);
+
+    await frigateApp.goto("/chat");
+    const input = frigateApp.page.getByPlaceholder(/ask/i);
+    await expect(input).toBeVisible({ timeout: 10_000 });
+    await input.fill("show me the result");
+    await input.press("Enter");
+
+    const queuedChip = frigateApp.page.getByRole("button", {
+      name: /open front door\.mp4/i,
+    });
+    await expect(queuedChip).toBeVisible({ timeout: 10_000 });
+    await expect(
+      frigateApp.page.getByRole("button", { name: /open broken\.xlsx/i }),
+    ).toHaveCount(0);
+    await expect(frigateApp.page.getByText("broken.xlsx")).toBeVisible();
+    await expect(frigateApp.page.getByText("Preparing").last()).toBeVisible();
+    await expect(frigateApp.page.getByText("Unavailable").last()).toBeVisible();
+
+    await queuedChip.click();
+    await expect(
+      frigateApp.page.getByRole("heading", { name: "front door.mp4" }),
+    ).toBeVisible({ timeout: 10_000 });
+    await expect(
+      frigateApp.page.getByText(
+        "This artifact is still being prepared. It will be available once the export finishes.",
+      ),
+    ).toBeVisible();
+  });
+
+  test("deleting an artifact asks for confirmation and removes its link", async ({
+    frigateApp,
+  }) => {
+    const requests = await installArtifactRoutes(frigateApp, [imageArtifact]);
+    await installChatStreamOverride(frigateApp, [
+      { type: "conversation", conversation_id: "conv-artifacts" },
+      { type: "content", delta: "The snapshot is ready." },
+      { type: "artifact", artifact: imageArtifact },
+      { type: "messages", messages: assistantTurn("The snapshot is ready.") },
+      { type: "done" },
+    ]);
+
+    await frigateApp.goto("/chat");
+    const input = frigateApp.page.getByPlaceholder(/ask/i);
+    await expect(input).toBeVisible({ timeout: 10_000 });
+    await input.fill("show me the result");
+    await input.press("Enter");
+
+    const chip = frigateApp.page.getByRole("button", {
+      name: "Open snapshot.png (Ready)",
+    });
+    await chip.click();
+    await expect(
+      frigateApp.page.getByRole("heading", { name: "snapshot.png" }),
+    ).toBeVisible({ timeout: 10_000 });
+
+    await frigateApp.page.getByRole("button", { name: "Delete" }).click();
+    const confirm = frigateApp.page.getByRole("alertdialog");
+    await expect(confirm.getByText("Delete this artifact?")).toBeVisible();
+    const deleteRequest = frigateApp.page.waitForRequest(
+      (request) =>
+        request.method() === "DELETE" &&
+        new URL(request.url()).pathname === "/api/chat/artifacts/art-1",
+    );
+    await confirm.getByRole("button", { name: "Delete" }).click();
+
+    await expect(
+      frigateApp.page.getByRole("heading", { name: "snapshot.png" }),
+    ).toBeHidden({ timeout: 10_000 });
+    await expect(chip).toHaveCount(0);
+    await deleteRequest;
+    // The list was refreshed from the server while the panel was open.
+    expect(requests).toContainEqual({
+      method: "GET",
+      url: "/api/chat/artifacts",
+    });
+  });
+
+  test("a restored conversation shows each artifact once", async ({
+    frigateApp,
+  }) => {
+    const storedChain = assistantTurn("The snapshot is ready.");
+    await frigateApp.page.route(/\/chat\/conversations\//, async (route) => {
+      if (route.request().method() !== "GET") {
+        return route.fallback();
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          conversation: { id: "conv-restored-artifacts", title: null },
+          messages: [
+            {
+              id: "m1",
+              seq: 1,
+              role: "user",
+              content: "show me the result",
+              tool_calls: null,
+              tool_call_id: null,
+              name: null,
+            },
+            {
+              id: "m2",
+              seq: 2,
+              role: "assistant",
+              content: "The snapshot is ready.",
+              tool_calls: null,
+              tool_call_id: null,
+              name: null,
+            },
+          ],
+          trace_blocks: [],
+          pending_approvals: [],
+          artifacts: [
+            {
+              id: "art-restored",
+              conversation_id: "conv-restored-artifacts",
+              message_id: "m2",
+              name: "snapshot.png",
+              kind: "image",
+              status: "ready",
+              media_type: "image/png",
+              size_bytes: 2048,
+              preview: null,
+            },
+          ],
+        }),
+      });
+    });
+
+    await installChatStreamOverride(frigateApp, [
+      { type: "conversation", conversation_id: "conv-restored-artifacts" },
+      { type: "content", delta: "The snapshot is ready." },
+      { type: "messages", messages: storedChain },
+      { type: "done" },
+    ]);
+    await frigateApp.goto("/chat");
+    const input = frigateApp.page.getByPlaceholder(/ask/i);
+    await expect(input).toBeVisible({ timeout: 10_000 });
+    await input.fill("show me the result");
+    await input.press("Enter");
+    await expect(
+      frigateApp.page.getByText("The snapshot is ready."),
+    ).toBeVisible({ timeout: 10_000 });
+
+    await frigateApp.page.reload();
+    await frigateApp.page.waitForSelector("#pageRoot", { timeout: 10_000 });
+
+    const restored = frigateApp.page.getByRole("button", {
+      name: "Open snapshot.png (Ready)",
+    });
+    await expect(restored).toHaveCount(1, { timeout: 10_000 });
+    // Reopening a conversation shows its newest finished artifact immediately
+    // instead of hiding the preview behind the file card.
+    await expect(
+      frigateApp.page.getByRole("heading", { name: "snapshot.png" }),
+    ).toBeVisible({ timeout: 10_000 });
+  });
+
+  test.describe("camera tuning patches", () => {
+    test.use({ expectedErrors: [/409|400|Conflict|Bad Request/] });
+
+    const patchArtifact = {
+      id: "art-patch",
+      conversation_id: "conv-artifacts",
+      message_id: "m2",
+      name: "camera-tuning-front_door.yaml",
+      kind: "yaml",
+      status: "ready",
+      media_type: "application/yaml",
+      size_bytes: 512,
+      preview: {
+        format: "yaml",
+        category: "config_patch",
+        title: "Camera tuning patch for front_door",
+        camera: "front_door",
+        rationale: "Reduce missed motion at dusk.",
+        changes: [
+          {
+            path: "motion.threshold",
+            before: 30,
+            after: 40,
+            reason: "Reduce missed motion at dusk.",
+          },
+        ],
+        baseline: { "motion.threshold": 30 },
+        observations: { skipped_pct: 12.5, detection_fps: 1.2 },
+        requires_restart: false,
+        restart_fields: [],
+        status: "pending",
+        created_at: "2026-01-02T03:04:05+00:00",
+      },
+    };
+
+    async function openPatchPanel(frigateApp: FrigateApp) {
+      await installArtifactRoutes(frigateApp, [patchArtifact]);
+      await installChatStreamOverride(frigateApp, [
+        { type: "conversation", conversation_id: "conv-artifacts" },
+        { type: "content", delta: "Here is the tuning patch." },
+        { type: "artifact", artifact: patchArtifact },
+        {
+          type: "messages",
+          messages: assistantTurn("Here is the tuning patch."),
+        },
+        { type: "done" },
+      ]);
+
+      await frigateApp.page.goto("/chat");
+      const input = frigateApp.page.getByPlaceholder(/ask/i);
+      await expect(input).toBeVisible({ timeout: 10_000 });
+      await input.fill("tune the camera");
+      await input.press("Enter");
+
+      const chip = frigateApp.page.getByRole("button", {
+        name: `Open ${patchArtifact.name} (Ready)`,
+      });
+      await expect(chip).toBeVisible({ timeout: 10_000 });
+      await chip.click();
+      await expect(
+        frigateApp.page.getByRole("heading", { name: patchArtifact.name }),
+      ).toBeVisible({ timeout: 10_000 });
+    }
+
+    test("an admin sees the patch and applies it", async ({ frigateApp }) => {
+      const applyRequest = frigateApp.page.waitForRequest(
+        (request) =>
+          request.method() === "POST" &&
+          new URL(request.url()).pathname ===
+            "/api/camera_tuning/patches/art-patch/apply",
+      );
+      await frigateApp.page.route(
+        "**/api/camera_tuning/patches/*/apply",
+        (route) =>
+          route.fulfill({
+            json: {
+              success: true,
+              artifact_id: "art-patch",
+              status: "applied",
+              applied_at: "2026-01-02T03:05:00+00:00",
+              backup_path: "/config/config.yml.bak.20260102-030500-000000",
+              requires_restart: false,
+              restart_fields: [],
+            },
+          }),
+      );
+
+      await openPatchPanel(frigateApp);
+
+      const row = frigateApp.page.getByRole("row", {
+        name: /motion\.threshold/,
+      });
+      await expect(row).toContainText("30");
+      await expect(row).toContainText("40");
+      await expect(
+        frigateApp.page.getByText("Reduce missed motion at dusk.").first(),
+      ).toBeVisible();
+      await expect(
+        frigateApp.page.getByText("Measured evidence"),
+      ).toBeVisible();
+      await expect(
+        frigateApp.page.getByText(
+          "These settings apply without a camera restart.",
+        ),
+      ).toBeVisible();
+
+      await frigateApp.page
+        .getByRole("button", {
+          name: `Apply patch ${patchArtifact.name}`,
+        })
+        .click();
+
+      await expect(
+        frigateApp.page.getByText("Applied", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        frigateApp.page.getByText(
+          "Backup: /config/config.yml.bak.20260102-030500-000000",
+        ),
+      ).toBeVisible();
+      await applyRequest;
+      await expect(
+        frigateApp.page.getByRole("button", { name: /apply patch/i }),
+      ).toHaveCount(0);
+    });
+
+    test("a conflict shows drift and keeps the patch pending", async ({
+      frigateApp,
+    }) => {
+      await frigateApp.page.route(
+        "**/api/camera_tuning/patches/*/apply",
+        (route) =>
+          route.fulfill({
+            status: 409,
+            json: {
+              success: false,
+              message: "The camera configuration changed.",
+              drift: [{ path: "motion.threshold", expected: 30, current: 35 }],
+            },
+          }),
+      );
+
+      await openPatchPanel(frigateApp);
+      await frigateApp.page
+        .getByRole("button", {
+          name: `Apply patch ${patchArtifact.name}`,
+        })
+        .click();
+
+      await expect(frigateApp.page.getByRole("alert")).toContainText(
+        "The camera configuration changed since this patch was created.",
+      );
+      await expect(
+        frigateApp.page.getByText("motion.threshold: expected 30, current 35"),
+      ).toBeVisible();
+      await expect(
+        frigateApp.page.getByRole("button", {
+          name: `Apply patch ${patchArtifact.name}`,
+        }),
+      ).toBeVisible();
+    });
+
+    test("a failed apply shows an error and keeps the patch pending", async ({
+      frigateApp,
+    }) => {
+      await frigateApp.page.route(
+        "**/api/camera_tuning/patches/*/apply",
+        (route) =>
+          route.fulfill({
+            status: 400,
+            json: { success: false, message: "Invalid configuration." },
+          }),
+      );
+
+      await openPatchPanel(frigateApp);
+      await frigateApp.page
+        .getByRole("button", {
+          name: `Apply patch ${patchArtifact.name}`,
+        })
+        .click();
+
+      await expect(frigateApp.page.getByRole("alert")).toContainText(
+        "The patch could not be applied. The configuration was not changed.",
+      );
+      await expect(
+        frigateApp.page.getByRole("button", {
+          name: `Apply patch ${patchArtifact.name}`,
+        }),
+      ).toBeVisible();
+    });
+  });
+});
+
+test.describe("Chat — artifact panel mobile @medium @mobile", () => {
+  test.skip(({ frigateApp }) => !frigateApp.isMobile, "Mobile-only");
+
+  test("the panel is a full page and the back button closes it", async ({
+    frigateApp,
+  }) => {
+    const artifact = {
+      id: "art-mobile",
+      name: "snapshot.png",
+      kind: "image",
+      status: "ready",
+    };
+    await frigateApp.page.route("**/api/chat/artifacts**", (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname.endsWith("/content")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "image/png",
+          body: PLACEHOLDER_PNG,
+        });
+      }
+      return route.fulfill({ json: { artifacts: [artifact] } });
+    });
+    await installChatStreamOverride(frigateApp, [
+      { type: "conversation", conversation_id: "conv-mobile-artifact" },
+      { type: "content", delta: "The snapshot is ready." },
+      { type: "artifact", artifact },
+      {
+        type: "messages",
+        messages: [
+          { role: "system", content: "sys" },
+          { role: "user", content: "show me the result" },
+          { role: "assistant", content: "The snapshot is ready." },
+        ],
+      },
+      { type: "done" },
+    ]);
+
+    await frigateApp.goto("/chat");
+    const input = frigateApp.page.getByPlaceholder(/ask/i);
+    await expect(input).toBeVisible({ timeout: 10_000 });
+    await input.fill("show me the result");
+    await input.press("Enter");
+
+    const chip = frigateApp.page.getByRole("button", {
+      name: "Open snapshot.png (Ready)",
+    });
+    await expect(chip).toBeVisible({ timeout: 10_000 });
+    await chip.click();
+
+    const heading = frigateApp.page.getByRole("heading", {
+      name: "snapshot.png",
+    });
+    await expect(heading).toBeVisible({ timeout: 10_000 });
+
+    await frigateApp.page.getByRole("button", { name: "Go back" }).click();
+    await expect(heading).toBeHidden({ timeout: 10_000 });
   });
 });
 

@@ -59,17 +59,17 @@
     }
   },
   "documentTitle": {
-    "cameras": "Kamerastatistiken – Frigate",
-    "storage": "Speicherstatistiken - Frigate",
-    "general": "Allgemeine Statistiken - Frigate",
+    "cameras": "Kamerastatistiken – myVision",
+    "storage": "Speicherstatistiken - myVision",
+    "general": "Allgemeine Statistiken - myVision",
     "logs": {
-      "frigate": "Frigate Protokolle – Frigate",
-      "go2rtc": "Go2RTC Protokolle - Frigate",
-      "nginx": "Nginx Protokolle - Frigate",
-      "websocket": "Nachrichten Protokolle - Frigate"
+      "frigate": "myVision Protokolle – myVision",
+      "go2rtc": "Go2RTC Protokolle - myVision",
+      "nginx": "Nginx Protokolle - myVision",
+      "websocket": "Nachrichten Protokolle - myVision"
     },
-    "enrichments": "Erweiterte Statistiken - Frigate",
-    "health": "Zustand - Frigate"
+    "enrichments": "Erweiterte Statistiken - myVision",
+    "health": "Zustand - myVision"
   },
   "title": "System",
   "logs": {
@@ -127,14 +127,14 @@
     "recordings": {
       "earliestRecording": "Älteste verfügbare Aufzeichnung:",
       "title": "Aufnahmen",
-      "tips": "Dieser Wert gibt den Gesamtspeicherplatz an, den die Aufzeichnungen in der Datenbank von Frigate belegen. Frigate erfasst nicht die Speichernutzung für alle Dateien auf Ihrer Festplatte."
+      "tips": "Dieser Wert gibt den Gesamtspeicherplatz an, den die Aufzeichnungen in der Datenbank von myVision belegen. myVision erfasst nicht die Speichernutzung für alle Dateien auf Ihrer Festplatte."
     },
     "cameraStorage": {
       "camera": "Kamera",
       "title": "Kamera Speicher",
       "unused": {
         "title": "Ungenutzt",
-        "tips": "Dieser Wert gibt möglicherweise nicht genau den freien Speicherplatz an, der Frigate zur Verfügung steht, wenn neben den Aufzeichnungen von Frigate noch andere Dateien auf der Festplatte gespeichert sind. Frigate verfolgt die Speichernutzung außerhalb der Aufzeichnungen nicht."
+        "tips": "Dieser Wert gibt möglicherweise nicht genau den freien Speicherplatz an, der myVision zur Verfügung steht, wenn neben den Aufzeichnungen von myVision noch andere Dateien auf der Festplatte gespeichert sind. myVision verfolgt die Speichernutzung außerhalb der Aufzeichnungen nicht."
       },
       "unusedStorageInformation": "Info zum ungenutzten Speicher",
       "storageUsed": "Speicher",
@@ -281,7 +281,7 @@
     "title": "Systemzustand",
     "notices": {
       "title": "Hinweise",
-      "empty": "Deine Frigate-Installation ist in Ordnung",
+      "empty": "Deine myVision-Installation ist in Ordnung",
       "openSettings": "Einstellungen öffnen",
       "openLink": "Link öffnen",
       "noMatches": "Keine Hinweise entsprechen dem Filter",
@@ -299,11 +299,11 @@
         "shm_too_low": "Die /dev/shm-Zuweisung ({{total}} MB) sollte auf mindestens {{min}} MB erhöht werden",
         "failed_login_one": "Fehlgeschlagener Anmeldeversuch für {{user}}",
         "failed_login_other": "Fehlgeschlagene Anmeldeversuche für {{user}}",
-        "update_available": "Frigate {{version}} ist verfügbar",
+        "update_available": "myVision {{version}} ist verfügbar",
         "ffmpeg_high_cpu": "Die CPU-Auslastung von FFmpeg ist hoch ({{cpu}} % im Durchschnitt)",
         "detect_high_cpu": "Die CPU-Auslastung der Erkennung ist hoch ({{cpu}} % im Durchschnitt)",
-        "object_processing_behind": "Die Verarbeitung verfolgter Objekte kam nicht hinterher, daher wurden Kamera-Frames verworfen. Prüfe die CPU-Auslastung und ob CPU-Limits oder Pinning des Containers bzw. der VM Frigate zu wenig CPU lassen",
-        "analytics_prompt": "Erwäge, anonyme Nutzungsstatistiken zu teilen, um den Entwicklern bei der Verbesserung von Frigate zu helfen"
+        "object_processing_behind": "Die Verarbeitung verfolgter Objekte kam nicht hinterher, daher wurden Kamera-Frames verworfen. Prüfe die CPU-Auslastung und ob CPU-Limits oder Pinning des Containers bzw. der VM myVision zu wenig CPU lassen",
+        "analytics_prompt": "Erwäge, anonyme Nutzungsstatistiken zu teilen, um den Entwicklern bei der Verbesserung von myVision zu helfen"
       },
       "streamPrefix": "Stream {{index}}: {{message}}",
       "streamPrefixRestream": "Stream {{index}} (über go2rtc): {{message}}",
@@ -342,7 +342,7 @@
       "nothingConfigured": "Nichts konfiguriert",
       "allCameras": "Alle Kameras",
       "probeUnavailable": "Hardwareerkennung ist nicht verfügbar",
-      "justStarted": "Frigate wurde gerade gestartet",
+      "justStarted": "myVision wurde gerade gestartet",
       "deviceNotFound": "{{devices}} wurde auf diesem System nicht gefunden",
       "detectorNotRunning": "Detektorprozess läuft nicht",
       "inferenceVerySlow": "Inferenz ist sehr langsam ({{speed}} ms)",

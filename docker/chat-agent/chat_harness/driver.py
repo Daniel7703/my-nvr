@@ -7,8 +7,12 @@ framework name ever leaves this module.
 """
 
 import asyncio
+import hashlib
+import inspect
 import logging
 import os
+import time
+from collections import OrderedDict
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -46,7 +50,6 @@ logger = logging.getLogger(__name__)
 
 MCP_TIMEOUT = 15.0
 MODEL_TIMEOUT = 60.0
-MAX_TOKENS = 2048
 
 
 @dataclass
@@ -94,16 +97,83 @@ def _build_model(settings: GatewaySettings) -> Any:
     if missing:
         raise RuntimeError(f"The model is not configured: set {', '.join(missing)}")
 
-    return init_model(
-        provider="OpenAI",
+    return _init_openai_model(
+        base_url=settings.model_base_url,
         model_name=settings.model_name,
         api_key=settings.model_api_key,
-        api_base=settings.model_base_url,
         temperature=0.0,
-        max_tokens=MAX_TOKENS,
-        timeout=MODEL_TIMEOUT,
+        max_tokens=None,
+        timeout_seconds=MODEL_TIMEOUT,
         max_retries=2,
+    )
+
+
+MODEL_CACHE_SIZE = 8
+
+
+def _init_openai_model(
+    *,
+    base_url: str,
+    model_name: str,
+    api_key: str,
+    temperature: float,
+    max_tokens: int | None,
+    timeout_seconds: float,
+    max_retries: int,
+) -> Any:
+    """Build one OpenAI compatible model."""
+    return init_model(
+        provider="OpenAI",
+        model_name=model_name,
+        api_key=api_key,
+        api_base=base_url,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        timeout=timeout_seconds,
+        max_retries=max_retries,
         verify_ssl=True,
+    )
+
+
+def _model_key(
+    *,
+    base_url: str,
+    model_name: str,
+    api_key: str,
+    temperature: float,
+    max_tokens: int | None,
+    timeout_seconds: float,
+    max_retries: int,
+) -> str:
+    """Return a cache key that never contains the API key."""
+    digest = hashlib.sha256(api_key.encode("utf-8")).hexdigest()
+    return "|".join(
+        (
+            base_url,
+            model_name,
+            digest,
+            f"{temperature:.4f}",
+            str(max_tokens),
+            f"{timeout_seconds:.4f}",
+            str(max_retries),
+        )
+    )
+
+
+def _runtime_values(
+    runtime: c.RuntimeConfig | None,
+) -> tuple[float, int | None, float, int]:
+    """Return the runtime parameters, with the sidecar defaults."""
+    if runtime is None:
+        return 0.0, None, MODEL_TIMEOUT, 2
+
+    return (
+        float(runtime.temperature) if runtime.temperature is not None else 0.0,
+        int(runtime.max_tokens) if runtime.max_tokens is not None else None,
+        float(runtime.timeout_seconds)
+        if runtime.timeout_seconds is not None
+        else MODEL_TIMEOUT,
+        int(runtime.max_retries) if runtime.max_retries is not None else 2,
     )
 
 
@@ -307,9 +377,18 @@ def _context_engine(agent: Any) -> Any:
 class OpenJiuwenDriver:
     """Runs the contract on the prebuilt openjiuwen agents."""
 
-    def __init__(self, instances: dict[str, AgentInstance], checkpointer: Any) -> None:
+    def __init__(
+        self,
+        instances: dict[str, AgentInstance],
+        checkpointer: Any,
+        model: Any = None,
+        settings: GatewaySettings | None = None,
+    ) -> None:
         self._instances = instances
         self._checkpointer = checkpointer
+        self._startup_model = model
+        self._settings = settings
+        self._models: OrderedDict[str, Any] = OrderedDict()
         self._runs: dict[str, _Run] = {}
 
     @classmethod
@@ -325,7 +404,125 @@ class OpenJiuwenDriver:
         model = _build_model(settings)
         checkpointer = await _create_checkpointer(settings.checkpoint_dir)
         instances = await build_instances(settings, model)
-        return cls(instances, checkpointer)
+        return cls(instances, checkpointer, model, settings)
+
+    def _build_request_model(
+        self, model: c.ModelConfig, runtime: c.RuntimeConfig | None
+    ) -> Any:
+        """Build or reuse the model an explicit run config describes."""
+        temperature, max_tokens, timeout_seconds, max_retries = _runtime_values(runtime)
+        key = _model_key(
+            base_url=model.base_url,
+            model_name=model.model,
+            api_key=model.api_key,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            timeout_seconds=timeout_seconds,
+            max_retries=max_retries,
+        )
+        cached = self._models.get(key)
+
+        if cached is not None:
+            self._models.move_to_end(key)
+            return cached
+
+        try:
+            built = _init_openai_model(
+                base_url=model.base_url,
+                model_name=model.model,
+                api_key=model.api_key,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                timeout_seconds=timeout_seconds,
+                max_retries=max_retries,
+            )
+        except Exception as err:
+            logger.exception("The run model could not be built")
+            raise RunError(
+                422,
+                "model_invalid",
+                "The run model could not be built; check the model settings.",
+            ) from err
+
+        self._models[key] = built
+        self._models.move_to_end(key)
+
+        while len(self._models) > MODEL_CACHE_SIZE:
+            self._models.popitem(last=False)
+
+        return built
+
+    def _model_for_request(self, request: c.CreateRunRequest) -> Any:
+        """Return the model a run should use.
+
+        A run without model or runtime settings keeps the model the sidecar
+        built from its environment. Runtime settings on their own rebuild the
+        environment model with those parameters.
+        """
+        if request.model is None and request.runtime is None:
+            return self._startup_model
+
+        if request.model is not None:
+            return self._build_request_model(request.model, request.runtime)
+
+        settings = self._settings
+
+        if (
+            settings is None
+            or settings.stub_model
+            or not settings.model_base_url
+            or not settings.model_api_key
+            or not settings.model_name
+        ):
+            raise RunError(
+                422,
+                "model_not_configured",
+                "The run sets runtime parameters but no model is configured.",
+            )
+
+        return self._build_request_model(
+            c.ModelConfig(
+                base_url=settings.model_base_url,
+                model=settings.model_name,
+                api_key=settings.model_api_key,
+            ),
+            request.runtime,
+        )
+
+    async def _apply_model(
+        self, instance: AgentInstance, request: c.CreateRunRequest
+    ) -> None:
+        """Point the agent at the model this run asked for."""
+        chosen = self._model_for_request(request)
+        setter = getattr(instance.agent, "set_llm", None)
+
+        if setter is None:
+            if chosen is self._startup_model:
+                return
+
+            raise RunError(
+                422,
+                "model_unsupported",
+                f"The {instance.key} agent cannot change models per run.",
+            )
+
+        result = setter(chosen)
+
+        if inspect.isawaitable(result):
+            await result
+
+    async def probe_model(
+        self, model: c.ModelConfig, runtime: c.RuntimeConfig | None
+    ) -> dict[str, Any]:
+        """Build a model for validation without creating a run."""
+        started = time.perf_counter()
+        self._build_request_model(model, runtime)
+        latency_ms = round((time.perf_counter() - started) * 1000, 1)
+        return {
+            "success": True,
+            "model": model.model,
+            "latency_ms": latency_ms,
+        }
 
     @property
     def ready(self) -> bool:
@@ -388,6 +585,7 @@ class OpenJiuwenDriver:
         self._runs[request.run_id] = run
 
         try:
+            await self._apply_model(instance, request)
             await self._prepare(run)
         except BaseException:
             await self._finish(run)

@@ -1,6 +1,6 @@
 {
-    "documentTitle": "Chat - Frigate",
-    "title": "Frigate Chat",
+    "documentTitle": "Chat - myVision",
+    "title": "myVision Chat",
     "subtitle": "Ihr KI-Assistent für die Kameraverwaltung und Analysen",
     "placeholder": "Frag mich alles...",
     "error": "Es ist ein Fehler aufgetreten. Bitte versuche es erneut.",
@@ -78,7 +78,7 @@
     "approval": {
         "placeholder": "Genehmige oder lehne die ausstehende Aktion ab, um fortzufahren",
         "title": "{{tool}} genehmigen?",
-        "desc": "Diese Aktion ändert etwas in Frigate. Prüfe die Details, bevor du sie genehmigst.",
+        "desc": "Diese Aktion ändert etwas in myVision. Prüfe die Details, bevor du sie genehmigst.",
         "approve": "Genehmigen",
         "always_allow": "Immer erlauben",
         "reject": "Ablehnen",

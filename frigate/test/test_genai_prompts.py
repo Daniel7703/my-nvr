@@ -40,6 +40,11 @@ class TestReviewDescriptionResponseFormat(unittest.TestCase):
         self.assertNotIn("time", schema["properties"])
         self.assertNotIn("time", schema["required"])
 
+    def test_completion_time_is_never_requested(self):
+        schema = self._schema(["a person loitering near the gate"])
+        self.assertNotIn("generated_at", schema["properties"])
+        self.assertNotIn("generated_at", schema["required"])
+
     def test_concerns_omitted_when_not_configured(self):
         schema = self._schema([])
         self.assertNotIn("other_concerns", schema["properties"])

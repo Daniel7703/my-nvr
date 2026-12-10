@@ -49,6 +49,7 @@ import {
   type TargetCaptureQuality,
 } from "@/utils/targetQuality";
 import { findChunkIndex, getChunkedTimeDay } from "@/utils/timelineUtil";
+import { getReviewCameras } from "@/utils/cameraUtil";
 import {
   MutableRefObject,
   useCallback,
@@ -238,16 +239,32 @@ export function RecordingView({
   const timezone = useTimezone(config);
 
   const allowedCameras = useAllowedCameras();
+  const reviewCameraSet = useMemo(
+    () => new Set(getReviewCameras(config, allowedCameras)),
+    [allowedCameras, config],
+  );
   const effectiveCameras = useMemo(
-    () =>
-      allCameras.filter(
-        (camera) =>
-          allowedCameras.includes(camera) &&
-          config?.cameras[camera]?.ui?.review !== false,
-      ),
-    [allCameras, allowedCameras, config?.cameras],
+    () => allCameras.filter((camera) => reviewCameraSet.has(camera)),
+    [allCameras, reviewCameraSet],
   );
   const [mainCamera, setMainCamera] = useState(startCamera);
+
+  useEffect(() => {
+    if (!config?.cameras) {
+      return;
+    }
+
+    if (effectiveCameras.length === 0) {
+      if (mainCamera !== "") {
+        setMainCamera("");
+      }
+      return;
+    }
+
+    if (!effectiveCameras.includes(mainCamera)) {
+      setMainCamera(effectiveCameras[0]);
+    }
+  }, [config?.cameras, effectiveCameras, mainCamera]);
 
   const { data: recordingsSummary } = useSWR<RecordingsSummary>([
     "recordings/summary",
@@ -1095,7 +1112,7 @@ export function RecordingView({
 
   const onSelectCamera = useCallback(
     (newCam: string) => {
-      if (allowedCameras.includes(newCam)) {
+      if (effectiveCameras.includes(newCam)) {
         setMainCamera(newCam);
         setFullResolution({
           width: 0,
@@ -1104,7 +1121,7 @@ export function RecordingView({
         setPlaybackStart(currentTime);
       }
     },
-    [currentTime, allowedCameras],
+    [currentTime, effectiveCameras],
   );
 
   // fullscreen
@@ -1269,7 +1286,7 @@ export function RecordingView({
   );
 
   const activeReviewItem = useMemo(() => {
-    if (!config?.cameras?.[mainCamera].review.genai?.enabled_in_config) {
+    if (!config?.cameras?.[mainCamera]?.review.genai?.enabled_in_config) {
       return undefined;
     }
 
@@ -1376,14 +1393,22 @@ export function RecordingView({
                 setShowReviewed={() => {}}
                 mainCamera={mainCamera}
                 onUpdateFilter={(newFilter: ReviewFilter) => {
+                  const selectedMainCamera = effectiveCameras.includes(
+                    mainCamera,
+                  )
+                    ? [mainCamera]
+                    : [];
                   const updatedCameras =
                     newFilter.cameras === undefined
                       ? undefined // Respect undefined as "all cameras"
                       : newFilter.cameras
                         ? Array.from(
-                            new Set([mainCamera, ...(newFilter.cameras || [])]),
+                            new Set([
+                              ...selectedMainCamera,
+                              ...(newFilter.cameras || []),
+                            ]),
                           ) // Include mainCamera if specific cameras are selected
-                        : [mainCamera];
+                        : selectedMainCamera;
                   const adjustedFilter: ReviewFilter = {
                     ...newFilter,
                     cameras: updatedCameras,

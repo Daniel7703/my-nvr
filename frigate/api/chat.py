@@ -6,10 +6,13 @@ import contextlib
 import json
 import logging
 import operator
+import os
 import time
 import uuid
 from datetime import UTC, datetime
 from functools import reduce
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Literal
 
 import cv2
@@ -36,7 +39,9 @@ from frigate.api.chat_util import (
     hydrate_event,
     parse_iso_to_timestamp,
 )
+from frigate.api.config_write import apply_config_set
 from frigate.api.defs.query.events_query_parameters import EventsQueryParams
+from frigate.api.defs.request.app_body import AppConfigSetBody
 from frigate.api.defs.request.chat_body import ChatCompletionRequest
 from frigate.api.defs.response.chat_response import (
     ChatCompletionResponse,
@@ -49,7 +54,36 @@ from frigate.api.defs.tags import Tags
 from frigate.api.event import _build_attribute_filter_clause, events
 from frigate.api.export import _build_export_job, _validate_export_source
 from frigate.config import FrigateConfig
+from frigate.config.camera.updater import (
+    CameraConfigUpdateEnum,
+    CameraConfigUpdateTopic,
+)
 from frigate.config.classification import SemanticSearchModelEnum
+from frigate.genai.agent_skill_store import (
+    SkillStoreError,
+    create_skill,
+    delete_skill,
+    log_skill_action,
+    update_skill,
+    validate_skill_name,
+)
+from frigate.genai.agent_skills import user_skills_dir
+from frigate.genai.artifacts import (
+    artifact_chunk_from_payload,
+    artifact_payload_from_result,
+    bind_artifacts_to_message,
+)
+from frigate.genai.camera_tuning import (
+    CameraTuningError,
+    TrialExistsError,
+    build_camera_config_data,
+    build_camera_health,
+    build_config_patch,
+    get_trial_registry,
+    read_camera_tunable_value,
+    read_camera_tunables,
+    validate_camera_changes,
+)
 from frigate.genai.prompts import (
     build_chat_system_prompt,
     get_attribute_classifications,
@@ -84,6 +118,7 @@ from frigate.jobs.vlm_watch import (
     stop_vlm_watch_job,
 )
 from frigate.models import (
+    ChatArtifact,
     ChatConversation,
     ChatMessage,
     ChatPendingApproval,
@@ -93,6 +128,7 @@ from frigate.models import (
     ExportCase,
 )
 from frigate.record.export import PlaybackSourceEnum
+from frigate.util.config import apply_section_update
 from frigate.util.file import get_event_thumbnail_bytes, load_event_snapshot_image
 from frigate.util.object_names import get_categorized_object_names
 
@@ -540,10 +576,18 @@ def create_conversation(
     "/chat/conversations/{conversation_id}",
     dependencies=[Depends(allow_any_authenticated())],
     summary="Get a conversation",
-    description="Returns a conversation with its messages, trace blocks and pending approvals.",
+    description="Returns a conversation with its messages, trace blocks, pending approvals and artifacts.",
 )
-def get_conversation(request: Request, conversation_id: str) -> JSONResponse:
+def get_conversation(
+    request: Request,
+    conversation_id: str,
+    allowed_cameras: list[str] = Depends(get_allowed_cameras_for_filter),
+) -> JSONResponse:
     """Return one conversation with everything stored for it."""
+    from frigate.api.chat_artifacts import _camera_access, _serialize_artifact
+    from frigate.chat_artifacts.lifecycle import purge_expired_for_conversation
+    from frigate.chat_artifacts.status import resolve_artifact_status
+
     username = _request_username(request)
     conversation = _conversation_for_user(conversation_id, username)
     messages = (
@@ -564,6 +608,12 @@ def get_conversation(request: Request, conversation_id: str) -> JSONResponse:
         )
         .order_by(ChatPendingApproval.created_at)
     )
+    purge_expired_for_conversation(conversation_id)
+    artifacts = (
+        ChatArtifact.select()
+        .where(ChatArtifact.conversation_id == conversation_id)
+        .order_by(ChatArtifact.created_at)
+    )
     return JSONResponse(
         content={
             "conversation": _serialize_conversation(conversation),
@@ -571,6 +621,14 @@ def get_conversation(request: Request, conversation_id: str) -> JSONResponse:
             "trace_blocks": [_serialize_trace_block(block) for block in trace_blocks],
             "pending_approvals": [
                 _serialize_pending_approval(approval) for approval in pending_approvals
+            ],
+            "artifacts": [
+                _serialize_artifact(
+                    artifact,
+                    resolve_artifact_status(artifact, request.app.frigate_config),
+                )
+                for artifact in artifacts
+                if _camera_access(artifact, allowed_cameras)
             ],
         }
     )
@@ -986,7 +1044,7 @@ async def _execute_find_similar_objects(
             "error": "semantic_search_disabled",
             "message": (
                 "Semantic search must be enabled to find similar objects. "
-                "Enable it in the Frigate config under semantic_search."
+                "Enable it in the myVision config under semantic_search."
             ),
         }
 
@@ -1313,6 +1371,316 @@ def _request_roles(request: Request) -> list[str]:
     return [r.strip() for r in header.split(separator) if r.strip()]
 
 
+DEFAULT_SIDECAR_SKILLS_ROOT = "/var/lib/frigate-harness/skills"
+
+
+def _configured_sidecar_skills_root() -> Path:
+    """Return the first skill root the sidecar is configured to read."""
+    configured = os.environ.get("FRIGATE_HARNESS_SKILLS_DIRS", "")
+    first = next((part.strip() for part in configured.split(",") if part.strip()), "")
+    return Path(first) if first else Path(DEFAULT_SIDECAR_SKILLS_ROOT)
+
+
+def _skill_root_hint() -> str | None:
+    """Return a hint when the sidecar reads a different skill root."""
+    try:
+        same_root = (
+            _configured_sidecar_skills_root().resolve() == user_skills_dir().resolve()
+        )
+    except OSError:
+        same_root = False
+
+    if same_root:
+        return None
+
+    return (
+        "The agent sidecar reads skills from "
+        f"{_configured_sidecar_skills_root()}, but Frigate writes them to "
+        f"{user_skills_dir()}. Mount the Frigate skill root at the sidecar "
+        "path and list it first in FRIGATE_HARNESS_SKILLS_DIRS."
+    )
+
+
+def _write_enabled_skill_list(request: Request, values: list[str]) -> str | None:
+    """Persist the enabled skill list and return an error message on failure."""
+    body = AppConfigSetBody(
+        config_data={"chat": {"skills": {"enabled": values}}},
+        requires_restart=0,
+    )
+
+    try:
+        response = apply_config_set(request, body)
+    except Exception as err:
+        logger.exception("Failed to save the enabled skill list")
+        return f"The skill list could not be saved: {err}"
+
+    if response.status_code == 200:
+        return None
+
+    try:
+        payload = json.loads(response.body)
+    except (TypeError, ValueError):
+        payload = {}
+
+    if isinstance(payload, dict):
+        message = payload.get("message") or payload.get("error")
+
+        if message:
+            return str(message)
+
+    return "The skill list could not be saved."
+
+
+def _change_enabled_skill_list(
+    request: Request, name: str, action: str
+) -> tuple[list[str], bool, bool]:
+    """Add or remove a name from a non-empty enabled list.
+
+    An empty list means every skill is enabled, so it is left untouched.
+    Returns the previous list, whether it changed, and whether the skill is
+    enabled afterwards.
+    """
+    current = list(request.app.frigate_config.chat.skills.enabled)
+
+    if not current:
+        return current, False, True
+
+    if action == "create":
+        desired = current if name in current else [*current, name]
+    else:
+        desired = [skill for skill in current if skill != name]
+
+    if desired == current:
+        return current, False, name in desired
+
+    error = _write_enabled_skill_list(request, desired)
+
+    if error:
+        raise SkillStoreError(error, code="config_write_failed", field="enabled")
+
+    return current, True, name in desired
+
+
+def _restore_enabled_skill_list(request: Request, previous: list[str]) -> None:
+    """Best-effort restore after a file mutation fails."""
+    error = _write_enabled_skill_list(request, previous)
+
+    if error:
+        logger.error("Failed to restore the enabled skill list: %s", error)
+
+
+def _skill_operator(request: Request) -> str:
+    """Return the operator name for audit logs."""
+    return request.headers.get("remote-user", "") or "unknown"
+
+
+def _skill_name_for_log(name: Any) -> str:
+    """Return a bounded name for audit logs."""
+    return str(name)[:64] if name is not None else ""
+
+
+def _skill_enabled(request: Request, name: str) -> bool:
+    """Return whether a skill is enabled under the current list."""
+    enabled = request.app.frigate_config.chat.skills.enabled
+    return not enabled or name in enabled
+
+
+async def _execute_create_skill(
+    request: Request,
+    arguments: dict[str, Any],
+    allowed_cameras: list[str],
+) -> dict[str, Any]:
+    """Create a user skill and enable it when an explicit list is used."""
+    if "admin" not in _request_roles(request):
+        return {"error": "Admin privileges required to create skills."}
+
+    name = arguments.get("name")
+    body = arguments.get("body")
+    operator = _skill_operator(request)
+
+    try:
+        mutation = create_skill(name, arguments.get("description"), body)
+    except SkillStoreError as err:
+        log_skill_action(
+            "create",
+            operator=operator,
+            name=_skill_name_for_log(name),
+            success=False,
+            reason=str(err),
+        )
+        return err.as_result("create", name)
+
+    try:
+        _previous, _changed, enabled = _change_enabled_skill_list(
+            request, mutation.name, "create"
+        )
+    except SkillStoreError as err:
+        rollback_error = None
+
+        try:
+            delete_skill(mutation.name)
+        except SkillStoreError as rollback_err:
+            rollback_error = str(rollback_err)
+            logger.exception("Failed to roll back skill %s", mutation.name)
+
+        log_skill_action(
+            "create",
+            operator=operator,
+            name=mutation.name,
+            success=False,
+            reason=str(err),
+        )
+        result = err.as_result("create", mutation.name)
+
+        if rollback_error:
+            result["rollback_error"] = rollback_error
+
+        return result
+
+    log_skill_action(
+        "create",
+        operator=operator,
+        name=mutation.name,
+        success=True,
+        body_bytes=len(str(body).encode("utf-8")),
+    )
+    result = {
+        "success": True,
+        "action": "create",
+        "name": mutation.name,
+        "enabled": enabled,
+    }
+    hint = _skill_root_hint()
+
+    if hint:
+        result["hint"] = hint
+
+    return result
+
+
+async def _execute_update_skill(
+    request: Request,
+    arguments: dict[str, Any],
+    allowed_cameras: list[str],
+) -> dict[str, Any]:
+    """Update a user skill without changing the enabled list."""
+    if "admin" not in _request_roles(request):
+        return {"error": "Admin privileges required to update skills."}
+
+    name = arguments.get("name")
+    operator = _skill_operator(request)
+
+    try:
+        mutation = update_skill(
+            name,
+            description=arguments.get("description"),
+            body=arguments.get("body"),
+        )
+    except SkillStoreError as err:
+        log_skill_action(
+            "update",
+            operator=operator,
+            name=_skill_name_for_log(name),
+            success=False,
+            reason=str(err),
+        )
+        return err.as_result("update", name)
+
+    body = arguments.get("body")
+    log_skill_action(
+        "update",
+        operator=operator,
+        name=mutation.name,
+        success=True,
+        body_bytes=len(str(body).encode("utf-8")) if body is not None else 0,
+    )
+    result = {
+        "success": True,
+        "action": "update",
+        "name": mutation.name,
+        "enabled": _skill_enabled(request, mutation.name),
+    }
+    hint = _skill_root_hint()
+
+    if hint:
+        result["hint"] = hint
+
+    return result
+
+
+async def _execute_delete_skill(
+    request: Request,
+    arguments: dict[str, Any],
+    allowed_cameras: list[str],
+) -> dict[str, Any]:
+    """Delete a user skill, restoring the enabled list if the file remains."""
+    if "admin" not in _request_roles(request):
+        return {"error": "Admin privileges required to delete skills."}
+
+    name = arguments.get("name")
+    operator = _skill_operator(request)
+
+    try:
+        skill_name = validate_skill_name(name)
+    except SkillStoreError as err:
+        log_skill_action(
+            "delete",
+            operator=operator,
+            name=_skill_name_for_log(name),
+            success=False,
+            reason=str(err),
+        )
+        return err.as_result("delete", name)
+
+    try:
+        _previous, changed, _enabled = _change_enabled_skill_list(
+            request, skill_name, "delete"
+        )
+    except SkillStoreError as err:
+        log_skill_action(
+            "delete",
+            operator=operator,
+            name=_skill_name_for_log(name),
+            success=False,
+            reason=str(err),
+        )
+        return err.as_result("delete", name)
+
+    try:
+        mutation = delete_skill(name)
+    except SkillStoreError as err:
+        if changed:
+            _restore_enabled_skill_list(request, _previous)
+
+        log_skill_action(
+            "delete",
+            operator=operator,
+            name=_skill_name_for_log(name),
+            success=False,
+            reason=str(err),
+        )
+        return err.as_result("delete", name)
+
+    log_skill_action(
+        "delete",
+        operator=operator,
+        name=mutation.name,
+        success=True,
+    )
+    result = {
+        "success": True,
+        "action": "delete",
+        "name": mutation.name,
+        "enabled": False,
+    }
+    hint = _skill_root_hint()
+
+    if hint:
+        result["hint"] = hint
+
+    return result
+
+
 async def _execute_set_camera_state(
     request: Request,
     arguments: dict[str, Any],
@@ -1336,6 +1704,14 @@ async def _execute_set_camera_state(
         dispatcher._receive("profile/set", value)
         return {"success": True, "camera": camera, "feature": feature, "value": value}
 
+    if feature in {"motion_mask", "object_mask", "zone", "zones", "mask", "masks"}:
+        return {
+            "error": (
+                f"set_camera_state does not support '{feature}'. Zones and masks "
+                "are structural configuration and camera tuning cannot change them."
+            )
+        }
+
     if feature not in dispatcher._camera_settings_handlers:
         return {"error": f"Unknown feature: {feature}"}
 
@@ -1350,6 +1726,466 @@ async def _execute_set_camera_state(
         dispatcher._receive(f"{cam}/{feature}/set", value)
 
     return {"success": True, "camera": camera, "feature": feature, "value": value}
+
+
+async def _execute_get_camera_config(
+    request: Request,
+    arguments: dict[str, Any],
+    allowed_cameras: list[str],
+) -> dict[str, Any]:
+    camera = str(arguments.get("camera", "")).strip()
+    section = arguments.get("section")
+
+    if not camera:
+        return {"error": "camera is required."}
+
+    if camera not in allowed_cameras:
+        return {"error": f"Camera '{camera}' is not available."}
+
+    camera_config = request.app.frigate_config.cameras.get(camera)
+    if camera_config is None:
+        return {"error": f"Camera '{camera}' not found."}
+
+    try:
+        return read_camera_tunables(
+            camera,
+            camera_config,
+            str(section) if section else None,
+        )
+    except CameraTuningError as err:
+        return {"error": str(err)}
+
+
+async def _execute_get_camera_health(
+    request: Request,
+    arguments: dict[str, Any],
+    allowed_cameras: list[str],
+) -> dict[str, Any]:
+    camera = str(arguments.get("camera", "")).strip()
+    raw_window = arguments.get("window_minutes", 15)
+
+    if not camera:
+        return {"error": "camera is required."}
+
+    if isinstance(raw_window, bool) or not isinstance(raw_window, int):
+        return {"error": "window_minutes must be an integer between 1 and 1440."}
+    if raw_window < 1 or raw_window > 1440:
+        return {"error": "window_minutes must be between 1 and 1440."}
+
+    if camera not in allowed_cameras:
+        return {"error": f"Camera '{camera}' is not available."}
+
+    if camera not in request.app.frigate_config.cameras:
+        return {"error": f"Camera '{camera}' not found."}
+
+    try:
+        latest_stats = request.app.stats_emitter.get_latest_stats()
+        history = request.app.stats_emitter.get_stats_history(
+            ["cameras.camera_fps", "cameras.detection_fps", "service.last_updated"]
+        )
+    except Exception:
+        logger.exception("Failed to read stats for camera health")
+        return {"error": "Camera health is unavailable right now."}
+
+    now = time.time()
+    window_start = now - raw_window * 60
+    since = datetime.fromtimestamp(window_start)
+    from frigate.models import ReviewSegment
+
+    reviews = ReviewSegment.select().where(
+        (ReviewSegment.camera == camera) & (ReviewSegment.start_time >= since)
+    )
+    counts = {
+        "total": reviews.count(),
+        "alerts": reviews.where(ReviewSegment.severity == "alert").count(),
+        "detections": reviews.where(ReviewSegment.severity == "detection").count(),
+    }
+
+    return build_camera_health(
+        camera,
+        latest_stats,
+        history,
+        counts,
+        raw_window,
+        now=now,
+    )
+
+
+def _trial_timeout_minutes(request: Request) -> int:
+    """Return the configured trial timeout, falling back to the default."""
+    chat_config = getattr(request.app.frigate_config, "chat", None)
+    tuning_config = getattr(chat_config, "camera_tuning", None)
+    timeout = getattr(tuning_config, "trial_timeout_minutes", None)
+    return timeout if isinstance(timeout, int) and timeout > 0 else 30
+
+
+def _current_run_id(request: Request) -> str | None:
+    run_id = getattr(getattr(request, "state", None), "run_id", None)
+    return str(run_id) if run_id else None
+
+
+def _current_conversation_id(request: Request) -> str | None:
+    conversation_id = getattr(getattr(request, "state", None), "conversation_id", None)
+    return str(conversation_id) if conversation_id else None
+
+
+def _trial_restore(camera_config: Any, changes: dict[str, Any]) -> dict[str, Any]:
+    """Snapshot the full sections a set of changes touches."""
+    restore: dict[str, Any] = {}
+    for path in changes:
+        section = path.split(".", 1)[0]
+        if section in restore:
+            continue
+        current = getattr(camera_config, section, None)
+        if current is None:
+            continue
+        restore[section] = current.model_dump()
+    return restore
+
+
+def _publish_camera_sections(request: Request, camera: str, sections: set[str]) -> None:
+    """Publish updated camera settings to the other processes."""
+    publisher = getattr(request.app, "config_publisher", None)
+    if publisher is None:
+        return
+
+    camera_config = request.app.frigate_config.cameras.get(camera)
+    if camera_config is None:
+        return
+
+    fields = ("detect", "motion", "objects", "review")
+    for field in fields:
+        if field not in sections:
+            continue
+        settings = getattr(camera_config, field, None)
+        if settings is None:
+            continue
+        publisher.publish_update(
+            CameraConfigUpdateTopic(CameraConfigUpdateEnum[field], camera),
+            settings,
+        )
+
+    if "detect" in sections:
+        if camera_config.motion is not None:
+            publisher.publish_update(
+                CameraConfigUpdateTopic(CameraConfigUpdateEnum.motion, camera),
+                camera_config.motion,
+            )
+        publisher.publish_update(
+            CameraConfigUpdateTopic(CameraConfigUpdateEnum.objects, camera),
+            camera_config.objects,
+        )
+        if camera_config.zones:
+            publisher.publish_update(
+                CameraConfigUpdateTopic(CameraConfigUpdateEnum.zones, camera),
+                camera_config.zones,
+            )
+        publisher.publish_update(
+            CameraConfigUpdateTopic(CameraConfigUpdateEnum.refresh, camera),
+            camera_config,
+        )
+
+
+def _apply_camera_changes(
+    request: Request, camera: str, changes: dict[str, Any]
+) -> str | None:
+    """Apply validated changes in memory without writing the config file."""
+    camera_config = request.app.frigate_config.cameras.get(camera)
+    if camera_config is None:
+        return f"Camera '{camera}' not found."
+
+    grouped = build_camera_config_data(camera, changes)["cameras"][camera]
+    touched: set[str] = set()
+    for section in ("detect", "motion", "objects", "review"):
+        update = grouped.get(section)
+        if not isinstance(update, dict):
+            continue
+        error = apply_section_update(camera_config, section, update)
+        if error is not None:
+            return error
+        touched.add(section)
+
+    _publish_camera_sections(request, camera, touched)
+    return None
+
+
+def _restore_camera_sections(
+    request: Request, camera: str, restore: dict[str, Any]
+) -> str | None:
+    """Put snapshotted sections back into the in-memory config."""
+    camera_config = request.app.frigate_config.cameras.get(camera)
+    if camera_config is None:
+        return f"Camera '{camera}' not found."
+
+    touched: set[str] = set()
+    for section, snapshot in restore.items():
+        error = apply_section_update(camera_config, section, snapshot)
+        if error is not None:
+            return error
+        touched.add(section)
+
+    _publish_camera_sections(request, camera, touched)
+    return None
+
+
+def _restore_trial(request: Request, trial: Any) -> str | None:
+    if not trial.restore:
+        return None
+    return _restore_camera_sections(request, trial.camera, trial.restore)
+
+
+def _expire_trials(request: Request) -> None:
+    """Roll back expired trials the next time a tuning tool runs."""
+    for trial in get_trial_registry().expire():
+        error = _restore_trial(request, trial)
+        if error is not None:
+            logger.error(
+                "Failed to roll back expired camera trial %s: %s",
+                trial.trial_id,
+                error,
+            )
+
+
+def _rollback_trials_for_run(request: Request, run_id: str) -> None:
+    """Roll back every trial a finished run still owns."""
+    registry = get_trial_registry()
+    for trial in registry.for_run(run_id):
+        error = _restore_trial(request, trial)
+        if error is not None:
+            logger.error(
+                "Failed to roll back camera trial %s: %s", trial.trial_id, error
+            )
+        registry.remove(trial.trial_id)
+
+
+async def _execute_apply_camera_trial(
+    request: Request,
+    arguments: dict[str, Any],
+    allowed_cameras: list[str],
+) -> dict[str, Any]:
+    if "admin" not in _request_roles(request):
+        return {"error": "Admin privileges required to tune cameras."}
+
+    camera = str(arguments.get("camera", "")).strip()
+    changes = arguments.get("changes")
+    if not camera:
+        return {"error": "camera is required."}
+    if not isinstance(changes, dict) or not changes:
+        return {"error": "changes must be a non-empty object."}
+    if camera not in allowed_cameras:
+        return {"error": f"Camera '{camera}' is not available."}
+
+    camera_config = request.app.frigate_config.cameras.get(camera)
+    if camera_config is None:
+        return {"error": f"Camera '{camera}' not found."}
+
+    run_id = _current_run_id(request)
+    conversation_id = _current_conversation_id(request)
+    if not run_id or not conversation_id:
+        return {"error": "Camera tuning requires an active chat run."}
+
+    try:
+        validated = validate_camera_changes(camera_config, changes)
+    except CameraTuningError as err:
+        return {"error": str(err)}
+
+    _expire_trials(request)
+    registry = get_trial_registry()
+    existing = next(
+        (trial for trial in registry.for_run(run_id) if trial.camera == camera),
+        None,
+    )
+    if existing is not None:
+        return {
+            "error": (
+                f"A trial is already active for camera '{camera}'. "
+                "End it before starting another."
+            ),
+            "trial_id": existing.trial_id,
+        }
+
+    baseline = {
+        path: read_camera_tunable_value(camera_config, path) for path in validated
+    }
+    restore = _trial_restore(camera_config, validated)
+
+    try:
+        error = _apply_camera_changes(request, camera, validated)
+    except Exception:
+        logger.exception("Failed to apply camera trial for %s", camera)
+        _restore_camera_sections(request, camera, restore)
+        return {"error": "The trial could not be applied."}
+
+    if error is not None:
+        _restore_camera_sections(request, camera, restore)
+        return {"error": error}
+
+    timeout_minutes = _trial_timeout_minutes(request)
+    try:
+        trial = registry.create(
+            run_id=run_id,
+            conversation_id=conversation_id,
+            camera=camera,
+            baseline=baseline,
+            applied=validated,
+            timeout_minutes=timeout_minutes,
+            restore=restore,
+        )
+    except TrialExistsError as err:
+        _restore_camera_sections(request, camera, restore)
+        return {"error": str(err), "trial_id": err.trial_id}
+    except Exception:
+        logger.exception("Failed to register camera trial for %s", camera)
+        _restore_camera_sections(request, camera, restore)
+        return {"error": "The trial could not be registered."}
+
+    return {
+        "trial_id": trial.trial_id,
+        "camera": camera,
+        "baseline": trial.baseline,
+        "applied": trial.applied,
+        "timeout_minutes": timeout_minutes,
+        "expires_at": datetime.fromtimestamp(trial.expires_at, UTC).isoformat(),
+    }
+
+
+async def _execute_end_camera_trial(
+    request: Request,
+    arguments: dict[str, Any],
+    allowed_cameras: list[str],
+) -> dict[str, Any]:
+    if "admin" not in _request_roles(request):
+        return {"error": "Admin privileges required to tune cameras."}
+
+    trial_id = str(arguments.get("trial_id", "")).strip()
+    decision = str(arguments.get("decision", "")).strip()
+    if not trial_id:
+        return {"error": "trial_id is required."}
+    if decision not in ("keep", "discard"):
+        return {"error": "decision must be 'keep' or 'discard'."}
+
+    _expire_trials(request)
+    registry = get_trial_registry()
+    trial = registry.get(trial_id)
+    if trial is None:
+        return {"error": f"Trial '{trial_id}' is not active."}
+    if trial.camera not in allowed_cameras:
+        return {"error": f"Camera '{trial.camera}' is not available."}
+
+    conversation_id = _current_conversation_id(request)
+    if conversation_id and trial.conversation_id != conversation_id:
+        return {"error": f"Trial '{trial_id}' is not active."}
+
+    if decision == "discard":
+        error = _restore_trial(request, trial)
+        if error is not None:
+            return {"error": error}
+
+    registry.remove(trial_id)
+    return {
+        "success": True,
+        "trial_id": trial_id,
+        "camera": trial.camera,
+        "decision": decision,
+    }
+
+
+async def _execute_create_config_patch(
+    request: Request,
+    arguments: dict[str, Any],
+    allowed_cameras: list[str],
+) -> dict[str, Any]:
+    """Create a reviewable YAML patch without writing the config file."""
+    from frigate.chat_artifacts.quota import ArtifactQuotaError
+    from frigate.chat_artifacts.registry import (
+        ArtifactCreationError,
+        store_artifact,
+    )
+
+    if "admin" not in _request_roles(request):
+        return {"error": "Admin privileges required to tune cameras."}
+
+    conversation_id = getattr(getattr(request, "state", None), "conversation_id", None)
+    if not conversation_id:
+        return {
+            "error": "Config patches can only be created inside a chat conversation."
+        }
+
+    camera = str(arguments.get("camera", "")).strip()
+    changes = arguments.get("changes")
+    if not camera:
+        return {"error": "camera is required."}
+    if not isinstance(changes, dict) or not changes:
+        return {"error": "changes must be a non-empty object."}
+    if camera not in allowed_cameras:
+        return {"error": f"Camera '{camera}' is not available."}
+
+    camera_config = request.app.frigate_config.cameras.get(camera)
+    if camera_config is None:
+        return {"error": f"Camera '{camera}' not found."}
+
+    rationale = arguments.get("rationale")
+    observations = arguments.get("observations")
+    try:
+        patch = build_config_patch(
+            camera,
+            camera_config,
+            changes,
+            rationale=str(rationale) if rationale else "",
+            observations=observations if isinstance(observations, dict) else {},
+        )
+    except CameraTuningError as err:
+        return {"error": str(err)}
+
+    run_id = _current_run_id(request)
+    active_trial = None
+    if run_id:
+        active_trial = next(
+            (
+                trial
+                for trial in get_trial_registry().for_run(run_id)
+                if trial.camera == camera
+            ),
+            None,
+        )
+
+    trial_mismatches: list[str] = []
+    if active_trial is not None:
+        trial_mismatches = sorted(
+            row["path"]
+            for row in patch["preview"]["changes"]
+            if active_trial.applied.get(row["path"]) != row["after"]
+        )
+
+    try:
+        artifact = store_artifact(
+            conversation_id,
+            "yaml",
+            patch["name"],
+            "application/yaml",
+            "yaml",
+            patch["data"],
+            config=request.app.frigate_config,
+            cameras=list(allowed_cameras),
+            preview=patch["preview"],
+        )
+    except (ArtifactCreationError, ArtifactQuotaError) as err:
+        return {"error": str(err)}
+
+    result = {
+        "artifact_id": artifact.id,
+        "name": artifact.name,
+        "kind": artifact.kind,
+        "status": artifact.status,
+        "requires_restart": patch["preview"]["requires_restart"],
+        "restart_fields": patch["preview"]["restart_fields"],
+    }
+
+    if active_trial is not None:
+        result["active_trial_id"] = active_trial.trial_id
+        result["trial_mismatches"] = trial_mismatches
+
+    return result
 
 
 def _execute_get_categorized_object_names(
@@ -1461,9 +2297,47 @@ async def _execute_create_export(
     except ExportQueueFullError:
         return {"error": "Export queue is full. Try again once current exports finish."}
 
+    conversation_id = getattr(getattr(request, "state", None), "conversation_id", None)
+    artifact_id = None
+    artifact_name = None
+    artifact_kind = None
+    artifact_status = None
+    artifact_error = None
+
+    if conversation_id:
+        from frigate.chat_artifacts.quota import ArtifactQuotaError
+        from frigate.chat_artifacts.registry import (
+            ArtifactCreationError,
+            register_video_artifact,
+        )
+
+        export_name = name or f"{camera} export"
+        if not export_name.lower().endswith(".mp4"):
+            export_name = f"{export_name}.mp4"
+
+        try:
+            artifact = register_video_artifact(
+                conversation_id,
+                export_name,
+                export_job.id,
+                config=config,
+                cameras=list(allowed_cameras),
+            )
+            artifact_id = artifact.id
+            artifact_name = artifact.name
+            artifact_kind = artifact.kind
+            artifact_status = artifact.status
+        except (ArtifactCreationError, ArtifactQuotaError) as err:
+            artifact_error = str(err)
+
     return {
         "success": True,
         "export_id": export_job.id,
+        "artifact_id": artifact_id,
+        "artifact_name": artifact_name,
+        "artifact_kind": artifact_kind,
+        "artifact_status": artifact_status,
+        "artifact_error": artifact_error,
         "status": "queued",
         "camera": camera,
         "name": name,
@@ -1471,7 +2345,67 @@ async def _execute_create_export(
         "start_time_local": format_local_time(start_time),
         "end_time_local": format_local_time(end_time),
         "export_case_id": export_case_id,
-        "message": "Export queued. It will appear on the Export page when finished.",
+        "message": (
+            "Export queued. A file card was added under this answer; click it to "
+            "see progress, then preview or download the video when it is ready."
+            if artifact_id
+            else "Export queued. It will appear on the Export page when finished."
+        ),
+    }
+
+
+async def _execute_create_report(
+    request: Request,
+    arguments: dict[str, Any],
+    allowed_cameras: list[str],
+) -> dict[str, Any]:
+    """Render a structured report and register it as a chat artifact."""
+    from frigate.chat_artifacts.quota import ArtifactQuotaError
+    from frigate.chat_artifacts.registry import (
+        ArtifactCreationError,
+        store_artifact,
+    )
+    from frigate.chat_artifacts.renderers import ReportRenderError, render_report
+
+    conversation_id = getattr(getattr(request, "state", None), "conversation_id", None)
+    if not conversation_id:
+        return {"error": "Reports can only be created inside a chat conversation."}
+
+    report_format = (arguments.get("format") or "").strip()
+    title = arguments.get("title") or ""
+    sections = arguments.get("sections")
+    file_name = arguments.get("file_name")
+
+    try:
+        rendered = render_report(
+            report_format,
+            title,
+            sections,
+            file_name=file_name if isinstance(file_name, str) else None,
+        )
+    except ReportRenderError as err:
+        return {"error": str(err)}
+
+    try:
+        artifact = store_artifact(
+            conversation_id,
+            rendered.format,
+            rendered.name,
+            rendered.media_type,
+            rendered.extension,
+            rendered.data,
+            config=request.app.frigate_config,
+            cameras=list(allowed_cameras),
+            preview=rendered.preview,
+        )
+    except (ArtifactCreationError, ArtifactQuotaError) as err:
+        return {"error": str(err)}
+
+    return {
+        "artifact_id": artifact.id,
+        "name": artifact.name,
+        "kind": artifact.kind,
+        "status": artifact.status,
     }
 
 
@@ -1497,8 +2431,11 @@ async def _execute_get_event_image(
     if event.camera not in allowed_cameras:
         return {"error": f"Event {event_id} not found or access denied"}
 
+    conversation_id = _current_conversation_id(request)
     chat_client = request.app.genai_manager.chat_client
-    if chat_client is None or not chat_client.supports_vision:
+    vision_available = chat_client is not None and chat_client.supports_vision
+
+    if not vision_available and not conversation_id:
         return {
             "error": (
                 "The configured chat model does not support vision, so images "
@@ -1506,13 +2443,13 @@ async def _execute_get_event_image(
             )
         }
 
-    note = None
+    notes: list[str] = []
     frame = None
     if image_type == "snapshot":
         if event.has_snapshot:
             frame, _ = load_event_snapshot_image(event)
         if frame is None:
-            note = "Snapshot not available; returning the thumbnail instead."
+            notes.append("Snapshot not available; returning the thumbnail instead.")
             image_type = "thumbnail"
 
     if frame is None:
@@ -1539,14 +2476,73 @@ async def _execute_get_event_image(
     description = (event.data or {}).get("description")
     if description:
         result["description"] = description
-    if note:
-        result["note"] = note
 
-    result["_image_url"] = _encode_frame_data_url(frame)
-    result["_image_text"] = (
-        f"Here is the {image_type} for event {event.id} "
-        f"({event.sub_label or event.label} on {event.camera})."
-    )
+    artifact_stored = False
+    if conversation_id:
+        from frigate.chat_artifacts.quota import ArtifactQuotaError
+        from frigate.chat_artifacts.registry import (
+            ArtifactCreationError,
+            store_artifact,
+        )
+        from frigate.chat_artifacts.store import ArtifactStorageError
+
+        ok, encoded = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        if ok:
+            try:
+                artifact = store_artifact(
+                    conversation_id,
+                    "image",
+                    f"{event.camera}-{image_type}-{event.id}.jpg",
+                    "image/jpeg",
+                    "jpg",
+                    encoded.tobytes(),
+                    config=request.app.frigate_config,
+                    cameras=[event.camera],
+                    preview={"event_id": event.id, "image": image_type},
+                )
+            except (
+                ArtifactCreationError,
+                ArtifactQuotaError,
+                ArtifactStorageError,
+            ) as err:
+                logger.warning(
+                    "Could not store the image artifact for event %s: %s",
+                    event.id,
+                    err,
+                )
+                result["artifact_error"] = str(err)
+            else:
+                artifact_stored = True
+                result["artifact_id"] = artifact.id
+                result["artifact_name"] = artifact.name
+                result["artifact_kind"] = artifact.kind
+                result["artifact_status"] = artifact.status
+        else:
+            logger.warning("Could not encode the image artifact for event %s", event.id)
+            result["artifact_error"] = "The image could not be encoded."
+
+    if vision_available:
+        result["_image_url"] = _encode_frame_data_url(frame)
+        result["_image_text"] = (
+            f"Here is the {image_type} for event {event.id} "
+            f"({event.sub_label or event.label} on {event.camera})."
+        )
+    elif not artifact_stored:
+        return {
+            "error": (
+                "The configured chat model does not support vision, so images "
+                "cannot be viewed."
+            )
+        }
+    else:
+        notes.append(
+            "The image was saved as a chat artifact, but the configured chat "
+            "model does not support vision, so it cannot be viewed here."
+        )
+
+    if notes:
+        result["note"] = " ".join(notes)
+
     return result
 
 
@@ -1595,6 +2591,51 @@ async def _run_set_camera_state(
 ) -> dict[str, Any]:
     """Run set_camera_state."""
     return await _execute_set_camera_state(request, arguments)
+
+
+async def _run_get_camera_config(
+    request: Request,
+    arguments: dict[str, Any],
+    allowed_cameras: list[str],
+) -> dict[str, Any]:
+    """Run get_camera_config."""
+    return await _execute_get_camera_config(request, arguments, allowed_cameras)
+
+
+async def _run_get_camera_health(
+    request: Request,
+    arguments: dict[str, Any],
+    allowed_cameras: list[str],
+) -> dict[str, Any]:
+    """Run get_camera_health."""
+    return await _execute_get_camera_health(request, arguments, allowed_cameras)
+
+
+async def _run_apply_camera_trial(
+    request: Request,
+    arguments: dict[str, Any],
+    allowed_cameras: list[str],
+) -> dict[str, Any]:
+    """Run apply_camera_trial."""
+    return await _execute_apply_camera_trial(request, arguments, allowed_cameras)
+
+
+async def _run_end_camera_trial(
+    request: Request,
+    arguments: dict[str, Any],
+    allowed_cameras: list[str],
+) -> dict[str, Any]:
+    """Run end_camera_trial."""
+    return await _execute_end_camera_trial(request, arguments, allowed_cameras)
+
+
+async def _run_create_config_patch(
+    request: Request,
+    arguments: dict[str, Any],
+    allowed_cameras: list[str],
+) -> dict[str, Any]:
+    """Run create_config_patch."""
+    return await _execute_create_config_patch(request, arguments, allowed_cameras)
 
 
 async def _run_get_live_context(
@@ -1674,6 +2715,42 @@ async def _run_create_export(
     return await _execute_create_export(request, arguments, allowed_cameras)
 
 
+async def _run_create_report(
+    request: Request,
+    arguments: dict[str, Any],
+    allowed_cameras: list[str],
+) -> dict[str, Any]:
+    """Run create_report."""
+    return await _execute_create_report(request, arguments, allowed_cameras)
+
+
+async def _run_create_skill(
+    request: Request,
+    arguments: dict[str, Any],
+    allowed_cameras: list[str],
+) -> dict[str, Any]:
+    """Run create_skill."""
+    return await _execute_create_skill(request, arguments, allowed_cameras)
+
+
+async def _run_update_skill(
+    request: Request,
+    arguments: dict[str, Any],
+    allowed_cameras: list[str],
+) -> dict[str, Any]:
+    """Run update_skill."""
+    return await _execute_update_skill(request, arguments, allowed_cameras)
+
+
+async def _run_delete_skill(
+    request: Request,
+    arguments: dict[str, Any],
+    allowed_cameras: list[str],
+) -> dict[str, Any]:
+    """Run delete_skill."""
+    return await _execute_delete_skill(request, arguments, allowed_cameras)
+
+
 async def _run_get_event_image(
     request: Request,
     arguments: dict[str, Any],
@@ -1689,6 +2766,11 @@ register_tool_implementation(
 )
 register_tool_implementation("find_similar_objects", _run_find_similar_objects)
 register_tool_implementation("set_camera_state", _run_set_camera_state)
+register_tool_implementation("get_camera_config", _run_get_camera_config)
+register_tool_implementation("get_camera_health", _run_get_camera_health)
+register_tool_implementation("apply_camera_trial", _run_apply_camera_trial)
+register_tool_implementation("end_camera_trial", _run_end_camera_trial)
+register_tool_implementation("create_config_patch", _run_create_config_patch)
 register_tool_implementation("get_live_context", _run_get_live_context)
 register_tool_implementation("start_camera_watch", _run_start_camera_watch)
 register_tool_implementation("stop_camera_watch", _run_stop_camera_watch)
@@ -1696,6 +2778,10 @@ register_tool_implementation("get_profile_status", _run_get_profile_status)
 register_tool_implementation("get_recap", _run_get_recap)
 register_tool_implementation("get_export_cases", _run_get_export_cases)
 register_tool_implementation("create_export", _run_create_export)
+register_tool_implementation("create_report", _run_create_report)
+register_tool_implementation("create_skill", _run_create_skill)
+register_tool_implementation("update_skill", _run_update_skill)
+register_tool_implementation("delete_skill", _run_delete_skill)
 register_tool_implementation("get_event_image", _run_get_event_image)
 
 
@@ -2322,7 +3408,7 @@ async def chat_completion(
     if not genai_client:
         return JSONResponse(
             content={
-                "error": "GenAI is not configured. Please configure a GenAI provider in your Frigate config.",
+                "error": "GenAI is not configured. Please configure a GenAI provider in your myVision config.",
             },
             status_code=400,
         )
@@ -2342,6 +3428,14 @@ async def chat_completion(
         _resolve_conversation, body.conversation_id, username
     )
     conversation_id = conversation_row.id
+
+    # Tools that create artifacts need the conversation context. The server
+    # resolves it, so a client cannot point tools at another conversation.
+    state = getattr(request, "state", None)
+    if state is None:
+        state = SimpleNamespace()
+        request.state = state
+    state.conversation_id = conversation_id
 
     config = request.app.frigate_config
     semantic_search_enabled = bool(getattr(config.semantic_search, "enabled", False))
@@ -2394,6 +3488,8 @@ async def chat_completion(
             run_id = stored_run_id
 
         pending_message_id = await asyncio.to_thread(_tail_message_id, conversation_id)
+
+    state.run_id = run_id
 
     async def _store_blocks(blocks: list[TraceBlock], message_id: str | None) -> None:
         """Store finished blocks with the message they belong to."""
@@ -2466,7 +3562,8 @@ async def chat_completion(
         await _store_blocks(blocks, pending_message_id)
         return executed_calls, tool_results, extra_msgs, blocks
 
-    harness = chat_harness.resolve_harness_settings(config)
+    harness_model = request.app.genai_manager.chat_model_override(body.model)
+    harness = chat_harness.resolve_harness_settings(config, model=harness_model)
     harness_notice: ChatNotice | None = None
 
     new_message: dict[str, Any] | None = None
@@ -2562,10 +3659,14 @@ async def chat_completion(
     # True LLM streaming when client supports it and stream requested
     if body.stream and hasattr(genai_client, "chat_with_tools_stream"):
         stream_iterations = 0
+        preserve_trials = False
 
-        async def stream_body_llm():
+        async def _stream_body_llm():
             nonlocal conversation, stream_iterations, pending_message_id
+            nonlocal preserve_trials
             pending: list[dict[str, Any]] | None = resume_pending
+            sent_artifacts: set[str] = set()
+            created_artifacts: list[str] = []
 
             def _emit(payload: dict[str, Any]) -> bytes:
                 return json.dumps(payload).encode("utf-8") + b"\n"
@@ -2623,6 +3724,7 @@ async def chat_completion(
                         tools=llm_tools if llm_tools else None,
                         tool_choice="auto",
                         enable_thinking=body.enable_thinking,
+                        model=body.model,
                     ):
                         if await request.is_disconnected():
                             logger.debug("Client disconnected, stopping chat stream")
@@ -2691,6 +3793,12 @@ async def chat_completion(
                                 conversation_id,
                                 [final_message],
                             )
+                            if message_ids:
+                                await asyncio.to_thread(
+                                    bind_artifacts_to_message,
+                                    created_artifacts,
+                                    message_ids[0],
+                                )
                             chunk = await _finish_thought(
                                 thought_block,
                                 message_ids[0] if message_ids else None,
@@ -2722,6 +3830,7 @@ async def chat_completion(
                     yield _emit_chain()
                     yield _emit({"type": "approval_required", "tool_calls": awaiting})
                     yield _emit({"type": "done"})
+                    preserve_trials = True
                     return
 
                 if await request.is_disconnected():
@@ -2744,6 +3853,15 @@ async def chat_completion(
 
                 for block in finished_blocks:
                     yield _emit(trace_end_chunk(block))
+
+                for result in tool_results:
+                    payload = artifact_payload_from_result(result)
+                    if payload is None or payload["id"] in sent_artifacts:
+                        continue
+
+                    sent_artifacts.add(payload["id"])
+                    created_artifacts.append(payload["id"])
+                    yield _emit(artifact_chunk_from_payload(payload))
 
                 await asyncio.to_thread(
                     _append_messages, conversation_id, tool_results + extra_msgs
@@ -2772,14 +3890,24 @@ async def chat_completion(
                 )
             yield _emit({"type": "done"})
 
+        async def stream_body_llm():
+            try:
+                async for chunk in _stream_body_llm():
+                    yield chunk
+            finally:
+                if not preserve_trials:
+                    _rollback_trials_for_run(request, run_id)
+
         return StreamingResponse(
             stream_body_llm(),
             media_type="application/x-ndjson",
             headers={"X-Accel-Buffering": "no"},
         )
 
+    preserve_trials = False
     try:
         pending_tool_calls = resume_pending
+        created_artifacts: list[str] = []
         while tool_iterations < max_iterations:
             if pending_tool_calls is None:
                 logger.debug(
@@ -2792,6 +3920,7 @@ async def chat_completion(
                     tools=llm_tools if llm_tools else None,
                     tool_choice="auto",
                     enable_thinking=body.enable_thinking,
+                    model=body.model,
                 )
 
                 if response.get("finish_reason") == "error":
@@ -2814,6 +3943,12 @@ async def chat_completion(
                     _append_messages, conversation_id, [assistant_message]
                 )
                 pending_message_id = message_ids[0] if message_ids else None
+                if not pending_tool_calls and created_artifacts:
+                    await asyncio.to_thread(
+                        bind_artifacts_to_message,
+                        created_artifacts,
+                        pending_message_id,
+                    )
                 thought_blocks = _thought_blocks(response.get("reasoning"))
                 await _store_blocks(thought_blocks, pending_message_id)
 
@@ -2910,6 +4045,7 @@ async def chat_completion(
                 await asyncio.to_thread(
                     _store_pending_approvals, conversation_id, run_id, awaiting
                 )
+                preserve_trials = True
                 return JSONResponse(
                     content=ChatCompletionResponse(
                         conversation_id=conversation_id,
@@ -2933,6 +4069,10 @@ async def chat_completion(
                 _finished_tool_blocks,
             ) = await _run_pending_tools(pending_tool_calls)
             tool_calls.extend(executed_calls)
+            for result in tool_results:
+                payload = artifact_payload_from_result(result)
+                if payload is not None and payload["id"] not in created_artifacts:
+                    created_artifacts.append(payload["id"])
             await asyncio.to_thread(
                 _append_messages, conversation_id, tool_results + extra_msgs
             )
@@ -2972,6 +4112,9 @@ async def chat_completion(
             },
             status_code=500,
         )
+    finally:
+        if not preserve_trials:
+            _rollback_trials_for_run(request, run_id)
 
 
 # ---------------------------------------------------------------------------

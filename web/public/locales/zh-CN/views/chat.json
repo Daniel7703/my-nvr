@@ -1,124 +1,180 @@
 {
-    "documentTitle": "聊天 - Frigate",
-    "title": "Frigate 聊天",
-    "subtitle": "你的摄像头管理与智能分析 AI 助手",
-    "placeholder": "尝试问我任何事儿…",
-    "error": "出现错误，请稍后重试。",
-    "notice": {
-        "harness_unavailable": "智能体模式当前不可用，本次回复来自内置助手。你仍然可以继续对话。"
+  "documentTitle": "聊天 - myVision",
+  "title": "myVision 聊天",
+  "subtitle": "你的摄像头管理与智能分析 AI 助手",
+  "placeholder": "尝试问我任何事儿…",
+  "error": "出现错误，请稍后重试。",
+  "notice": {
+    "harness_unavailable": "智能体模式当前不可用，本次回复来自内置助手。你仍然可以继续对话。"
+  },
+  "processing": "进行中…",
+  "toolsUsed": "使用：{{tools}}",
+  "showTools": "显示工具（{{count}}）",
+  "hideTools": "隐藏工具",
+  "call": "调用",
+  "result": "结果",
+  "arguments": "参数：",
+  "response": "响应：",
+  "attachment_chip_label": "在 {{camera}} 的 {{label}}",
+  "attachment_chip_remove": "移除附件",
+  "open_in_explore": "从浏览中打开",
+  "attach_event_aria": "关联事件 {{eventId}}",
+  "attachment_picker_paste_label": "或粘贴事件 ID",
+  "attachment_picker_attach": "关联",
+  "attachment_picker_placeholder": "关联一个事件",
+  "quick_reply_find_similar": "查找相似抓拍事件",
+  "quick_reply_tell_me_more": "了解更多详情",
+  "quick_reply_when_else": "还在哪些时段出现过？",
+  "quick_reply_find_similar_text": "查找与此相似的抓拍记录。",
+  "quick_reply_tell_me_more_text": "了解此条更多详情。",
+  "starting_requests": {
+    "show_recent_events": "查看近期事件",
+    "show_camera_status": "显示摄像头状态",
+    "recap": "我不在的时候发生了什么？",
+    "watch_camera": "监控摄像头活动"
+  },
+  "quick_reply_when_else_text": "还在哪些时间出现过？",
+  "anchor": "来源",
+  "similarity_score": "相似度",
+  "no_similar_objects_found": "未找到相似目标。",
+  "semantic_search_required": "必须开启语义搜索才能查找相似目标。",
+  "send": "发送",
+  "suggested_requests": "尝试问问：",
+  "starting_requests_prompts": {
+    "show_recent_events": "显示最近一小时的事件",
+    "show_camera_status": "我的摄像头当前状态如何？",
+    "recap": "我不在的时候发生了什么事？",
+    "watch_camera": "监控前门，有人出现就通知我"
+  },
+  "new_chat": "新对话",
+  "settings": {
+    "title": "对话设置",
+    "show_stats": {
+      "title": "显示统计数据",
+      "desc": "显示对话回复的生成速率和上下文大小。",
+      "while_generating": "生成过程中",
+      "always": "始终"
     },
-    "processing": "进行中…",
-    "toolsUsed": "使用：{{tools}}",
-    "showTools": "显示工具（{{count}}）",
-    "hideTools": "隐藏工具",
-    "call": "调用",
-    "result": "结果",
-    "arguments": "参数：",
-    "response": "响应：",
-    "attachment_chip_label": "在 {{camera}} 的 {{label}}",
-    "attachment_chip_remove": "移除附件",
-    "open_in_explore": "从浏览中打开",
-    "attach_event_aria": "关联事件 {{eventId}}",
-    "attachment_picker_paste_label": "或粘贴事件 ID",
-    "attachment_picker_attach": "关联",
-    "attachment_picker_placeholder": "关联一个事件",
-    "quick_reply_find_similar": "查找相似抓拍事件",
-    "quick_reply_tell_me_more": "了解更多详情",
-    "quick_reply_when_else": "还在哪些时段出现过？",
-    "quick_reply_find_similar_text": "查找与此相似的抓拍记录。",
-    "quick_reply_tell_me_more_text": "了解此条更多详情。",
-    "starting_requests": {
-        "show_recent_events": "查看近期事件",
-        "show_camera_status": "显示摄像头状态",
-        "recap": "我不在的时候发生了什么？",
-        "watch_camera": "监控摄像头活动"
+    "auto_scroll": {
+      "title": "自动滚动",
+      "desc": "自动滚动到最新消息。"
     },
-    "quick_reply_when_else_text": "还在哪些时间出现过？",
-    "anchor": "来源",
-    "similarity_score": "相似度",
-    "no_similar_objects_found": "未找到相似目标。",
-    "semantic_search_required": "必须开启语义搜索才能查找相似目标。",
-    "send": "发送",
-    "suggested_requests": "尝试问问：",
-    "starting_requests_prompts": {
-        "show_recent_events": "显示最近一小时的事件",
-        "show_camera_status": "我的摄像头当前状态如何？",
-        "recap": "我不在的时候发生了什么事？",
-        "watch_camera": "监控前门，有人出现就通知我"
+    "permission_mode": {
+      "title": "权限模式",
+      "desc": "助手可以做什么。只读仅提供读取类工具；完全访问还会提供写入类工具，但执行前仍会先询问。",
+      "readonly": "只读",
+      "full": "完全访问"
     },
-    "new_chat": "新对话",
-    "settings": {
-        "title": "对话设置",
-        "show_stats": {
-            "title": "显示统计数据",
-            "desc": "显示对话回复的生成速率和上下文大小。",
-            "while_generating": "生成过程中",
-            "always": "始终"
-        },
-        "auto_scroll": {
-            "title": "自动滚动",
-            "desc": "自动滚动到最新消息。"
-        },
-        "permission_mode": {
-            "title": "权限模式",
-            "desc": "助手可以做什么。只读仅提供读取类工具；完全访问还会提供写入类工具，但执行前仍会先询问。",
-            "readonly": "只读",
-            "full": "完全访问"
-        },
-        "agent": {
-            "title": "智能体",
-            "desc": "由哪个智能体来回答。ReAct 直接作答，Deep 还会分步骤规划工作。",
-            "react": "ReAct",
-            "deep": "Deep"
-        },
-        "always_allow": {
-            "title": "始终允许的操作",
-            "desc": "助手无需询问即可执行的操作。",
-            "none": "无",
-            "reset": "重置"
-        }
+    "agent": {
+      "title": "智能体",
+      "desc": "由哪个智能体来回答。ReAct 直接作答，Deep 还会分步骤规划工作。",
+      "react": "ReAct",
+      "deep": "Deep"
     },
-    "stats": {
-        "context": "{{tokens}} 词元（tokens）",
-        "tokens_per_second": "{{rate}} 词元/秒"
-    },
-    "reasoning": {
-        "active": "思考中…",
-        "show": "显示推理过程",
-        "hide": "隐藏推理过程"
-    },
-    "trace": {
-        "show": "显示{{kind}}",
-        "hide": "隐藏{{kind}}",
-        "duration": "{{ms}} 毫秒",
-        "kind": {
-            "plan": "计划",
-            "step": "步骤",
-            "thought": "思考",
-            "tool": "工具",
-            "observation": "观察结果",
-            "memory": "记忆",
-            "skill": "技能",
-            "verify": "验证",
-            "error": "错误"
-        },
-        "status": {
-            "running": "进行中",
-            "complete": "已完成",
-            "failed": "失败"
-        }
-    },
-    "thinking": {
-        "toggle": "切换思考"
-    },
-    "approval": {
-        "title": "允许 {{tool}} 吗？",
-        "desc": "此操作会更改 Frigate 中的内容。请先查看详情，再决定是否允许。",
-        "approve": "允许",
-        "always_allow": "始终允许",
-        "reject": "拒绝",
-        "approved": "已允许",
-        "rejected": "已拒绝",
-        "placeholder": "允许或拒绝待处理的操作后才能继续"
+    "always_allow": {
+      "title": "始终允许的操作",
+      "desc": "助手无需询问即可执行的操作。",
+      "none": "无",
+      "reset": "重置"
     }
+  },
+  "stats": {
+    "context": "{{tokens}} 词元（tokens）",
+    "tokens_per_second": "{{rate}} 词元/秒"
+  },
+  "reasoning": {
+    "active": "思考中…",
+    "show": "显示推理过程",
+    "hide": "隐藏推理过程"
+  },
+  "trace": {
+    "show": "显示{{kind}}",
+    "hide": "隐藏{{kind}}",
+    "duration": "{{ms}} 毫秒",
+    "kind": {
+      "plan": "计划",
+      "step": "步骤",
+      "thought": "思考",
+      "tool": "工具",
+      "observation": "观察结果",
+      "memory": "记忆",
+      "skill": "技能",
+      "verify": "验证",
+      "error": "错误"
+    },
+    "status": {
+      "running": "进行中",
+      "complete": "已完成",
+      "failed": "失败"
+    }
+  },
+  "thinking": {
+    "toggle": "切换思考"
+  },
+  "approval": {
+    "title": "允许 {{tool}} 吗？",
+    "desc": "此操作会更改 myVision 中的内容。请先查看详情，再决定是否允许。",
+    "approve": "允许",
+    "always_allow": "始终允许",
+    "reject": "拒绝",
+    "approved": "已允许",
+    "rejected": "已拒绝",
+    "placeholder": "允许或拒绝待处理的操作后才能继续"
+  },
+  "model": {
+    "select": "选择聊天模型"
+  },
+  "artifact": {
+    "list_label": "本回答生成的文件",
+    "open_aria": "打开 {{name}}（{{status}}）",
+    "kind_label": "类型",
+    "status_label": "状态",
+    "size_label": "大小",
+    "queued_hint": "准备中",
+    "failed_hint": "不可用",
+    "preview_pending": "此文件仍在准备中，导出完成后即可查看。",
+    "preview_unavailable": "暂时无法预览此文件。",
+    "preview_truncated": "预览内容已截断，请下载文件查看完整内容。",
+    "video_unsupported": "你的浏览器无法播放此视频，请下载后观看。",
+    "download": "下载",
+    "delete": "删除",
+    "delete_confirm_title": "删除此文件？",
+    "delete_confirm_body": "{{name}} 将从本次对话中移除，且无法撤销。",
+    "cancel": "取消",
+    "delete_failed": "无法删除此文件，请重试。",
+    "patch_rationale": "调整原因",
+    "patch_changes_title": "建议的更改",
+    "patch_path": "设置项",
+    "patch_before": "当前值",
+    "patch_after": "建议值",
+    "patch_reason": "原因",
+    "patch_observations": "实测数据",
+    "patch_restart_required": "更改 {{fields}} 后需要重启摄像头才能生效。",
+    "patch_hot_applied": "这些设置无需重启摄像头即可生效。",
+    "patch_apply": "应用调整",
+    "patch_apply_aria": "应用调整 {{name}}",
+    "patch_applying": "应用中",
+    "patch_applied": "已应用",
+    "patch_applied_at": "应用时间：{{time}}",
+    "patch_backup": "备份：{{path}}",
+    "patch_pending": "此调整尚未应用。",
+    "patch_apply_conflict": "创建此调整后摄像头配置已发生变化，未应用任何更改。",
+    "patch_apply_failed": "无法应用此调整，配置未更改。",
+    "patch_drift_path": "{{path}}：期望 {{expected}}，当前 {{current}}",
+    "kind": {
+      "video": "视频",
+      "image": "图片",
+      "docx": "Word 文档",
+      "xlsx": "Excel 工作簿",
+      "pdf": "PDF",
+      "markdown": "Markdown",
+      "yaml": "YAML",
+      "json": "JSON"
+    },
+    "status": {
+      "queued": "准备中",
+      "ready": "已就绪",
+      "failed": "失败"
+    }
+  }
 }

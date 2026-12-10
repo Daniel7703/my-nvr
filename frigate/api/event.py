@@ -1214,7 +1214,7 @@ async def false_positive(request: Request, event_id: str):
         )
 
     if event.false_positive:
-        message = "False positive already submitted to Frigate+"
+        message = "False positive already submitted to myVision+"
         logger.error(message)
         return JSONResponse(
             content=({"success": False, "message": message}), status_code=400

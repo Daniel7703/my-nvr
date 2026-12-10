@@ -326,7 +326,10 @@ class FallbackTestCase(unittest.TestCase):
         return SimpleNamespace(
             app=SimpleNamespace(
                 jwt_token=SECRET,
-                genai_manager=SimpleNamespace(chat_client=client),
+                genai_manager=SimpleNamespace(
+                    chat_client=client,
+                    chat_model_override=lambda model: None,
+                ),
                 frigate_config=self._config(harness),
             ),
             headers=headers,

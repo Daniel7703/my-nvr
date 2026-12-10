@@ -404,6 +404,8 @@ test.describe("Phone camera publish page @medium @mobile", () => {
     });
 
     await page.goto("/phone-camera.html?camera=phone&code=123456");
+    await expect(page).toHaveTitle("myVision Phone Camera");
+    await expect(page.locator(".header .eyebrow")).toHaveText("myVision");
     await expect(page.locator("#pair-panel")).toBeVisible();
     await expect(page.locator("#pair-code")).toHaveValue("123456");
 

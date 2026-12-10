@@ -21,6 +21,8 @@ import type {
   ConfigSetBody,
 } from "@/types/cameraWizard";
 import { createLocalVideoCamera } from "@/api/localVideos";
+import { createLocalCamera } from "@/api/localCamera";
+import BrowserCameraPublisher from "@/components/settings/local/BrowserCameraPublisher";
 import PhonePairingPanel from "@/components/settings/phone/PhonePairingPanel";
 import { errorMessage } from "@/components/settings/phone/phoneUtils";
 import type { PhoneCameraPairingResponse } from "@/types/phoneCamera";
@@ -83,6 +85,13 @@ type CameraWizardDialogProps = {
   onCameraAdded?: (camera: { name: string; detectCodec?: string }) => void;
 };
 
+type BrowserPublishSession = {
+  camera: string;
+  token: string;
+  publishPath: string;
+  expiresAt?: number;
+};
+
 export default function CameraWizardDialog({
   open,
   onClose,
@@ -94,6 +103,8 @@ export default function CameraWizardDialog({
   const [isLoading, setIsLoading] = useState(false);
   const [phonePairing, setPhonePairing] =
     useState<PhoneCameraPairingResponse | null>(null);
+  const [browserPublish, setBrowserPublish] =
+    useState<BrowserPublishSession | null>(null);
   const [state, dispatch] = useReducer(wizardReducer, {
     wizardData: { streams: [] },
     shouldNavigateNext: false,
@@ -104,6 +115,7 @@ export default function CameraWizardDialog({
     if (open) {
       setCurrentStep(0);
       setPhonePairing(null);
+      setBrowserPublish(null);
       dispatch({ type: "RESET_ALL" });
     }
   }, [open]);
@@ -111,6 +123,7 @@ export default function CameraWizardDialog({
   const handleClose = useCallback(() => {
     setCurrentStep(0);
     setPhonePairing(null);
+    setBrowserPublish(null);
     dispatch({ type: "RESET_ALL" });
     onClose();
   }, [onClose]);
@@ -167,6 +180,7 @@ export default function CameraWizardDialog({
     if (currentStep > 0) {
       if (
         (state.wizardData.sourceType === "local_video" ||
+          state.wizardData.sourceType === "local_device" ||
           state.wizardData.sourceType === "phone") &&
         currentStep === STEPS.length - 1
       ) {
@@ -182,6 +196,7 @@ export default function CameraWizardDialog({
     if (state.shouldNavigateNext) {
       if (
         (state.wizardData.sourceType === "local_video" ||
+          state.wizardData.sourceType === "local_device" ||
           state.wizardData.sourceType === "phone") &&
         currentStep === 0
       ) {
@@ -227,6 +242,89 @@ export default function CameraWizardDialog({
               description: errorMessage(error),
               position: "top-center",
             });
+          })
+          .finally(() => {
+            setIsLoading(false);
+          });
+        return;
+      }
+
+      if (wizardData.sourceType === "local_device") {
+        const mode = wizardData.localCameraMode ?? "device";
+        if (
+          !wizardData.cameraName ||
+          (mode === "device" && !wizardData.localCameraDevicePath)
+        ) {
+          toast.error(t("cameraWizard.save.localInvalid"));
+          return;
+        }
+
+        const { finalCameraName } = processCameraName(wizardData.cameraName);
+        setIsLoading(true);
+
+        createLocalCamera({
+          name: finalCameraName,
+          kind: mode,
+          ...(mode === "device" && wizardData.localCameraDevicePath
+            ? { device: wizardData.localCameraDevicePath }
+            : {}),
+        })
+          .then((response) => {
+            if (!response.success) {
+              throw new Error(
+                response.camera?.error ||
+                  t("cameraWizard.save.localCameraFailure"),
+              );
+            }
+
+            onCameraAdded?.({ name: finalCameraName });
+
+            if (mode === "browser") {
+              if (
+                !response.device_token ||
+                !response.publish_path ||
+                !response.expires_at
+              ) {
+                throw new Error(t("cameraWizard.save.browserTokenMissing"));
+              }
+
+              setBrowserPublish({
+                camera: finalCameraName,
+                token: response.device_token,
+                publishPath: response.publish_path,
+                expiresAt: response.expires_at,
+              });
+              toast.success(t("cameraWizard.save.browserSuccess"), {
+                position: "top-center",
+              });
+            } else {
+              toast.success(
+                t("cameraWizard.save.localDeviceSuccess", {
+                  cameraName: finalCameraName,
+                }),
+                { position: "top-center" },
+              );
+              updateConfig();
+              onClose();
+            }
+          })
+          .catch((error) => {
+            const apiError = error as {
+              response?: { data?: { message?: string; detail?: string } };
+              message?: string;
+            };
+
+            toast.error(
+              t("toast.save.error.title", {
+                errorMessage:
+                  apiError.response?.data?.message ||
+                  apiError.response?.data?.detail ||
+                  apiError.message ||
+                  t("cameraWizard.save.localCameraFailure"),
+                ns: "common",
+              }),
+              { position: "top-center" },
+            );
           })
           .finally(() => {
             setIsLoading(false);
@@ -546,7 +644,7 @@ export default function CameraWizardDialog({
           e.preventDefault();
         }}
       >
-        {!phonePairing && (
+        {!phonePairing && !browserPublish && (
           <StepIndicator
             steps={STEPS}
             currentStep={currentStep}
@@ -556,9 +654,13 @@ export default function CameraWizardDialog({
         )}
         <DialogHeader>
           <DialogTitle>
-            {phonePairing ? t("phoneCamera.title") : t("cameraWizard.title")}
+            {browserPublish
+              ? t("cameraWizard.browserCamera.title")
+              : phonePairing
+                ? t("phoneCamera.title")
+                : t("cameraWizard.title")}
           </DialogTitle>
-          {!phonePairing && currentStep === 0 && (
+          {!phonePairing && !browserPublish && currentStep === 0 && (
             <DialogDescription>
               {t("cameraWizard.description")}
             </DialogDescription>
@@ -573,7 +675,20 @@ export default function CameraWizardDialog({
 
         <div className="pb-4">
           <div className="size-full">
-            {phonePairing ? (
+            {browserPublish ? (
+              <div data-testid="browser-publish-view">
+                <BrowserCameraPublisher
+                  camera={browserPublish.camera}
+                  token={browserPublish.token}
+                  publishPath={browserPublish.publishPath}
+                  expiresAt={browserPublish.expiresAt}
+                  onDone={() => {
+                    updateConfig();
+                    handleClose();
+                  }}
+                />
+              </div>
+            ) : phonePairing ? (
               <div data-testid="phone-pairing-view">
                 <PhonePairingPanel
                   pairing={phonePairing}

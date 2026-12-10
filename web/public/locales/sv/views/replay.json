@@ -36,7 +36,7 @@
         "noSessionDesc": "Starta en felsökningsuppspelning från historikvyn genom att klicka på knappen Åtgärder i verktygsfältet och välja Felsökningsuppspelning.",
         "goToRecordings": "Gå till historik",
         "preparingClip": "Förbereder klipp…",
-        "preparingClipDesc": "Frigate sammanfogar inspelningar för det valda tidsintervallet. Det kan ta en minut för längre intervall.",
+        "preparingClipDesc": "myVision sammanfogar inspelningar för det valda tidsintervallet. Det kan ta en minut för längre intervall.",
         "startingCamera": "Startar felsökningsuppspelning…",
         "startError": {
             "title": "Det gick inte att starta felsökningsuppspelning",

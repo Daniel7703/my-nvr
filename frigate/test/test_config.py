@@ -2711,5 +2711,106 @@ class TestDetectResolutionSource(unittest.TestCase):
         assert (camera.detect.width, camera.detect.height) == (1280, 720)
 
 
+class TestChatHarnessConfig(unittest.TestCase):
+    def _config(self, chat: dict) -> FrigateConfig:
+        return FrigateConfig(
+            mqtt={"host": "mqtt"},
+            cameras={
+                "back": {
+                    "ffmpeg": {
+                        "inputs": [
+                            {"path": "rtsp://10.0.0.1:554/video", "roles": ["detect"]}
+                        ]
+                    },
+                    "detect": {"height": 1080, "width": 1920, "fps": 5},
+                }
+            },
+            chat=chat,
+        )
+
+    def test_old_config_has_no_model_or_runtime(self):
+        config = self._config(
+            {"harness": {"enabled": True, "url": "http://harness:8080"}}
+        )
+
+        self.assertIsNone(config.chat.harness.model)
+        self.assertIsNone(config.chat.harness.runtime)
+
+    def test_a_complete_model_and_runtime_parse(self):
+        config = self._config(
+            {
+                "harness": {
+                    "enabled": True,
+                    "url": "http://harness:8080",
+                    "model": {
+                        "base_url": "http://llm:8000/v1",
+                        "model": "qwen",
+                        "api_key": "secret",
+                    },
+                    "runtime": {
+                        "temperature": 0.3,
+                        "max_tokens": 512,
+                        "timeout_seconds": 30,
+                        "max_retries": 1,
+                    },
+                }
+            }
+        )
+
+        self.assertEqual(config.chat.harness.model.model, "qwen")
+        self.assertEqual(config.chat.harness.model.api_key, "secret")
+        self.assertEqual(config.chat.harness.runtime.max_tokens, 512)
+
+    def test_an_incomplete_model_is_rejected(self):
+        with self.assertRaises(ValidationError):
+            self._config(
+                {
+                    "harness": {
+                        "enabled": True,
+                        "url": "http://harness:8080",
+                        "model": {
+                            "base_url": "http://llm:8000/v1",
+                            "model": "qwen",
+                        },
+                    }
+                }
+            )
+
+    def test_a_non_http_model_url_is_rejected(self):
+        with self.assertRaises(ValidationError):
+            self._config(
+                {
+                    "harness": {
+                        "enabled": True,
+                        "url": "http://harness:8080",
+                        "model": {
+                            "base_url": "llm:8000",
+                            "model": "qwen",
+                            "api_key": "secret",
+                        },
+                    }
+                }
+            )
+
+    def test_runtime_bounds_are_enforced(self):
+        for runtime in (
+            {"temperature": 3.0},
+            {"max_tokens": 0},
+            {"timeout_seconds": 0},
+            {"max_retries": 12},
+        ):
+            with self.subTest(runtime=runtime):
+                with self.assertRaises(ValidationError):
+                    self._config(
+                        {
+                            "harness": {
+                                "enabled": True,
+                                "url": "http://harness:8080",
+                                "runtime": runtime,
+                            }
+                        }
+                    )
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

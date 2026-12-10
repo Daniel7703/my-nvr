@@ -70,6 +70,7 @@ import { useIsAdmin } from "@/hooks/use-is-admin";
 import { useTranslation } from "react-i18next";
 import { useAllCameraOverrides } from "@/hooks/use-config-override";
 import TriggerView from "@/views/settings/TriggerView";
+import ChatAgentSettingsView from "@/views/settings/ChatAgentSettingsView";
 import { CameraNameLabel } from "@/components/camera/FriendlyNameLabel";
 import {
   Sidebar,
@@ -283,6 +284,7 @@ const SECTION_VIEWS = {
   cameraTimestampStyle: CameraTimestampStyleSettingsPage,
   integrationSemanticSearch: IntegrationSemanticSearchSettingsPage,
   integrationGenerativeAi: IntegrationGenerativeAiSettingsPage,
+  integrationChatAgent: ChatAgentSettingsView,
   integrationFaceRecognition: IntegrationFaceRecognitionSettingsPage,
   integrationLpr: IntegrationLprSettingsPage,
   integrationObjectClassification: IntegrationObjectClassificationSettingsPage,
@@ -405,6 +407,7 @@ const GLOBAL_SECTION_MAPPING: Record<string, SettingsType> = {
 const ENRICHMENTS_SECTION_MAPPING: Record<string, SettingsType> = {
   semantic_search: "integrationSemanticSearch",
   genai: "integrationGenerativeAi",
+  chat_agent: "integrationChatAgent",
   face_recognition: "integrationFaceRecognition",
   lpr: "integrationLpr",
   classification: "integrationObjectClassification",

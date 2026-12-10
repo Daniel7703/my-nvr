@@ -291,7 +291,7 @@ test.describe("Detection model manager @medium", () => {
     );
 
     await expect(frigateApp.page.getByRole("alertdialog")).toContainText(
-      "Are you sure you want to restart Frigate?",
+      "Are you sure you want to restart myVision?",
     );
   });
 
@@ -336,7 +336,7 @@ test.describe("Detection model manager @medium", () => {
     expect(cameras?.garage).toBeUndefined();
 
     await expect(frigateApp.page.getByRole("alertdialog")).toContainText(
-      "Are you sure you want to restart Frigate?",
+      "Are you sure you want to restart myVision?",
     );
   });
 

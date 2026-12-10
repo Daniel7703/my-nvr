@@ -18,6 +18,7 @@ import useSWR from "swr";
 import { FrigateConfig } from "@/types/frigateConfig";
 import { useTranslation } from "react-i18next";
 import CameraWizardDialog from "@/components/settings/CameraWizardDialog";
+import CameraConnectionSection from "@/components/settings/connection/CameraConnectionSection";
 import DeleteCameraDialog from "@/components/overlay/dialog/DeleteCameraDialog";
 import {
   LuCheck,
@@ -37,7 +38,14 @@ import { CameraNameLabel } from "@/components/camera/FriendlyNameLabel";
 import { Trans } from "react-i18next";
 import { useEnabledState, useRestart } from "@/api/ws";
 import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
 import axios from "axios";
+import { formatDistanceToNow } from "date-fns";
+import { fetchLocalCameras } from "@/api/localCamera";
+import type {
+  LocalCameraListResponse,
+  LocalCameraStatus,
+} from "@/types/cameraWizard";
 import ActivityIndicator from "@/components/indicators/activity-indicator";
 import RestartDialog from "@/components/overlay/dialog/RestartDialog";
 import RestartRequiredIndicator from "@/components/indicators/RestartRequiredIndicator";
@@ -95,6 +103,20 @@ export default function CameraManagementView({
 
   const { data: config, mutate: updateConfig } =
     useSWR<FrigateConfig>("config");
+  const { data: localCameraData } = useSWR<LocalCameraListResponse>(
+    "local_cameras",
+    fetchLocalCameras,
+    { refreshInterval: 30000 },
+  );
+  const localCameraStatuses = useMemo(() => {
+    const statuses = new Map<string, LocalCameraStatus>();
+
+    for (const status of localCameraData?.cameras ?? []) {
+      statuses.set(status.camera, status);
+    }
+
+    return statuses;
+  }, [localCameraData]);
 
   const [showWizard, setShowWizard] = useState(false);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
@@ -321,6 +343,7 @@ export default function CameraManagementView({
                             <ActiveCameraRow
                               key={camera}
                               camera={camera}
+                              localStatus={localCameraStatuses.get(camera)}
                               onConfigChanged={updateConfig}
                               onDragEnd={handleReorderDragEnd}
                               setRestartDialogOpen={setRestartDialogOpen}
@@ -341,6 +364,7 @@ export default function CameraManagementView({
                             <DisabledCameraRow
                               key={camera}
                               camera={camera}
+                              localStatus={localCameraStatuses.get(camera)}
                               onConfigChanged={updateConfig}
                               setRestartDialogOpen={setRestartDialogOpen}
                             />
@@ -441,6 +465,7 @@ function ReorderSaveStatusIndicator({
 
 type ActiveCameraRowProps = {
   camera: string;
+  localStatus?: LocalCameraStatus;
   onConfigChanged: () => Promise<unknown>;
   onDragEnd: () => void;
   setRestartDialogOpen: React.Dispatch<React.SetStateAction<boolean>>;
@@ -448,6 +473,7 @@ type ActiveCameraRowProps = {
 
 function ActiveCameraRow({
   camera,
+  localStatus,
   onConfigChanged,
   onDragEnd,
   setRestartDialogOpen,
@@ -462,22 +488,25 @@ function ActiveCameraRow({
       dragListener={false}
       dragControls={controls}
       onDragEnd={onDragEnd}
-      className="flex flex-row items-center justify-between"
+      className="flex flex-row items-center justify-between gap-2"
     >
-      <div className="flex items-center gap-1">
-        <button
-          type="button"
-          onPointerDown={(e) => controls.start(e)}
-          className="-ml-1 cursor-grab touch-none rounded p-1 text-muted-foreground hover:text-primary active:cursor-grabbing"
-          aria-label={t("cameraManagement.streams.reorderHandle")}
-        >
-          <LuGripVertical className="size-4" />
-        </button>
-        <CameraNameLabel camera={camera} />
-        <CameraDetailsEditor
-          cameraName={camera}
-          onConfigChanged={onConfigChanged}
-        />
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onPointerDown={(e) => controls.start(e)}
+            className="-ml-1 cursor-grab touch-none rounded p-1 text-muted-foreground hover:text-primary active:cursor-grabbing"
+            aria-label={t("cameraManagement.streams.reorderHandle")}
+          >
+            <LuGripVertical className="size-4" />
+          </button>
+          <CameraNameLabel camera={camera} />
+          <CameraDetailsEditor
+            cameraName={camera}
+            onConfigChanged={onConfigChanged}
+          />
+        </div>
+        {localStatus && <LocalCameraStatusLine status={localStatus} />}
       </div>
       <CameraStatusSelect
         cameraName={camera}
@@ -491,23 +520,28 @@ function ActiveCameraRow({
 
 type DisabledCameraRowProps = {
   camera: string;
+  localStatus?: LocalCameraStatus;
   onConfigChanged: () => Promise<unknown>;
   setRestartDialogOpen: React.Dispatch<React.SetStateAction<boolean>>;
 };
 
 function DisabledCameraRow({
   camera,
+  localStatus,
   onConfigChanged,
   setRestartDialogOpen,
 }: DisabledCameraRowProps) {
   return (
-    <div className="flex flex-row items-center justify-between">
-      <div className="flex items-center gap-1">
-        <CameraNameLabel camera={camera} className="text-muted-foreground" />
-        <CameraDetailsEditor
-          cameraName={camera}
-          onConfigChanged={onConfigChanged}
-        />
+    <div className="flex flex-row items-center justify-between gap-2">
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <div className="flex items-center gap-1">
+          <CameraNameLabel camera={camera} className="text-muted-foreground" />
+          <CameraDetailsEditor
+            cameraName={camera}
+            onConfigChanged={onConfigChanged}
+          />
+        </div>
+        {localStatus && <LocalCameraStatusLine status={localStatus} />}
       </div>
       <CameraStatusSelect
         cameraName={camera}
@@ -515,6 +549,55 @@ function DisabledCameraRow({
         onConfigChanged={onConfigChanged}
         setRestartDialogOpen={setRestartDialogOpen}
       />
+    </div>
+  );
+}
+
+function LocalCameraStatusLine({ status }: { status: LocalCameraStatus }) {
+  const { t } = useTranslation(["views/settings"]);
+  const kindLabel =
+    status.kind === "device"
+      ? t("cameraManagement.localCamera.device")
+      : t("cameraManagement.localCamera.browser");
+  const lastPublished = status.last_publish_at
+    ? formatDistanceToNow(new Date(status.last_publish_at * 1000), {
+        addSuffix: true,
+      })
+    : null;
+
+  return (
+    <div
+      className="flex flex-wrap items-center gap-1.5 pl-6 text-xs text-muted-foreground"
+      data-testid={`local-camera-status-${status.camera}`}
+    >
+      <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+        {kindLabel}
+      </Badge>
+      <Badge
+        variant={status.online ? "default" : "secondary"}
+        className="px-1.5 py-0 text-[10px]"
+      >
+        {status.online
+          ? t("cameraManagement.localCamera.online")
+          : t("cameraManagement.localCamera.offline")}
+      </Badge>
+      <span className="truncate">
+        {status.kind === "device"
+          ? status.device || t("cameraManagement.localCamera.noDevice")
+          : t("cameraManagement.localCamera.restream", {
+              camera: status.camera,
+            })}
+      </span>
+      <span>
+        {status.never_published
+          ? t("cameraManagement.localCamera.neverPublished")
+          : lastPublished
+            ? t("cameraManagement.localCamera.lastPublished", {
+                time: lastPublished,
+              })
+            : ""}
+      </span>
+      {status.error && <span className="text-danger">{status.error}</span>}
     </div>
   );
 }
@@ -887,7 +970,7 @@ function CameraDetailsEditor({
         <TooltipContent>{editLabel}</TooltipContent>
       </Tooltip>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>
               {t("cameraManagement.streams.details.title", {
@@ -1009,6 +1092,12 @@ function CameraDetailsEditor({
                   </FormItem>
                 )}
               />
+              <div className="border-t border-border/40 pt-4">
+                <CameraConnectionSection
+                  camera={cameraName}
+                  onConfigChanged={onConfigChanged}
+                />
+              </div>
               <DialogFooter className="pt-2">
                 <Button
                   type="button"

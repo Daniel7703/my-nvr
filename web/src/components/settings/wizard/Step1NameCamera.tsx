@@ -39,6 +39,8 @@ import {
 } from "@/types/cameraWizard";
 import { fetchLocalVideos, probeLocalVideo } from "@/api/localVideos";
 import PhoneCameraPanel from "@/components/settings/phone/PhoneCameraPanel";
+import LocalCameraDevicePanel from "@/components/settings/local/LocalCameraDevicePanel";
+import BrowserCameraPanel from "@/components/settings/local/BrowserCameraPanel";
 import {
   Popover,
   PopoverContent,
@@ -94,6 +96,12 @@ export default function Step1NameCamera({
   const [localVideoMetadata, setLocalVideoMetadata] = useState<
     LocalVideoProbeResponse | undefined
   >(wizardData.localVideoMetadata);
+  const [localCameraMode, setLocalCameraMode] = useState<"device" | "browser">(
+    wizardData.localCameraMode ?? "device",
+  );
+  const [localCameraDevicePath, setLocalCameraDevicePath] = useState(
+    wizardData.localCameraDevicePath ?? "",
+  );
   const [localVideoProbeError, setLocalVideoProbeError] = useState<
     string | null
   >(null);
@@ -197,12 +205,15 @@ export default function Step1NameCamera({
         !isProbingLocalVideo
       : sourceType === "phone"
         ? cameraNamePresent
-        : cameraNamePresent &&
-          (probeMode
-            ? hostPresent
-            : watchedBrand === "other"
-              ? customPresent
-              : hostPresent);
+        : sourceType === "local_device"
+          ? cameraNamePresent &&
+            (localCameraMode === "browser" || !!localCameraDevicePath)
+          : cameraNamePresent &&
+            (probeMode
+              ? hostPresent
+              : watchedBrand === "other"
+                ? customPresent
+                : hostPresent);
 
   const onSubmit = (data: z.infer<typeof step1FormData>) => {
     onUpdate({ ...data, probeMode, sourceType });
@@ -213,6 +224,38 @@ export default function Step1NameCamera({
       const nextSource = value as CameraSourceType;
       setSourceType(nextSource);
       onUpdate({ sourceType: nextSource });
+    },
+    [onUpdate],
+  );
+
+  const handleLocalCameraModeChange = useCallback(
+    (value: string) => {
+      const mode = value as "device" | "browser";
+      setLocalCameraMode(mode);
+      onUpdate({
+        sourceType: "local_device",
+        localCameraMode: mode,
+        ...(mode === "browser"
+          ? {
+              localCameraDevicePath: undefined,
+              localCameraDevice: undefined,
+              localCameraProbeError: null,
+            }
+          : {}),
+      });
+    },
+    [onUpdate],
+  );
+
+  const handleLocalCameraUpdate = useCallback(
+    (data: Partial<WizardFormData>) => {
+      if (data.localCameraDevicePath !== undefined) {
+        setLocalCameraDevicePath(data.localCameraDevicePath ?? "");
+      }
+      if (data.localCameraMode) {
+        setLocalCameraMode(data.localCameraMode);
+      }
+      onUpdate(data);
     },
     [onUpdate],
   );
@@ -318,6 +361,28 @@ export default function Step1NameCamera({
   );
 
   const handleContinue = useCallback(async () => {
+    if (sourceType === "local_device") {
+      const isValid = await form.trigger("cameraName");
+      if (!isValid) {
+        return;
+      }
+      if (localCameraMode === "device" && !localCameraDevicePath) {
+        return;
+      }
+
+      const device = wizardData.localCameraDevice;
+      onNext({
+        ...form.getValues(),
+        probeMode,
+        sourceType,
+        localCameraMode,
+        localCameraDevicePath:
+          localCameraMode === "device" ? localCameraDevicePath : undefined,
+        localCameraDevice: localCameraMode === "device" ? device : undefined,
+      });
+      return;
+    }
+
     if (sourceType === "local_video") {
       const isValid = await form.trigger("cameraName");
       if (!isValid || !localVideoPath || !localVideoMetadata) {
@@ -353,6 +418,8 @@ export default function Step1NameCamera({
     }
   }, [
     form,
+    localCameraDevicePath,
+    localCameraMode,
     localVideoMetadata,
     localVideoName,
     localVideoPath,
@@ -360,6 +427,7 @@ export default function Step1NameCamera({
     onNext,
     probeMode,
     sourceType,
+    wizardData.localCameraDevice,
   ]);
 
   return (
@@ -431,6 +499,23 @@ export default function Step1NameCamera({
                   className="cursor-pointer text-sm"
                 >
                   {t("cameraWizard.step1.sourceLocalVideo")}
+                </label>
+              </div>
+              <div className="flex items-center space-x-2">
+                <RadioGroupItem
+                  value="local_device"
+                  id="source-local-device"
+                  className={
+                    sourceType === "local_device"
+                      ? "bg-selected from-selected/50 to-selected/90 text-selected"
+                      : "bg-secondary from-secondary/50 to-secondary/90 text-secondary"
+                  }
+                />
+                <label
+                  htmlFor="source-local-device"
+                  className="cursor-pointer text-sm"
+                >
+                  {t("cameraWizard.step1.sourceLocalDevice")}
                 </label>
               </div>
               <div className="flex items-center space-x-2">
@@ -734,6 +819,57 @@ export default function Step1NameCamera({
                     </div>
                   </div>
                 )}
+            </div>
+          )}
+
+          {sourceType === "local_device" && (
+            <div className="space-y-3" data-testid="local-camera-picker">
+              <FormDescription>
+                {t("cameraWizard.localDevice.sourceDescription")}
+              </FormDescription>
+              <RadioGroup
+                value={localCameraMode}
+                onValueChange={handleLocalCameraModeChange}
+                className="flex flex-wrap gap-4"
+                data-testid="local-camera-mode"
+              >
+                <div className="flex items-center space-x-2">
+                  <RadioGroupItem
+                    value="device"
+                    id="local-camera-mode-device"
+                  />
+                  <label
+                    htmlFor="local-camera-mode-device"
+                    className="cursor-pointer text-sm"
+                  >
+                    {t("cameraWizard.localDevice.modeDevice")}
+                  </label>
+                </div>
+                <div className="flex items-center space-x-2">
+                  <RadioGroupItem
+                    value="browser"
+                    id="local-camera-mode-browser"
+                  />
+                  <label
+                    htmlFor="local-camera-mode-browser"
+                    className="cursor-pointer text-sm"
+                  >
+                    {t("cameraWizard.localDevice.modeBrowser")}
+                  </label>
+                </div>
+              </RadioGroup>
+
+              {localCameraMode === "device" ? (
+                <LocalCameraDevicePanel
+                  wizardData={wizardData}
+                  onUpdate={handleLocalCameraUpdate}
+                />
+              ) : (
+                <BrowserCameraPanel
+                  wizardData={wizardData}
+                  onUpdate={handleLocalCameraUpdate}
+                />
+              )}
             </div>
           )}
 

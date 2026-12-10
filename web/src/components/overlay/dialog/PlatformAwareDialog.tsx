@@ -24,6 +24,7 @@ import { cn } from "@/lib/utils";
 import { isMobile } from "react-device-detect";
 import type { JSX } from "react";
 import { useRef } from "react";
+import { useTranslation } from "react-i18next";
 
 type PlatformAwareDialogProps = {
   trigger: JSX.Element;
@@ -82,6 +83,7 @@ export function PlatformAwareSheet({
   open,
   onOpenChange,
 }: PlatformAwareSheetProps) {
+  const { t } = useTranslation(["common"]);
   const scrollerRef = useRef<HTMLDivElement>(null);
 
   if (isMobile) {
@@ -128,7 +130,9 @@ export function PlatformAwareSheet({
           <SheetTitle className={title ? titleClassName : "sr-only"}>
             {title ?? ""}
           </SheetTitle>
-          <SheetDescription className="sr-only">Information</SheetDescription>
+          <SheetDescription className="sr-only">
+            {t("button.info")}
+          </SheetDescription>
         </SheetHeader>
         {content}
       </SheetContent>

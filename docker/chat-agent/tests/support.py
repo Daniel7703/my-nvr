@@ -27,6 +27,10 @@ _SEEN: dict[str, Any] = {}
 def _rail_info(rail: Any) -> dict[str, Any]:
     """Return what one skill rail was built with."""
     workspace = getattr(rail, "workspace", None)
+    operation = getattr(rail, "sys_operation", None)
+    work_config = getattr(operation, "work_config", None) or getattr(
+        operation, "_run_config", None
+    )
 
     return {
         "type": type(rail).__name__,
@@ -34,6 +38,23 @@ def _rail_info(rail: Any) -> dict[str, Any]:
         "include_tools": bool(getattr(rail, "include_tools", False)),
         "enabled_skills": sorted(getattr(rail, "enabled_skills", set()) or set()),
         "workspace": getattr(workspace, "root_path", None),
+        "sys_operation": operation is not None,
+        "sys_operation_id": getattr(operation, "id", None),
+        "sys_operation_roots": list(getattr(work_config, "sandbox_root", []) or []),
+    }
+
+
+async def _read_one_skill(instance: Any, name: str) -> dict[str, Any]:
+    """Read one skill through the rail the way a model would."""
+    rail = instance.skill_rails[0]
+    await rail.reload_skills()
+    skill = next(item for item in rail.skills if item.name == name)
+    skill_file = Path(skill.directory) / "SKILL.md"
+
+    return {
+        "description": skill.description,
+        "front_matter": await rail._load_front_matter(skill_file),
+        "body": await rail._read_skill_text(skill_file),
     }
 
 
@@ -116,6 +137,7 @@ async def _assemble(root: Path) -> dict[str, Any]:
             "lock": type(instance.lock).__name__,
             "lock_free": not instance.lock.locked(),
             "card_id": agent.card.id,
+            "model_setter": callable(getattr(agent, "set_llm", None)),
             "with_prompt": with_prompt,
             "without_prompt": without_prompt,
             "rails": [
@@ -142,6 +164,9 @@ async def _assemble(root: Path) -> dict[str, Any]:
     # the allow list of a run can be tried without disturbing them.
     for name in ("alpha", "beta"):
         _write_skill(skills_dir, name)
+
+    for key, instance in instances.items():
+        seen["instances"][key]["skill_read"] = await _read_one_skill(instance, "alpha")
 
     outcomes: dict[str, dict[str, Any]] = {key: {} for key in instances}
 

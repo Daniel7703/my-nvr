@@ -27,7 +27,16 @@ EXPECTED_TOOL_NAMES = {
     "get_recap",
     "get_export_cases",
     "create_export",
+    "create_report",
     "get_event_image",
+    "get_camera_config",
+    "get_camera_health",
+    "apply_camera_trial",
+    "end_camera_trial",
+    "create_config_patch",
+    "create_skill",
+    "update_skill",
+    "delete_skill",
 }
 
 EXPECTED_WRITE_TOOLS = {
@@ -35,6 +44,13 @@ EXPECTED_WRITE_TOOLS = {
     "start_camera_watch",
     "stop_camera_watch",
     "create_export",
+    "create_report",
+    "apply_camera_trial",
+    "end_camera_trial",
+    "create_config_patch",
+    "create_skill",
+    "update_skill",
+    "delete_skill",
 }
 
 

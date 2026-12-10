@@ -21,6 +21,13 @@ WRITE_TOOLS = {
     "start_camera_watch",
     "stop_camera_watch",
     "create_export",
+    "create_report",
+    "apply_camera_trial",
+    "end_camera_trial",
+    "create_config_patch",
+    "create_skill",
+    "update_skill",
+    "delete_skill",
 }
 
 

@@ -1,5 +1,5 @@
 {
-  "documentTitle": "Notikumu meklēšana - Frigate",
+  "documentTitle": "Notikumu meklēšana - myVision",
   "generativeAI": "Ģeneratīvs AI",
   "exploreMore": "Paskatīt vairāk objektu{{label}}",
   "details": {
@@ -20,8 +20,8 @@
       "aria": "Atrast līdzīgus izsekotos priekšmetus"
     },
     "submitToPlus": {
-      "label": "Iesniegt Frigate+",
-      "aria": "Iesniegt Frigate Plus"
+      "label": "Iesniegt myVision+",
+      "aria": "Iesniegt myVision Plus"
     },
     "viewInHistory": {
       "label": "Atrast vēsturē"

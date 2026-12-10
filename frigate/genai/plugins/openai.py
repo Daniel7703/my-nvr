@@ -287,12 +287,30 @@ class OpenAIClient(GenAIClient):
         )
         return self.context_size
 
+    def get_chat_model_endpoint(
+        self, model: str | None = None
+    ) -> dict[str, Any] | None:
+        """Expose the OpenAI chat endpoint to the harness sidecar."""
+        api_key = self.genai_config.api_key
+
+        if not api_key:
+            return None
+
+        return {
+            "base_url": (
+                self.genai_config.base_url or "https://api.openai.com/v1"
+            ).rstrip("/"),
+            "model": model or self.genai_config.model,
+            "api_key": str(api_key),
+        }
+
     def chat_with_tools(
         self,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
         tool_choice: str | None = "auto",
         enable_thinking: bool | None = None,
+        model: str | None = None,
     ) -> dict[str, Any]:
         """
         Send chat messages to OpenAI with optional tool definitions.
@@ -312,7 +330,7 @@ class OpenAIClient(GenAIClient):
                     openai_tool_choice = "required"
 
             request_params = {
-                "model": self.genai_config.model,
+                "model": model or self.genai_config.model,
                 "messages": messages,
                 "timeout": self.timeout,
                 **self.genai_config.runtime_options,
@@ -414,6 +432,7 @@ class OpenAIClient(GenAIClient):
         tools: list[dict[str, Any]] | None = None,
         tool_choice: str | None = "auto",
         enable_thinking: bool | None = None,
+        model: str | None = None,
     ) -> AsyncGenerator[tuple[str, Any], None]:
         """
         Stream chat with tools; yields content deltas then final message.
@@ -434,7 +453,7 @@ class OpenAIClient(GenAIClient):
                     openai_tool_choice = "required"
 
             request_params = {
-                "model": self.genai_config.model,
+                "model": model or self.genai_config.model,
                 "messages": messages,
                 "timeout": self.timeout,
                 "stream": True,

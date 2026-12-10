@@ -7,6 +7,7 @@
  */
 
 import { test, expect } from "../fixtures/frigate-test";
+import type { Page } from "@playwright/test";
 import { BasePage } from "../pages/base.page";
 import { ReviewPage } from "../pages/review.page";
 import {
@@ -81,6 +82,128 @@ test.describe("Review — filters (desktop) @critical", () => {
     await review.camerasFilterTrigger.click();
     await expect(review.filterOverlay).toBeVisible({ timeout: 3_000 });
     await expect(frigateApp.page.getByText("Front Door")).toBeVisible();
+  });
+
+  test("Cameras popover omits a camera disabled in config", async ({
+    frigateApp,
+  }) => {
+    await frigateApp.installDefaults({
+      config: {
+        cameras: {
+          backyard: {
+            enabled_in_config: false,
+          },
+        },
+      },
+    });
+    await frigateApp.goto("/review");
+
+    const review = new ReviewPage(frigateApp.page, true);
+    await review.camerasFilterTrigger.click();
+    const overlay = review.filterOverlay;
+    await expect(overlay).toBeVisible({ timeout: 3_000 });
+    await expect(overlay.getByText("Front Door")).toBeVisible();
+    await expect(overlay.getByText("Backyard")).toHaveCount(0);
+  });
+
+  test("Cameras popover keeps a config-enabled camera that is paused at runtime", async ({
+    frigateApp,
+  }) => {
+    await frigateApp.installDefaults({
+      config: {
+        cameras: {
+          backyard: {
+            enabled_in_config: true,
+            enabled: false,
+          },
+        },
+      },
+    });
+    await frigateApp.goto("/review");
+
+    const review = new ReviewPage(frigateApp.page, true);
+    await review.camerasFilterTrigger.click();
+    const overlay = review.filterOverlay;
+    await expect(overlay).toBeVisible({ timeout: 3_000 });
+    await expect(overlay.getByText("Backyard")).toBeVisible();
+  });
+
+  test("Cameras popover has no camera options when every camera is disabled", async ({
+    frigateApp,
+  }) => {
+    await frigateApp.installDefaults({
+      config: {
+        cameras: {
+          front_door: { enabled_in_config: false },
+          backyard: { enabled_in_config: false },
+          garage: { enabled_in_config: false },
+        },
+      },
+    });
+    await frigateApp.goto("/review");
+
+    const review = new ReviewPage(frigateApp.page, true);
+    await review.camerasFilterTrigger.click();
+    const overlay = review.filterOverlay;
+    await expect(overlay).toBeVisible({ timeout: 3_000 });
+    await expect(overlay.getByText("Front Door")).toHaveCount(0);
+    await expect(overlay.getByText("Backyard")).toHaveCount(0);
+    await expect(overlay.getByText("Garage")).toHaveCount(0);
+  });
+
+  test("a shared recording link falls back from a disabled camera", async ({
+    frigateApp,
+  }) => {
+    const playbackTime = Math.floor(Date.now() / 1000) - 300;
+    await frigateApp.installDefaults({
+      config: {
+        cameras: {
+          backyard: {
+            enabled_in_config: false,
+          },
+        },
+      },
+    });
+
+    const summaryCameras: string[] = [];
+    await frigateApp.page.route("**/api/recordings/summary**", (route) => {
+      const url = new URL(route.request().url());
+      summaryCameras.push(url.searchParams.get("cameras") ?? "");
+      return route.fulfill({ json: {} });
+    });
+    await frigateApp.page.route("**/api/*/recordings**", (route) =>
+      route.fulfill({ json: [] }),
+    );
+    await frigateApp.page.route("**/api/recordings/unavailable**", (route) =>
+      route.fulfill({ json: [] }),
+    );
+    await frigateApp.page.route("**/api/*/recordings/coverage**", (route) =>
+      route.fulfill({
+        json: {
+          spans: [
+            {
+              start_time: playbackTime - 3600,
+              end_time: playbackTime + 600,
+              streams: ["main"],
+            },
+          ],
+          codecs_compatible: true,
+          streams: {
+            main: {
+              video_codec: "h264",
+              audio_rate: null,
+              audio_codec: null,
+              has_audio: false,
+              bitrate: 2_000_000,
+            },
+          },
+        },
+      }),
+    );
+
+    await frigateApp.goto(`/review?timestamp=backyard_${playbackTime}`);
+
+    await expect.poll(() => summaryCameras).toContain("front_door");
   });
 
   test("closing the Cameras popover with Escape leaves body interactive", async ({
@@ -439,5 +562,123 @@ test.describe("Review bulk marking @high", () => {
 
     expect(viewedRequests).toHaveLength(0);
     await expect(review.reviewItems).toHaveCount(1);
+  });
+});
+
+test.describe("Review — AI analysis completion time @medium @mobile", () => {
+  const NOW = Date.now() / 1000;
+  const baseData = {
+    audio: [],
+    detections: ["person-1"],
+    objects: ["person"],
+    sub_labels: [],
+    significant_motion_areas: [],
+    zones: ["front_yard"],
+    person_count: 1,
+    person_zones: ["front_yard"],
+  };
+  const metadata = {
+    title: "Package delivered",
+    scene: "A delivery worker leaves a package at the front door.",
+    confidence: 0.92,
+    potential_threat_level: 0,
+  };
+  const reviews = [
+    {
+      id: "ai-completion",
+      camera: "front_door",
+      start_time: NOW - 600,
+      end_time: NOW - 580,
+      has_been_reviewed: false,
+      severity: "alert",
+      thumb_path: "/clips/front_door/ai-completion.jpg",
+      data: {
+        ...baseData,
+        metadata: { ...metadata, generated_at: NOW },
+      },
+    },
+    {
+      id: "ai-completion-legacy",
+      camera: "front_door",
+      start_time: NOW - 900,
+      end_time: NOW - 880,
+      has_been_reviewed: false,
+      severity: "alert",
+      thumb_path: "/clips/front_door/ai-completion-legacy.jpg",
+      data: {
+        ...baseData,
+        metadata: { ...metadata, title: "Legacy package delivered" },
+      },
+    },
+  ];
+
+  async function openTimelineSummary(page: Page, title: string) {
+    const markers = page.locator('.segment [data-severity="3"]');
+    await expect(markers.first()).toBeVisible({ timeout: 10_000 });
+
+    for (let index = 0; index < (await markers.count()); index++) {
+      await markers.nth(index).hover();
+      const heading = page.getByText(title, { exact: true });
+      const visible = await expect(heading)
+        .toBeVisible({ timeout: 2_000 })
+        .then(() => true)
+        .catch(() => false);
+      if (visible) {
+        await heading.click();
+        return;
+      }
+    }
+
+    throw new Error(`Timeline summary not found for ${title}`);
+  }
+
+  test.beforeEach(async ({ frigateApp }) => {
+    await frigateApp.page.route(/\/api\/review(\?|$)/, (route) =>
+      route.fulfill({ json: reviews }),
+    );
+    await frigateApp.page.route(/\/api\/review\/summary/, (route) =>
+      route.fulfill({
+        json: {
+          last24Hours: {
+            reviewed_alert: 0,
+            reviewed_detection: 0,
+            total_alert: reviews.length,
+            total_detection: 0,
+          },
+        },
+      }),
+    );
+  });
+
+  test("shows a localized completion time when metadata has one", async ({
+    frigateApp,
+  }) => {
+    await frigateApp.goto("/review");
+    const review = new ReviewPage(frigateApp.page, !frigateApp.isMobile);
+    await expect(review.reviewItems).toHaveCount(2, { timeout: 10_000 });
+
+    await openTimelineSummary(frigateApp.page, "Package delivered");
+
+    const completedAt = frigateApp.page.getByTestId(
+      "genai-summary-completed-at",
+    );
+    await expect(completedAt).toContainText("Analysis completed");
+    await expect(completedAt).not.toHaveText(/^Analysis completed\s*$/);
+  });
+
+  test("hides the completion time for legacy metadata", async ({
+    frigateApp,
+  }) => {
+    await frigateApp.goto("/review");
+    const review = new ReviewPage(frigateApp.page, !frigateApp.isMobile);
+    await expect(review.reviewItems).toHaveCount(2, { timeout: 10_000 });
+
+    await openTimelineSummary(frigateApp.page, "Legacy package delivered");
+    await expect(
+      frigateApp.page.getByText("AI Analysis", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      frigateApp.page.getByTestId("genai-summary-completed-at"),
+    ).toHaveCount(0);
   });
 });

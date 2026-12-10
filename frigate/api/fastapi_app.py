@@ -17,7 +17,11 @@ from frigate.api import (
     analytics,
     auth,
     camera,
+    camera_connection,
+    camera_tuning,
     chat,
+    chat_artifacts,
+    chat_settings,
     classification,
     debug_replay,
     detection_models,
@@ -25,6 +29,7 @@ from frigate.api import (
     export,
     flow,
     hardware,
+    local_camera,
     local_video,
     media,
     motion_search,
@@ -154,8 +159,13 @@ def create_fastapi_app(
     app.include_router(analytics.router)
     app.include_router(auth.router)
     app.include_router(camera.router)
+    app.include_router(camera_connection.router)
     app.include_router(local_video.router)
+    app.include_router(local_camera.router)
     app.include_router(chat.router)
+    app.include_router(chat_artifacts.router)
+    app.include_router(camera_tuning.router)
+    app.include_router(chat_settings.router)
     app.include_router(classification.router)
     app.include_router(review.router)
     app.include_router(tracked_targets.router)

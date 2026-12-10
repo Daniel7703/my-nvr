@@ -21,6 +21,7 @@ import {
   getBeginningOfDayTimestamp,
   getEndOfDayTimestamp,
 } from "@/utils/dateUtil";
+import { getReviewCameras } from "@/utils/cameraUtil";
 import {
   parseRecordingReviewLink,
   RECORDING_REVIEW_LINK_PARAM,
@@ -71,18 +72,8 @@ export default function Events() {
   );
 
   const reviewCameras = useMemo(() => {
-    if (!config?.cameras) {
-      return [] as string[];
-    }
-
-    return Object.values(config.cameras)
-      .filter(
-        (conf) =>
-          allowedCameras.includes(conf.name) && conf.ui?.review !== false,
-      )
-      .sort((aConf, bConf) => aConf.ui.order - bConf.ui.order)
-      .map((conf) => conf.name);
-  }, [allowedCameras, config?.cameras]);
+    return getReviewCameras(config, allowedCameras);
+  }, [allowedCameras, config]);
 
   const selectedMotionSearchCamera = useMemo(() => {
     if (!motionSearchCamera) {

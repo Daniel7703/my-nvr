@@ -1,27 +1,27 @@
 {
   "documentTitle": {
-    "masksAndZones": "Peite ja vyöhykemuokkain - Frigate",
-    "motionTuner": "Liikesäädin - Frigate",
-    "default": "Asetukset - Frigate",
-    "general": "Käyttöliittymäasetukset - Frigate",
-    "frigatePlus": "Frigate+ Asetukset - Frigate",
-    "object": "Virheenjäljitys - Frigate",
-    "authentication": "Autentikointiasetukset - Frigate",
-    "notifications": "Ilmoitusasetukset - Frigate",
-    "enrichments": "Laajennusasetukset – Frigate",
-    "cameraManagement": "Hallitse Kameroita - Frigate",
-    "globalConfig": "Yleisasetukset - Frigate",
-    "cameraConfig": "Kamera-asetukset - Frigate",
-    "detectorsAndModel": "Tunnistimet ja mallit - Frigate",
-    "maintenance": "Ylläpito - Frigate",
-    "profiles": "Profiilit - Frigate",
-    "cameraReview": "Kameran tarkastusasetukset - Frigate"
+    "masksAndZones": "Peite ja vyöhykemuokkain - myVision",
+    "motionTuner": "Liikesäädin - myVision",
+    "default": "Asetukset - myVision",
+    "general": "Käyttöliittymäasetukset - myVision",
+    "frigatePlus": "myVision+ Asetukset - myVision",
+    "object": "Virheenjäljitys - myVision",
+    "authentication": "Autentikointiasetukset - myVision",
+    "notifications": "Ilmoitusasetukset - myVision",
+    "enrichments": "Laajennusasetukset – myVision",
+    "cameraManagement": "Hallitse Kameroita - myVision",
+    "globalConfig": "Yleisasetukset - myVision",
+    "cameraConfig": "Kamera-asetukset - myVision",
+    "detectorsAndModel": "Tunnistimet ja mallit - myVision",
+    "maintenance": "Ylläpito - myVision",
+    "profiles": "Profiilit - myVision",
+    "cameraReview": "Kameran tarkastusasetukset - myVision"
   },
   "menu": {
     "ui": "Käyttöliittymä",
     "cameras": "Kameroiden asetukset",
     "users": "Käyttäjät",
-    "frigateplus": "Frigate+",
+    "frigateplus": "myVision+",
     "masksAndZones": "Maskit / alueet",
     "debug": "Debuggaus",
     "motionTuner": "Liikesäädin",
@@ -145,7 +145,7 @@
     },
     "zones": {
       "label": "Vyöhykkeet",
-      "documentTitle": "Muokkaa vyöhykkeitä - Frigate",
+      "documentTitle": "Muokkaa vyöhykkeitä - myVision",
       "edit": "Myokkaa vyöhykettä",
       "inertia": {
         "title": "Inertia",
@@ -208,7 +208,7 @@
       "context": {
         "title": "Liikemaskeja käytetään estämään ei-toivottujen liiketyyppien (esimerkiksi puiden oksat, kameroiden aikaleimat) aiheuttamat tunnistukset. Liikemaskeja tulisi käyttää <em>hyvin säästeliäästi</em>, sillä ylimaskaaminen vaikeuttaa kohteiden seurantaa."
       },
-      "documentTitle": "Muokkaa liikemaskia - Frigate",
+      "documentTitle": "Muokkaa liikemaskia - myVision",
       "desc": {
         "title": "Liikemaskia käytetään estämään ei-toivottujen liiketyyppien aiheuttamat tunnistukset. Liiallinen peittäminen vaikeuttaa kohteiden seurantaa.",
         "documentation": "Dokumentaatio"
@@ -242,7 +242,7 @@
           "noName": "Kohdemaski on tallennettu."
         }
       },
-      "documentTitle": "Muokkaa kohdemaskia - Frigate",
+      "documentTitle": "Muokkaa kohdemaskia - myVision",
       "desc": {
         "title": "Objektisuodatinmaskeja käytetään suodattamaan pois väärät positiiviset tulokset tietylle kohdetyypille sijainnin perusteella.",
         "documentation": "Dokumentaatio"
@@ -306,7 +306,7 @@
     "title": "Käyttäjät",
     "management": {
       "title": "Käyttäjien hallinta",
-      "desc": "Hallinnoi tämän Frigate-instanssin käyttäjätilejä."
+      "desc": "Hallinnoi tämän myVision-instanssin käyttäjätilejä."
     },
     "addUser": "Lisää käyttäjä",
     "updatePassword": "Nollaa salasana",
@@ -351,7 +351,7 @@
   "motionDetectionTuner": {
     "title": "Liiketunnistuksen säätö",
     "desc": {
-      "title": "Frigate käyttää liiketunnistusta ensimmäisenä tarkistuksena nähdäkseen, tapahtuuko kuvassa jotain, mikä kannattaisi tarkistaa kohdetunnistuksella.",
+      "title": "myVision käyttää liiketunnistusta ensimmäisenä tarkistuksena nähdäkseen, tapahtuuko kuvassa jotain, mikä kannattaisi tarkistaa kohdetunnistuksella.",
       "documentation": "Lue liikkeensäädön opas"
     },
     "Threshold": {
@@ -444,7 +444,7 @@
         },
         "actions": {
           "title": "Toiminnot",
-          "desc": "Oletuksena Frigate lähettää MQTT-viestin kaikille laukaisimille. Alatunnisteet lisäävät laukaisimen nimen kohdetunnisteeseen. Ominaisuuksia voi etsiä metadatasta, joka on tallennettu erikseen seurattavan kohteen metadataan.",
+          "desc": "Oletuksena myVision lähettää MQTT-viestin kaikille laukaisimille. Alatunnisteet lisäävät laukaisimen nimen kohdetunnisteeseen. Ominaisuuksia voi etsiä metadatasta, joka on tallennettu erikseen seurattavan kohteen metadataan.",
           "error": {
             "min": "Vähintään yksi toiminto on valittava."
           }
@@ -487,7 +487,7 @@
     },
     "faceRecognition": {
       "title": "Kasvojentunnistus",
-      "desc": "Kasvojentunnistuksen avulla ihmisille voidaan antaa nimiä, ja kun heidän kasvonsa tunnistetaan, Frigate lisää henkilön nimen alaluokaksi. Nämä tiedot näkyvät käyttöliittymässä, suodattimissa ja ilmoituksissa.",
+      "desc": "Kasvojentunnistuksen avulla ihmisille voidaan antaa nimiä, ja kun heidän kasvonsa tunnistetaan, myVision lisää henkilön nimen alaluokaksi. Nämä tiedot näkyvät käyttöliittymässä, suodattimissa ja ilmoituksissa.",
       "modelSize": {
         "label": "Mallin koko",
         "desc": "Kasvojentunnistuksessa käytettävän mallin koko.",

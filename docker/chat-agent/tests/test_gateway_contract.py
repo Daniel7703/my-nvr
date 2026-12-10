@@ -51,7 +51,21 @@ class FakeDriver:
         self.resume_events: list[dict[str, Any]] = []
         self.start_error: Exception | None = None
         self.check_error: Exception | None = None
+        self.probe_error: Exception | None = None
+        self.probed: list[tuple[c.ModelConfig, c.RuntimeConfig | None]] = []
         self.hold = False
+
+    async def probe_model(
+        self,
+        model: c.ModelConfig,
+        runtime: c.RuntimeConfig | None,
+    ) -> dict[str, Any]:
+        self.probed.append((model, runtime))
+
+        if self.probe_error is not None:
+            raise self.probe_error
+
+        return {"success": True, "model": model.model, "latency_ms": 1.0}
 
     def start(self, request: c.CreateRunRequest) -> AsyncIterator[dict[str, Any]]:
         self.started.append(request)
@@ -441,6 +455,41 @@ class TestApprovalPauseAndResume(GatewayTestCase):
         self.assertEqual(tail, everything[2:])
 
 
+class TestAbandonedPause(GatewayTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.driver.start_events = [
+            c.approval_required("call-1", "mcp_frigate_create_export", {}),
+        ]
+
+    def test_a_new_run_replaces_the_paused_run_of_the_same_instance(self):
+        with self.client() as client:
+            self.create(client, mode="full")
+            self.events(client, "run-1")
+            created = self.create(client, run_id="run-2", mode="full")
+            events = self.events(client, "run-2")
+            old = client.get(f"{RUNS_PATH}/run-1").json()
+            cancelled = list(self.driver.cancelled)
+            started = [request.run_id for request in self.driver.started]
+
+        self.assertEqual(created.status_code, 201)
+        self.assertEqual(cancelled, ["run-1"])
+        self.assertEqual(old["status"], c.CANCELLED)
+        self.assertEqual(events[0]["type"], c.RUN_STARTED)
+        self.assertEqual(started, ["run-1", "run-2"])
+
+    def test_a_new_run_leaves_a_pause_on_another_instance_alone(self):
+        with self.client() as client:
+            self.create(client, mode="full")
+            self.events(client, "run-1")
+            self.create(client, run_id="run-2", agent="deep", mode="full")
+            old = client.get(f"{RUNS_PATH}/run-1").json()
+            cancelled = list(self.driver.cancelled)
+
+        self.assertEqual(cancelled, [])
+        self.assertEqual(old["status"], c.AWAITING_APPROVAL)
+
+
 class TestSeveralApprovalsInOneRound(GatewayTestCase):
     def setUp(self) -> None:
         super().setUp()
@@ -638,6 +687,67 @@ class TestCapacity(GatewayTestCase):
 
             self.assertEqual(second.status_code, 201)
             self.assertEqual(client.get(f"{RUNS_PATH}/run-1").status_code, 404)
+
+
+class TestModelProbe(GatewayTestCase):
+    def test_probe_reaches_the_driver_without_a_run(self):
+        model = {
+            "base_url": "http://llm:8000/v1",
+            "model": "qwen",
+            "api_key": "probe-secret",
+        }
+        runtime = {"temperature": 0.2, "max_tokens": 100}
+
+        with self.client() as client:
+            response = client.post(
+                "/v1/model/probe",
+                json={"model": model, "runtime": runtime},
+            )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["model"], "qwen")
+        self.assertNotIn("probe-secret", response.text)
+        self.assertEqual(len(self.driver.probed), 1)
+        self.assertEqual(self.driver.probed[0][0].model, "qwen")
+        self.assertEqual(self.driver.probed[0][1].max_tokens, 100)
+        self.assertEqual(self.driver.started, [])
+
+    def test_a_probe_error_does_not_echo_the_key(self):
+        self.driver.probe_error = RunError(
+            422, "model_invalid", "The run model could not be built."
+        )
+
+        with self.client() as client:
+            response = client.post(
+                "/v1/model/probe",
+                json={
+                    "model": {
+                        "base_url": "http://llm:8000/v1",
+                        "model": "qwen",
+                        "api_key": "probe-secret",
+                    }
+                },
+            )
+
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json()["error"]["code"], "model_invalid")
+        self.assertNotIn("probe-secret", response.text)
+
+    def test_a_model_override_reaches_the_driver(self):
+        model = {
+            "base_url": "http://llm:8000/v1",
+            "model": "qwen",
+            "api_key": "run-secret",
+        }
+
+        with self.client() as client:
+            created = self.create(client, model=model)
+            self.events(client, "run-1")
+
+        self.assertEqual(created.status_code, 201)
+        self.assertNotIn("run-secret", created.text)
+        self.assertEqual(self.driver.started[0].model.model, "qwen")
+        self.assertIsNone(self.driver.started[0].runtime)
 
 
 if __name__ == "__main__":

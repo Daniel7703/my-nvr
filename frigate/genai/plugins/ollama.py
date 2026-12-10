@@ -440,6 +440,24 @@ class OllamaClient(GenAIClient):
 
         return [np.asarray(v, dtype=np.float32).flatten() for v in vectors]
 
+    def get_chat_model_endpoint(
+        self, model: str | None = None
+    ) -> dict[str, Any] | None:
+        """Expose the Ollama OpenAI-compatible endpoint to the harness sidecar."""
+        base_url = str(self.genai_config.base_url or "").strip().rstrip("/")
+
+        if not base_url:
+            return None
+
+        if not base_url.endswith("/v1"):
+            base_url = f"{base_url}/v1"
+
+        return {
+            "base_url": base_url,
+            "model": model or self.genai_config.model,
+            "api_key": str(self.genai_config.api_key or "ollama"),
+        }
+
     def _build_request_params(
         self,
         messages: list[dict[str, Any]],
@@ -447,6 +465,7 @@ class OllamaClient(GenAIClient):
         tool_choice: str | None,
         stream: bool = False,
         enable_thinking: bool | None = None,
+        model: str | None = None,
     ) -> dict[str, Any]:
         """Build request_messages and params for chat (sync or stream)."""
         request_messages = []
@@ -484,7 +503,7 @@ class OllamaClient(GenAIClient):
             request_messages.append(msg_dict)
 
         request_params: dict[str, Any] = {
-            "model": self.genai_config.model,
+            "model": model or self.genai_config.model,
             "messages": request_messages,
             **self.provider_options,
             **self.genai_config.runtime_options,
@@ -543,6 +562,7 @@ class OllamaClient(GenAIClient):
         tools: list[dict[str, Any]] | None = None,
         tool_choice: str | None = "auto",
         enable_thinking: bool | None = None,
+        model: str | None = None,
     ) -> dict[str, Any]:
         if self.provider is None:
             logger.warning(
@@ -560,6 +580,7 @@ class OllamaClient(GenAIClient):
                 tool_choice,
                 stream=False,
                 enable_thinking=enable_thinking,
+                model=model,
             )
             response = self.provider.chat(**request_params)
             return self._message_from_response(response)
@@ -584,6 +605,7 @@ class OllamaClient(GenAIClient):
         tools: list[dict[str, Any]] | None = None,
         tool_choice: str | None = "auto",
         enable_thinking: bool | None = None,
+        model: str | None = None,
     ) -> AsyncGenerator[tuple[str, Any], None]:
         """Stream chat with tools; yields content deltas then final message.
 
@@ -618,6 +640,7 @@ class OllamaClient(GenAIClient):
                     tool_choice,
                     stream=False,
                     enable_thinking=enable_thinking,
+                    model=model,
                 )
                 async_client = OllamaAsyncClient(
                     host=self.genai_config.base_url,
@@ -644,6 +667,7 @@ class OllamaClient(GenAIClient):
                 tool_choice,
                 stream=True,
                 enable_thinking=enable_thinking,
+                model=model,
             )
             async_client = OllamaAsyncClient(
                 host=self.genai_config.base_url,

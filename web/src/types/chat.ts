@@ -1,4 +1,6 @@
+import type { ChatArtifact } from "@/types/artifact";
 import { GenAIRole } from "@/types/frigateConfig";
+
 export type ToolCallFunction = {
   name: string;
   arguments: string;
@@ -20,6 +22,8 @@ export type ChatMessage = {
   stats?: ChatStats;
   /** The agent's work for this message. Client-only: never sent back. */
   trace_blocks?: ChatTraceBlock[];
+  /** Artifacts created during this message's turn. Client-only. */
+  artifacts?: ChatArtifact[];
 };
 
 export type ToolCall = {
@@ -100,6 +104,7 @@ export type ChatConversationResponse = {
   messages: StoredChatMessage[];
   trace_blocks: ChatTraceBlock[];
   pending_approvals: ChatPendingApproval[];
+  artifacts?: ChatArtifact[];
 };
 
 export type StartingRequest = {
@@ -126,6 +131,7 @@ export type GenAIModelCapabilities = {
 
 export type GenAIProviderInfo = {
   models: string[];
+  default_model: string;
   roles: string[];
   supports_toggleable_thinking: boolean;
   supports_embeddings: boolean;

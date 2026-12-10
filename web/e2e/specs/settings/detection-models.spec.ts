@@ -455,7 +455,7 @@ test.describe("Detection models settings @high", () => {
     await openPage(frigateApp);
 
     await expect(
-      frigateApp.page.getByRole("tab", { name: "Frigate+" }),
+      frigateApp.page.getByRole("tab", { name: "myVision+" }),
     ).toHaveAttribute("data-state", "active");
     await expect(frigateApp.page.locator("#pageRoot")).toContainText(
       "yolov9-s",
@@ -488,7 +488,7 @@ test.describe("Detection models settings @high", () => {
     await openPage(frigateApp);
 
     await expect(frigateApp.page.locator("#pageRoot")).toContainText(
-      "Frigate+ is rate limiting requests. Try again in 1 day, 1 hour.",
+      "myVision+ is rate limiting requests. Try again in 1 day, 1 hour.",
     );
   });
 
@@ -508,12 +508,12 @@ test.describe("Detection models settings @high", () => {
     );
     await openPage(frigateApp);
 
-    await frigateApp.page.getByRole("tab", { name: "Frigate+" }).click();
+    await frigateApp.page.getByRole("tab", { name: "myVision+" }).click();
     await frigateApp.page.getByRole("combobox").last().click();
     await frigateApp.page.getByRole("option").first().click();
 
     await expect(
-      frigateApp.page.getByRole("tab", { name: "Frigate+" }),
+      frigateApp.page.getByRole("tab", { name: "myVision+" }),
     ).toHaveAttribute("data-state", "active");
 
     await frigateApp.page.getByRole("button", { name: /^Save$/ }).click();
@@ -601,7 +601,7 @@ test.describe("Detection models settings @high", () => {
     );
     await openPage(frigateApp);
 
-    await frigateApp.page.getByRole("tab", { name: "Frigate+" }).click();
+    await frigateApp.page.getByRole("tab", { name: "myVision+" }).click();
     await frigateApp.page.getByRole("combobox").last().click();
 
     const options = frigateApp.page.getByRole("option");

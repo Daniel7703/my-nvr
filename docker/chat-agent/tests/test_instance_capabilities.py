@@ -9,6 +9,7 @@ import asyncio
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from chat_harness import agents as a
 from chat_harness import config as cfg
@@ -93,6 +94,56 @@ class TestPermissionModes(unittest.TestCase):
                 with self.subTest(key=key):
                     self.assertFalse(rail["include_tools"])
                     self.assertEqual(rail["skills_dir"], support.seen()["skills_dirs"])
+
+    def test_every_skill_rail_reads_through_its_own_mount(self) -> None:
+        seen = support.seen()
+        operation_ids: set[str] = set()
+
+        for key, instance in seen["instances"].items():
+            for rail in instance["skill_rails"]:
+                with self.subTest(key=key):
+                    self.assertTrue(rail["sys_operation"])
+                    self.assertEqual(rail["sys_operation_roots"], seen["skills_dirs"])
+                    self.assertNotEqual(rail["sys_operation_id"], a.SYSOP_CARD_ID)
+                    operation_ids.add(rail["sys_operation_id"])
+
+        # One dedicated reader per instance, never the shared workspace one.
+        self.assertEqual(len(operation_ids), len(seen["instances"]))
+
+    def test_every_instance_reads_real_skill_description_and_body(self) -> None:
+        for key, instance in support.seen()["instances"].items():
+            with self.subTest(key=key):
+                read = instance["skill_read"]
+                self.assertEqual(read["description"], "The alpha skill.")
+                self.assertNotIn("Skill located in", read["description"])
+                self.assertEqual(read["front_matter"]["name"], "alpha")
+                self.assertTrue(read["body"].startswith("---\nname: alpha"))
+                self.assertIn("# alpha", read["body"])
+
+    def test_every_instance_can_take_the_run_model(self) -> None:
+        for key, instance in support.seen()["instances"].items():
+            with self.subTest(key=key):
+                self.assertTrue(instance["model_setter"])
+
+    def test_a_deep_model_setter_uses_the_inner_agent(self) -> None:
+        class Inner:
+            def __init__(self) -> None:
+                self.model = None
+
+            def set_llm(self, model: object) -> None:
+                self.model = model
+
+        inner = Inner()
+        agent = SimpleNamespace(
+            _react_agent=inner,
+            _deep_config=SimpleNamespace(model="startup"),
+        )
+
+        a._bind_deep_model_setter(agent)
+        agent.set_llm("run-model")
+
+        self.assertEqual(inner.model, "run-model")
+        self.assertEqual(agent._deep_config.model, "run-model")
 
 
 class TestMountedState(unittest.TestCase):

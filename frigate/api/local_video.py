@@ -734,6 +734,13 @@ def prepare_local_video_loop(
         ).get("duration")
         repetitions = local_video_loop.calculate_loop_repetitions(source_duration)
         _write_loop_playlist(playlist_path, source_path, final_gap, repetitions)
+        try:
+            local_video_loop.write_source_metadata(temp_dir, source_path, "file")
+        except OSError as error:
+            raise LocalVideoError(
+                "source_metadata_failed",
+                "The local video source metadata could not be written.",
+            ) from error
 
         if final_dir.is_symlink():
             final_dir.unlink()
@@ -807,6 +814,13 @@ def prepare_local_video_directory_loop(
             final_gap,
             repetitions,
         )
+        try:
+            local_video_loop.write_source_metadata(temp_dir, source_path, "directory")
+        except OSError as error:
+            raise LocalVideoError(
+                "source_metadata_failed",
+                "The local video source metadata could not be written.",
+            ) from error
 
         if final_dir.is_symlink():
             final_dir.unlink()
@@ -1174,6 +1188,10 @@ class LocalVideoCameraBody(BaseModel):
     friendly_name: str | None = None
 
 
+class LocalVideoSourceUpdateBody(BaseModel):
+    path: str
+
+
 def _validate_camera_name(name: str) -> str:
     if not isinstance(name, str) or not name or len(name) > 64:
         raise LocalVideoError(
@@ -1302,13 +1320,232 @@ def create_local_video_camera(request: Request, body: LocalVideoCameraBody):
         "source_type": source_type,
         "loop_gap_seconds": LOCAL_VIDEO_GAP_SECONDS,
         "restart_required": True,
-        "message": "Camera created. Restart Frigate to apply all changes.",
+        "message": "Camera created. Restart myVision to apply all changes.",
     }
 
     if file_count is not None:
         payload["file_count"] = file_count
 
     return payload
+
+
+def _local_video_loop(camera_config, camera: str) -> tuple[Path, Path] | None:
+    """Return the playlist and loop directory managed for a camera."""
+    for camera_input in camera_config.ffmpeg.inputs:
+        if local_video_loop.managed_loop_camera(camera_input.path) == camera:
+            playlist = Path(camera_input.path)
+            return playlist, playlist.parent
+
+    return None
+
+
+def _current_local_video_source(
+    loop_dir: Path, playlist: Path
+) -> dict[str, Any] | None:
+    """Resolve the stored source of a local video camera, if known."""
+    metadata = local_video_loop.read_source_metadata(loop_dir)
+    if metadata is not None:
+        return metadata
+
+    manifest = local_video_directory.read_directory_manifest(
+        loop_dir / local_video_directory.LOCAL_VIDEO_MANIFEST_NAME
+    )
+    if manifest is not None:
+        return {
+            "source_path": manifest["source_path"],
+            "source_type": "directory",
+        }
+
+    return local_video_loop.infer_source_from_playlist(playlist)
+
+
+def _restore_local_video_loop(loop_dir: Path, backup: Path | None) -> None:
+    """Remove any partial replacement and restore the previous loop."""
+    if backup is None:
+        return
+
+    if loop_dir.exists() or loop_dir.is_symlink():
+        shutil.rmtree(loop_dir, ignore_errors=True)
+    if backup.exists() or backup.is_symlink():
+        os.replace(backup, loop_dir)
+
+
+def _probe_replacement_source(
+    ffmpeg: FfmpegConfig, camera: str, path: Path, source_type: str
+) -> tuple[Path, dict[str, Any]]:
+    """Build loop artifacts for a replacement source and return its video info."""
+    if source_type == "file":
+        metadata = probe_local_video(ffmpeg, path)
+        playlist = prepare_local_video_loop(ffmpeg, camera, path, metadata)
+        return playlist, metadata["video"]
+
+    files = local_video_directory.scan_directory_videos(path, strict=True)
+    metadata = probe_local_video_directory(ffmpeg, path, files)
+    playlist, _manifest, target = prepare_local_video_directory_loop(
+        ffmpeg, camera, path, metadata
+    )
+    video = dict(metadata["video"])
+    video.update(
+        {
+            "width": target.width,
+            "height": target.height,
+            "fps": target.fps,
+        }
+    )
+    return playlist, video
+
+
+@router.put(
+    "/local_videos/cameras/{camera}/source",
+    dependencies=[
+        Depends(allow_any_authenticated()),
+        Depends(require_role(["admin"])),
+    ],
+    summary="Replace the source of a local video camera",
+    response_model=None,
+    description=(
+        "Replace a local video camera's file or directory with another source "
+        "of the same type. Generated loop artifacts and detect dimensions are "
+        "rebuilt, and the old source remains untouched."
+    ),
+)
+def update_local_video_source(
+    request: Request, camera: str, body: LocalVideoSourceUpdateBody
+) -> JSONResponse | dict[str, Any]:
+    """Replace a local video camera's source while preserving its identity."""
+    camera_config = request.app.frigate_config.cameras.get(camera)
+    if camera_config is None:
+        return JSONResponse(
+            status_code=404,
+            content={
+                "success": False,
+                "error": "camera_not_found",
+                "message": "Camera not found.",
+            },
+        )
+
+    loop = _local_video_loop(camera_config, camera)
+    if loop is None:
+        return local_video_error_response(
+            LocalVideoError(
+                "not_local_video",
+                "This camera is not backed by a local video source.",
+            )
+        )
+
+    playlist, loop_dir = loop
+    current = _current_local_video_source(loop_dir, playlist)
+    if current is None:
+        return local_video_error_response(
+            LocalVideoError(
+                "unknown_source",
+                "The current local video source could not be determined. "
+                "Delete the camera and create it again.",
+            )
+        )
+
+    try:
+        path, source_type = validate_local_video_source(body.path)
+    except LocalVideoError as err:
+        return local_video_error_response(err)
+
+    current_type = current["source_type"]
+    if source_type != current_type:
+        return JSONResponse(
+            status_code=409,
+            content={
+                "success": False,
+                "error": "source_type_mismatch",
+                "message": (
+                    "A local video camera can only be replaced by a source of "
+                    "the same type. Delete the camera and create it again to "
+                    "change the source type."
+                ),
+            },
+        )
+
+    if os.path.realpath(path) == os.path.realpath(current["source_path"]):
+        return {
+            "success": True,
+            "applied": False,
+            "source_type": source_type,
+            "source_path": str(path),
+            "playlist": str(playlist),
+            "restart_required": False,
+            "message": "The camera already uses this source.",
+        }
+
+    ffmpeg = request.app.frigate_config.ffmpeg
+    backup = loop_dir.with_name(f".{loop_dir.name}.backup")
+    try:
+        if backup.exists() or backup.is_symlink():
+            shutil.rmtree(backup, ignore_errors=True)
+        os.replace(loop_dir, backup)
+    except OSError:
+        logger.exception("Failed to preserve the previous local video loop")
+        return JSONResponse(
+            status_code=500,
+            content={
+                "success": False,
+                "error": "source_prepare_failed",
+                "message": "The previous source could not be preserved.",
+            },
+        )
+
+    try:
+        new_playlist, video = _probe_replacement_source(
+            ffmpeg, camera, path, source_type
+        )
+        detect_width, detect_height = calculate_detect_dimensions(
+            int(video.get("width") or 0), int(video.get("height") or 0)
+        )
+        detect_fps = calculate_detect_fps(video.get("fps"))
+        detect_data = camera_config.detect.model_dump(mode="json", exclude_none=True)
+        detect_data.update(
+            {"width": detect_width, "height": detect_height, "fps": detect_fps}
+        )
+        body_config = AppConfigSetBody(
+            config_data={"cameras": {camera: {"detect": detect_data}}},
+            requires_restart=1,
+            update_topic=f"config/cameras/{camera}/detect",
+        )
+        response = apply_config_set(request, body_config)
+    except (LocalVideoError, local_video_directory.LocalVideoDirectoryError) as err:
+        _restore_local_video_loop(loop_dir, backup)
+        return local_video_error_response(err)
+    except Exception:
+        logger.exception("Failed to save replacement local video source")
+        _restore_local_video_loop(loop_dir, backup)
+        return JSONResponse(
+            status_code=500,
+            content={
+                "success": False,
+                "error": "config_write_failed",
+                "message": "The camera configuration could not be saved.",
+            },
+        )
+
+    if response.status_code != 200:
+        _restore_local_video_loop(loop_dir, backup)
+        return response
+
+    if backup.exists() or backup.is_symlink():
+        shutil.rmtree(backup, ignore_errors=True)
+
+    logger.info(
+        "Replaced local video source for camera %s with %s source",
+        camera,
+        source_type,
+    )
+    return {
+        "success": True,
+        "applied": True,
+        "source_type": source_type,
+        "source_path": str(path),
+        "playlist": str(new_playlist),
+        "restart_required": True,
+        "message": "Camera source updated. Restart myVision to apply all changes.",
+    }
 
 
 @router.get(

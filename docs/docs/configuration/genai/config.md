@@ -534,6 +534,10 @@ chat:
 
 A run is always scoped to the user who started it: it acts as that user, only sees the cameras that user may see, and only offers the tools its permission mode allows. A write tool call still pauses for approval, even in `full` mode.
 
+Chat uses the model configured for the `chat` role in Generative AI. The model selector at the bottom of the chat window sends an optional per-request model, so a user can switch models without changing the configuration. For an OpenAI-compatible chat provider, Frigate sends the selected model, its base URL, and its key to the harness for that run. Azure OpenAI and native Gemini endpoints cannot be used by the sidecar this way, so those configurations keep using the sidecar's environment model.
+
+The legacy `chat.harness.model` and `chat.harness.runtime` fields are deprecated. Frigate still accepts them so older configurations load, but it ignores them and the settings page no longer shows them. Generation parameters come from the sidecar defaults.
+
 The chat settings choose the agent and the permission mode for each message, and a choice there overrides `chat.harness.agent` and `chat.harness.mode` for that run. The chat window always sends its own selection, so the configuration values are the defaults for a request that does not name one. A paused run keeps the agent and mode it was created with.
 
 A paused write tool call shows the tool and the arguments it would run with, and offers approve, always allow, and reject. Approve runs the call once. **Always allow** adds the tool to a policy Frigate keeps on the server for that user, so later calls to it run without asking. The policy is stored per user in the config directory, so it survives a restart and is the same in every browser. The chat settings list the tools in it and can clear it, and only tools that change state can be added to it.
@@ -585,6 +589,95 @@ Skills are re-read for every run, so adding, editing or removing a skill takes e
 A skill name is a single directory name. Names that contain a path separator, `..`, or an absolute path are refused, a directory that resolves outside its skills root through a symlink is skipped, and the sidecar refuses to start when a skills root holds `.jwt_secret` or `frigate.db`, so a mistake cannot expose the config root.
 
 The sidecar only sees the skills it can mount. `FRIGATE_HARNESS_SKILLS_DIRS` is a comma separated list and the first root that holds a skill name wins, so put `<config>/chat_skills` first. The skills that ship with Frigate are not inside the sidecar image: mount `skills/` as well if you want the agent to use them.
+
+### Creating skills in chat
+
+An admin can ask the agent to save a repeatable procedure as a skill. The agent uses three write tools: `create_skill`, `update_skill`, and `delete_skill`. They write only to `<config>/chat_skills`; the shipped `skills/` directory is read only. Because they are write tools, they are hidden in read only mode and follow the approval setting in full mode. The admin role is checked again when the tool runs, so an always allow rule cannot skip it.
+
+The agent supplies a name, a description, and the Markdown body. Frigate writes the front matter, so the name and description always match the directory and the listing. Limits:
+
+- A name is 1 to 64 characters from `a-z`, `A-Z`, `0-9`, `_`, and `-`.
+- A description is 1 to 500 characters after trimming.
+- A body is 1 byte to 64 KiB after trimming and must not contain a NUL byte.
+- The generated `SKILL.md` may not exceed 128 KiB.
+
+A create is refused when the name already exists in either skills root. An update changes only a user skill and only the fields provided. A delete is idempotent when the user skill is already gone, refuses a shipped skill, and refuses a directory that holds anything besides `SKILL.md`, so extra files are never deleted silently. The tools do not rename a skill; create the new name and delete the old one instead.
+
+Writes use a temporary file in the same directory, then an atomic replace, so a failed write leaves the previous `SKILL.md` intact. A newly created directory is removed when its first write fails.
+
+When `chat.skills.enabled` is not empty, creating a skill appends its name and deleting it removes the name. The file and the enabled list are kept together: if the list cannot be saved after a create, the new file is removed; if the file cannot be deleted, the list is restored. An empty list means every skill is enabled, so no config write is needed.
+
+Each create, update, and delete is logged with the operator, the action, the skill name, and the body size. The body and the description are never written to the log.
+
+For the agent to use a skill it just created, the sidecar must read the same directory. Mount `<config>/chat_skills` at the first path in `FRIGATE_HARNESS_SKILLS_DIRS`. A read only mount is enough because Frigate performs the write. If the two paths differ, the tool result includes a hint with both paths.
+
+## Chat artifacts
+
+The chat agent can leave results behind as **artifacts**. An artifact is a file tied to a conversation, listed under the assistant message that produced it. Selecting the link opens a panel on the right side of the page, and the panel can be closed without leaving the conversation.
+
+Two tools create artifacts:
+
+- `create_report` writes a Word, Excel, PDF, Markdown, YAML, or JSON report from the structure the agent provides. Reports are rendered on the server.
+- `create_export` queues a recording export and registers it as a video artifact. The link stays in a preparing state until the export exists, then plays inline in the panel. Video is not copied, the artifact points at the export file.
+
+The panel previews each type without extra browser libraries: video with a player, images inline, PDF in a frame, Markdown, YAML, and JSON as text, Word as its paragraphs and tables, and Excel as sheets. Every artifact can also be downloaded, and deleted after a confirmation. Deleting an artifact removes its file and its link.
+
+Artifacts live under `BASE_DIR/chat-artifacts/<conversation_id>/`. A conversation only exposes its artifacts to the user who owns it or to an admin, and camera access is checked again when an artifact is read. Retention and size limits are configurable:
+
+```yaml
+chat:
+  artifacts:
+    # Optional: allow chat tools to create artifacts (default: shown below)
+    enabled: true
+    # Optional: days to keep an artifact, 0 keeps it indefinitely (default: shown below)
+    ttl_days: 30
+    # Optional: maximum artifacts in one conversation (default: shown below)
+    max_per_conversation: 100
+    # Optional: maximum total megabytes in one conversation (default: shown below)
+    max_total_mb: 200
+    # Optional: minutes to wait for an export before the video artifact fails (default: shown below)
+    video_pending_timeout_minutes: 60
+```
+
+Expired artifacts are removed when a conversation is read and when Frigate starts. A single artifact may not exceed 20 MB. Setting `ttl_days` to `0` keeps artifacts until the conversation itself is deleted.
+
+## Camera tuning
+
+The chat agent can help tune a camera from measured evidence. The `camera-tuning` skill, which ships with Frigate and needs agent mode, walks the agent through reading the current values, collecting health and detection evidence, applying a temporary trial, and offering a patch only when the trial improved the result.
+
+Camera tuning is deliberately narrow. The agent may read and change only these paths:
+
+- `motion.threshold`, `motion.contour_area`, `motion.improve_contrast`
+- `detect.fps`, `detect.width`, `detect.height`
+- `objects.filters.<label>.threshold`, `min_score`, `min_area`, `max_area`
+- `review.alerts.cutoff_time`, `review.detections.cutoff_time`
+
+`detect.width` and `detect.height` must be changed together. Zones, masks, `ffmpeg`, recording structure, live playback, onvif, credentials and every other field stay out of reach. Reading or changing a camera also requires camera access for the user the run acts as, and every tuning tool requires the admin role.
+
+The tools are:
+
+- `get_camera_config` reads the tunable values and their valid ranges.
+- `get_camera_health` reports frame rate, skipped and dropped detection percentages, connection quality, reconnects, stalls, and review counts for a time window.
+- `apply_camera_trial` applies a validated change in memory for the rest of the run. It does not write `config.yml`. Only one trial per camera may be active in a run.
+- `end_camera_trial` ends a trial with `keep` or `discard`. `discard` puts the baseline values back in memory.
+- `create_config_patch` records a reviewable YAML patch as a chat artifact. The patch shows the before and after value of every field and never writes `config.yml`.
+
+A trial is temporary by design. It expires automatically, and a run that ends while a trial is active rolls the trial back. The timeout is configurable:
+
+```yaml
+chat:
+  camera_tuning:
+    # Optional: minutes a trial stays active before it is rolled back (default: shown below)
+    trial_timeout_minutes: 30
+```
+
+A patch is applied by an admin from its card in the chat panel, or with `POST /camera_tuning/patches/<artifact_id>/apply`. The endpoint requires admin, access to the conversation that owns the artifact, and access to the camera. Before writing, it checks that every current value still matches the value recorded in the patch. A value that changed since the patch was created returns `409 Conflict` and writes nothing. An already applied patch also returns `409 Conflict`.
+
+When a patch is applied, `config.yml` is first copied to a timestamped backup next to it, `config.yml.bak.<UTC timestamp>`, and the five newest backups are kept. The backup is written before the configuration changes, inside the same lock, so a failed copy aborts the write. If validation fails after the write, Frigate restores the previous configuration and keeps the backup.
+
+Fields other than `detect.fps`, `detect.width` and `detect.height` can be hot applied. A change to the detect frame rate or resolution requires a camera restart and the panel marks it as such. The side effects are the same as saving the same values in the configuration editor.
+
+The `set_camera_state` tool uses `recordings` for the recording switch. It does not accept `motion_mask`, `object_mask` or `zone`, because those structural settings are not part of camera tuning. Live toggles that the tool has always supported keep working the same way.
 
 ## FAQ
 

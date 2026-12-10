@@ -37,7 +37,7 @@
     "second_many": "{{time}} segundos",
     "second_other": "{{time}} segundos",
     "untilForTime": "Até {{time}}",
-    "untilForRestart": "Até que o Frigate reinicie.",
+    "untilForRestart": "Até que o myVision reinicie.",
     "untilRestart": "Até reiniciar",
     "ago": "há {{timeAgo}}",
     "d": "{{time}}d",
@@ -254,9 +254,9 @@
     "help": "Ajuda",
     "documentation": {
       "title": "Documentação",
-      "label": "Documentação do Frigate"
+      "label": "Documentação do myVision"
     },
-    "restart": "Reiniciar Frigate",
+    "restart": "Reiniciar myVision",
     "live": {
       "title": "Ao vivo",
       "allCameras": "Todas as Câmaras",
@@ -293,7 +293,7 @@
     "admin": "Administrador",
     "viewer": "Visualizador",
     "title": "Função",
-    "desc": "Os administradores têm acesso completo a todas as funcionalidades da IU do Frigate. Os visualizadores estão limitados a visualizar as câmeras, rever itens, e o histórico de gravaçoes na IU."
+    "desc": "Os administradores têm acesso completo a todas as funcionalidades da IU do myVision. Os visualizadores estão limitados a visualizar as câmeras, rever itens, e o histórico de gravaçoes na IU."
   },
   "toast": {
     "copyUrlToClipboard": "URL copiado para a área de transferência.",
@@ -307,12 +307,12 @@
     }
   },
   "accessDenied": {
-    "documentTitle": "Frigate - Acesso Negado",
+    "documentTitle": "myVision - Acesso Negado",
     "title": "Acesso Negado",
     "desc": "Não tem permissão para ver esta página."
   },
   "notFound": {
-    "documentTitle": "Frigate - Não Encontrado",
+    "documentTitle": "myVision - Não Encontrado",
     "desc": "Página não encontrada",
     "title": "404"
   },
@@ -328,7 +328,7 @@
   },
   "field": {
     "optional": "Opcional",
-    "internalID": "o Frigate utiliza o ID na configuração e no banco de dados"
+    "internalID": "o myVision utiliza o ID na configuração e no banco de dados"
   },
   "no_items": "Sem elementos",
   "validation_errors": "Erros de validação",
@@ -342,11 +342,11 @@
     "partial": "Parte da interface deixou de funcionar.",
     "copyFailed": "Não foi possível copiar os detalhes para a área de transferência",
     "desc": "A página encontrou um erro inesperado. Recarregá-la normalmente resolve o problema. Se continuar a acontecer, copie os detalhes e anexe-os a uma discussão no GitHub.",
-    "staleDesc": "Parte da interface não pôde ser carregada, o que normalmente significa que o Frigate foi atualizado enquanto este separador estava aberto. Recarregue para obter a nova versão."
+    "staleDesc": "Parte da interface não pôde ser carregada, o que normalmente significa que o myVision foi atualizado enquanto este separador estava aberto. Recarregue para obter a nova versão."
   },
   "plusRateLimited": {
-    "retryIn": "O Frigate+ está a limitar o número de pedidos. Tente novamente em {{duration}}.",
-    "retryLater": "O Frigate+ está a limitar o número de pedidos. Tente novamente mais tarde."
+    "retryIn": "O myVision+ está a limitar o número de pedidos. Tente novamente em {{duration}}.",
+    "retryLater": "O myVision+ está a limitar o número de pedidos. Tente novamente mais tarde."
   },
   "commandMenu": {
     "title": "Menu de comandos",

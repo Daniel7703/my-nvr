@@ -18,6 +18,7 @@ class Tags(Enum):
     motion_search = "Motion Search"
     notices = "Notices"
     notifications = "Notifications"
+    local_camera = "Local Camera"
     phone_camera = "Phone Camera"
     preview = "Preview"
     recordings = "Recordings"

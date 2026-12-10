@@ -38,6 +38,8 @@ from frigate.api.media_auth import (
 )
 from frigate.config import AuthConfig, ProxyConfig
 from frigate.const import CONFIG_DIR, JWT_SECRET_ENV_VAR, PASSWORD_HASH_ALGORITHM
+from frigate.local_camera.state import LocalCameraStateStore
+from frigate.local_camera.tokens import validate_publish_token
 from frigate.models import User
 from frigate.notices import raise_notice
 from frigate.phone_camera.state import PhoneCameraStateStore
@@ -801,17 +803,50 @@ def auth(request: Request):
 
         return success_response
 
-    # A phone camera publishes with a scoped device token instead of a user
-    # session. Validate it before the normal JWT flow so it can never be
-    # treated as a logged-in user.
+    local_token = request.headers.get("x-local-camera-token")
     phone_token = request.headers.get("x-phone-camera-token")
-    if phone_token is not None:
-        phone_status = _phone_publish_status(phone_token, original_url, request)
-        if phone_status is not None:
-            return Response("", status_code=phone_status)
 
-        success_response.headers["remote-user"] = "phone"
-        return success_response
+    # Both browser and phone publishers may use the phone header. The token
+    # scope decides which state store validates it, before the normal JWT
+    # flow, so a device token can never be treated as a logged-in user.
+    scoped_token = local_token or phone_token
+    if scoped_token is not None:
+        local_claims = (
+            validate_publish_token(scoped_token, request.app.jwt_token)
+            if request.app.jwt_token is not None
+            else None
+        )
+        if local_claims is not None:
+            local_status = _local_camera_publish_status(
+                scoped_token, original_url, request
+            )
+            if local_status is not None:
+                if local_status == 403:
+                    return Response(
+                        LOCAL_CAMERA_PUBLISHER_ACTIVE_MESSAGE,
+                        status_code=403,
+                        headers={
+                            "X-Local-Camera-Error": LOCAL_CAMERA_PUBLISHER_ACTIVE_MESSAGE
+                        },
+                    )
+
+                return Response("", status_code=local_status)
+
+            success_response.headers["remote-user"] = "local_camera"
+            return success_response
+
+        # An explicit local camera header with a non-local token is always
+        # denied; a phone header falls through to the phone token check.
+        if local_token is not None:
+            return Response("", status_code=401)
+
+        if phone_token is not None:
+            phone_status = _phone_publish_status(phone_token, original_url, request)
+            if phone_status is not None:
+                return Response("", status_code=phone_status)
+
+            success_response.headers["remote-user"] = "phone"
+            return success_response
 
     # now apply authentication
     fail_response.headers["location"] = "/login"
@@ -1420,6 +1455,168 @@ def deny_response_for_go2rtc_stream(
         if not (_get_stream_owner_cameras(request, src) & allowed_cameras):
             return 403
 
+    return None
+
+
+LOCAL_CAMERA_PUBLISHER_ACTIVE_MESSAGE = (
+    "Another browser is already publishing to this camera"
+)
+LOCAL_CAMERA_GO2RTC_STREAMS_URL = "http://127.0.0.1:1984/api/streams"
+
+
+def _local_camera_has_publisher(camera: str) -> bool | None:
+    """Return whether go2rtc already has a producer for a browser camera.
+
+    None means the producer state could not be read, which callers treat as a
+    closed door rather than letting a second publisher through.
+    """
+    try:
+        response = requests.get(LOCAL_CAMERA_GO2RTC_STREAMS_URL, timeout=2)
+    except requests.RequestException:
+        return None
+
+    if response.status_code != 200:
+        return None
+
+    try:
+        streams = response.json()
+    except ValueError:
+        return None
+
+    if not isinstance(streams, dict):
+        return None
+
+    stream = streams.get(camera)
+    if not isinstance(stream, dict):
+        return False
+
+    return bool(stream.get("producers"))
+
+
+def _local_camera_publish_status(
+    token: str, original_url: str | None, request: Request
+) -> int | None:
+    """Validate a scoped local camera publish token for a WHIP request.
+
+    Returns None when the token may publish to exactly the camera named by the
+    request's single `dst` parameter, otherwise 401.
+    """
+    token_id = _phone_token_id(token)
+
+    if not original_url or request.app.jwt_token is None:
+        logger.warning(
+            "Local camera publish denied: result=invalid_request token_id=%s",
+            token_id,
+        )
+        return 401
+
+    path, query = split_request_uri(original_url)
+    if not normalize_request_path(path).endswith("/api/go2rtc/webrtc"):
+        logger.warning(
+            "Local camera publish denied: result=invalid_path token_id=%s",
+            token_id,
+        )
+        return 401
+
+    destinations = parse_qs(query, keep_blank_values=True).get("dst", [])
+    if len(destinations) != 1 or not destinations[0]:
+        logger.warning(
+            "Local camera publish denied: result=invalid_dst token_id=%s",
+            token_id,
+        )
+        return 401
+
+    camera = destinations[0]
+    frigate_config = request.app.frigate_config
+    if camera not in frigate_config.cameras:
+        logger.warning(
+            "Local camera publish denied: camera=%r result=unknown_camera token_id=%s",
+            camera,
+            token_id,
+        )
+        return 401
+
+    store = getattr(request.app.state, "local_camera_state_store", None)
+    if store is None:
+        store = LocalCameraStateStore()
+        request.app.state.local_camera_state_store = store
+
+    state = store.get(camera)
+    if state is None:
+        logger.warning(
+            "Local camera publish denied: camera=%r result=unknown_camera token_id=%s",
+            camera,
+            token_id,
+        )
+        return 401
+
+    claims = validate_publish_token(
+        token,
+        request.app.jwt_token,
+        camera=camera,
+        version=state.version,
+    )
+    if claims is None:
+        logger.warning(
+            "Local camera publish denied: camera=%r result=invalid_token token_id=%s",
+            camera,
+            token_id,
+        )
+        return 401
+
+    if claims.kind != state.kind:
+        logger.warning(
+            "Local camera publish denied: camera=%r result=kind_mismatch token_id=%s",
+            camera,
+            token_id,
+        )
+        return 401
+
+    # A browser camera is a WHIP stream with room for exactly one publisher.
+    # go2rtc already rejects concurrent sessions, but checking here turns the
+    # race into a readable denial and, more importantly, refuses to refresh
+    # last_publish_at for a publisher that was not accepted.
+    if claims.kind == "browser":
+        has_publisher = _local_camera_has_publisher(camera)
+        if has_publisher is None:
+            logger.warning(
+                "Local camera publish denied: camera=%r result=go2rtc_unavailable token_id=%s",
+                camera,
+                token_id,
+            )
+            return 503
+
+        if has_publisher:
+            logger.warning(
+                "Local camera publish denied: camera=%r result=publisher_active token_id=%s",
+                camera,
+                token_id,
+            )
+            return 403
+
+    # Re-check the version inside the store lock so a concurrent revoke cannot
+    # be overtaken by this publish request.
+    published = store.update(
+        camera,
+        lambda current: (
+            replace(current, last_publish_at=time.time())
+            if current.version == claims.version
+            else None
+        ),
+    )
+    if published is None:
+        logger.warning(
+            "Local camera publish denied: camera=%r result=revoked token_id=%s",
+            camera,
+            token_id,
+        )
+        return 401
+
+    logger.info(
+        "Local camera publish allowed: camera=%r result=allowed token_id=%s",
+        camera,
+        token_id,
+    )
     return None
 
 

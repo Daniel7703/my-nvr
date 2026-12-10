@@ -1,26 +1,26 @@
 {
   "analyticsPreview": {
     "show": "Preview the report",
-    "desc": "Frigate sends this report once a day while sharing is on. It never includes camera names, zones, labels, or addresses.",
+    "desc": "myVision sends this report once a day while sharing is on. It never includes camera names, zones, labels, or addresses.",
     "error": "Unable to build the preview"
   },
   "documentTitle": {
-    "default": "Settings - Frigate",
-    "authentication": "Authentication Settings - Frigate",
-    "cameraManagement": "Manage Cameras - Frigate",
-    "cameraReview": "Camera Review Settings - Frigate",
-    "enrichments": "Enrichments Settings - Frigate",
-    "masksAndZones": "Mask and Zone Editor - Frigate",
-    "motionTuner": "Motion Tuner - Frigate",
-    "object": "Debug - Frigate",
-    "general": "UI Settings - Frigate",
-    "globalConfig": "Global Configuration - Frigate",
-    "cameraConfig": "Camera Configuration - Frigate",
-    "frigatePlus": "Frigate+ Settings - Frigate",
-    "detectorsAndModel": "Detectors and model - Frigate",
-    "notifications": "Notification Settings - Frigate",
-    "maintenance": "Maintenance - Frigate",
-    "profiles": "Profiles - Frigate"
+    "default": "Settings - myVision",
+    "authentication": "Authentication Settings - myVision",
+    "cameraManagement": "Manage Cameras - myVision",
+    "cameraReview": "Camera Review Settings - myVision",
+    "enrichments": "Enrichments Settings - myVision",
+    "masksAndZones": "Mask and Zone Editor - myVision",
+    "motionTuner": "Motion Tuner - myVision",
+    "object": "Debug - myVision",
+    "general": "UI Settings - myVision",
+    "globalConfig": "Global Configuration - myVision",
+    "cameraConfig": "Camera Configuration - myVision",
+    "frigatePlus": "myVision+ Settings - myVision",
+    "detectorsAndModel": "Detectors and model - myVision",
+    "notifications": "Notification Settings - myVision",
+    "maintenance": "Maintenance - myVision",
+    "profiles": "Profiles - myVision"
   },
   "button": {
     "overriddenGlobal": "Overridden (Global)",
@@ -29,7 +29,7 @@
     "overriddenGlobalHeading_other": "This camera overrides {{count}} fields from the global config:",
     "overriddenGlobalNoDeltas": "This camera overrides the global config, but no field values differ.",
     "overriddenLive": "Overridden (Live)",
-    "overriddenLiveTooltip": "This camera is running with a different value than the one saved in your config, which is shown here. The live view, MQTT, or an active profile can change it while Frigate is running.",
+    "overriddenLiveTooltip": "This camera is running with a different value than the one saved in your config, which is shown here. The live view, MQTT, or an active profile can change it while myVision is running.",
     "overriddenLiveValue": "Running value: {{value}}",
     "overriddenBaseConfig": "Overridden (Base Config)",
     "overriddenBaseConfigTooltip": "The {{profile}} profile overrides configuration settings in this section",
@@ -88,6 +88,7 @@
     "systemGo2rtcStreams": "go2rtc streams",
     "integrationSemanticSearch": "Semantic search",
     "integrationGenerativeAi": "Generative AI",
+    "integrationChatAgent": "Assistant agent",
     "integrationFaceRecognition": "Face recognition",
     "integrationLpr": "License plate recognition",
     "integrationObjectClassification": "Object classification",
@@ -122,7 +123,7 @@
     "notifications": "Notifications",
     "triggers": "Triggers",
     "debug": "Debug",
-    "frigateplus": "Frigate+",
+    "frigateplus": "myVision+",
     "maintenance": "Maintenance",
     "mediaSync": "Media sync",
     "regionGrid": "Region grid"
@@ -205,8 +206,8 @@
       },
       "importDialog": {
         "title": "Import Settings",
-        "desc": "Choose what to apply from this file. Frigate will reload when the import finishes.",
-        "exportedFrom": "Exported {{date}} from Frigate config version {{version}}",
+        "desc": "Choose what to apply from this file. myVision will reload when the import finishes.",
+        "exportedFrom": "Exported {{date}} from myVision config version {{version}}",
         "layouts_one": "Camera group layouts ({{count}} group)",
         "layoutsPhone": "Camera group layouts aren't imported on phones, which always use the standard grid.",
         "layoutsModeOn": "These layouts use camera aspect ratio tile sizing, so importing them will also turn on \"Use Natural Aspect Ratios\".",
@@ -252,8 +253,8 @@
         "exportUiSettingsFailed": "Failed to export settings",
         "importNothingToApply": "Failed to import settings: file contains no settings",
         "importInvalidJson": "Failed to import settings: file is not valid JSON",
-        "importWrongType": "Failed to import settings: file is not a Frigate settings export",
-        "importUnsupportedVersion": "Failed to import settings: file requires a newer version of Frigate",
+        "importWrongType": "Failed to import settings: file is not a myVision settings export",
+        "importUnsupportedVersion": "Failed to import settings: file requires a newer version of myVision",
         "importInvalidSchema": "Failed to import settings: file is malformed",
         "importUiSettingsFailed": "Failed to import settings"
       }
@@ -268,7 +269,7 @@
     },
     "semanticSearch": {
       "title": "Semantic Search",
-      "desc": "Semantic Search in Frigate allows you to find tracked objects within your review items using either the image itself, a user-defined text description, or an automatically generated one.",
+      "desc": "Semantic Search in myVision allows you to find tracked objects within your review items using either the image itself, a user-defined text description, or an automatically generated one.",
       "reindexNow": {
         "label": "Reindex Now",
         "desc": "Reindexing will regenerate embeddings for all tracked objects. This process runs in the background and may max out your CPU and take a fair amount of time depending on the number of tracked objects you have.",
@@ -294,7 +295,7 @@
     },
     "faceRecognition": {
       "title": "Face Recognition",
-      "desc": "Face recognition allows people to be assigned names and when their face is recognized Frigate will assign the person's name as a sub label. This information is included in the UI, filters, as well as in notifications.",
+      "desc": "Face recognition allows people to be assigned names and when their face is recognized myVision will assign the person's name as a sub label. This information is included in the UI, filters, as well as in notifications.",
       "modelSize": {
         "label": "Model Size",
         "desc": "The size of the model used for face recognition.",
@@ -310,11 +311,11 @@
     },
     "licensePlateRecognition": {
       "title": "License Plate Recognition",
-      "desc": "Frigate can recognize license plates on vehicles and automatically add the detected characters to the recognized_license_plate field or a known name as a sub_label to objects that are of type car. A common use case may be to read the license plates of cars pulling into a driveway or cars passing by on a street."
+      "desc": "myVision can recognize license plates on vehicles and automatically add the detected characters to the recognized_license_plate field or a known name as a sub_label to objects that are of type car. A common use case may be to read the license plates of cars pulling into a driveway or cars passing by on a street."
     },
     "restart_required": "Restart required (Enrichments settings changed)",
     "toast": {
-      "success": "Enrichments settings have been saved. Restart Frigate to apply your changes.",
+      "success": "Enrichments settings have been saved. Restart myVision to apply your changes.",
       "error": "Failed to save config changes: {{errorMessage}}"
     }
   },
@@ -373,14 +374,14 @@
     "limits": {
       "foreground": "Keep the phone browser in the foreground and the screen on while publishing.",
       "background": "Locking the phone or switching apps stops publishing. Background and 24/7 streaming are not supported.",
-      "tls": "Open Frigate over HTTPS with a certificate the phone trusts.",
+      "tls": "Open myVision over HTTPS with a certificate the phone trusts.",
       "webrtc": "The phone must reach WebRTC port 8555 over TCP and UDP.",
       "h264": "The browser must negotiate H.264. VP8/VP9-only sessions are rejected."
     }
   },
   "cameraWizard": {
     "title": "Add Camera",
-    "description": "Follow the steps below to add a new camera to your Frigate installation.",
+    "description": "Follow the steps below to add a new camera to your myVision installation.",
     "steps": {
       "nameAndConnection": "Name & Connection",
       "probeOrSnapshot": "Probe or Snapshot",
@@ -391,8 +392,8 @@
       "success": "Successfully saved new camera {{cameraName}}.",
       "failure": "Error saving {{cameraName}}.",
       "localInvalid": "Select a video file first.",
-      "localSuccess": "Local video camera {{cameraName}} created. Restart Frigate to finish applying it.",
-      "localDirectorySuccess": "Local video directory camera {{cameraName}} created from {{fileCount}} videos. Restart Frigate to finish applying it."
+      "localSuccess": "Local video camera {{cameraName}} created. Restart myVision to finish applying it.",
+      "localDirectorySuccess": "Local video directory camera {{cameraName}} created from {{fileCount}} videos. Restart myVision to finish applying it."
     },
     "testResultLabels": {
       "resolution": "Resolution",
@@ -443,12 +444,12 @@
       "sourceNetwork": "Network camera",
       "sourceLocalVideo": "Local video",
       "sourcePhone": "Phone camera",
-      "sourceDescription": "Choose a network stream, a video file stored on the Frigate server, or a phone camera.",
-      "localVideoDescription": "Select a single video or a first-level directory from the Frigate media library. The selection is played in a loop.",
+      "sourceDescription": "Choose a network stream, a video file stored on the myVision server, or a phone camera.",
+      "localVideoDescription": "Select a single video or a first-level directory from the myVision media library. The selection is played in a loop.",
       "localVideoSourceFile": "Single file",
       "localVideoSourceDirectory": "Directory",
       "localVideoFileDescription": "Pick one supported video. The file is played in place and is never modified.",
-      "localVideoDirectoryDescription": "Pick a first-level directory. Frigate reads only the videos directly inside it and ignores nested folders.",
+      "localVideoDirectoryDescription": "Pick a first-level directory. myVision reads only the videos directly inside it and ignores nested folders.",
       "localVideoLoopNotice": "The video pauses for 5 seconds after each playback before it loops from the beginning. The source file is not modified.",
       "localVideoDirectoryLoopNotice": "Videos play in natural filename order. Each video pauses for 5 seconds, including before the first video repeats. The first save transcodes every file and may take several minutes.",
       "phoneDescription": "Create and pair a phone camera from this wizard, or manage existing phone cameras below.",
@@ -587,7 +588,7 @@
       "estimatedBandwidth": "Estimated Bandwidth",
       "roles": "Roles",
       "ffmpegModule": "Use stream compatibility mode",
-      "ffmpegModuleDescription": "If the stream does not load after several attempts, try enabling this. When enabled, Frigate will use the ffmpeg module with go2rtc. This may provide better compatibility with some camera streams.",
+      "ffmpegModuleDescription": "If the stream does not load after several attempts, try enabling this. When enabled, myVision will use the ffmpeg module with go2rtc. This may provide better compatibility with some camera streams.",
       "none": "None",
       "error": "Error",
       "streamValidated": "Stream {{number}} validated successfully",
@@ -623,12 +624,12 @@
       "localVideoDirectoryReference": "First file (reference): {{name}}",
       "localVideoDirectoryLoopNotice": "Files play in natural filename order. Each file is followed by a 5 second pause, including before the loop starts again. The first save transcodes every file and may take several minutes.",
       "localVideoDetectResolution": "Detect resolution: {{width}}x{{height}}",
-      "localVideoRestartNotice": "Restart Frigate after saving to apply all camera settings. Live view uses the built-in jsmpeg player and does not create a go2rtc stream.",
+      "localVideoRestartNotice": "Restart myVision after saving to apply all camera settings. Live view uses the built-in jsmpeg player and does not create a go2rtc stream.",
       "localVideoLoopNotice": "Each playback pauses for 5 seconds before the video loops from the beginning. The source file is not modified.",
       "phoneDescription": "Review the phone camera before creating it. Pairing information is shown after creation.",
       "phoneTitle": "Phone camera",
       "phonePairingNotice": "After creation, this wizard shows the pairing code and link. Open the pairing page on the phone and keep it in the foreground while publishing.",
-      "phoneRestartNotice": "The camera is added immediately. Restart Frigate after pairing to apply all camera settings."
+      "phoneRestartNotice": "The camera is added immediately. Restart myVision after pairing to apply all camera settings."
     }
   },
   "cameraManagement": {
@@ -653,14 +654,14 @@
     "streams": {
       "title": "Camera State and Details",
       "label": "Camera state",
-      "description": "Set the operating state for each camera.<br /><br /><strong>On</strong>: streams are processed normally.<br /><strong>Off</strong>: temporarily pauses processing. Does not persist across Frigate restarts.<br /><strong>Disabled</strong>: stops processing and saves the change to your configuration. A restart is required to re-enable a disabled camera.<br /><br /><em>Note: Disabling does not affect go2rtc restreams.</em><br /><br />Drag the handle to reorder active cameras as they appear throughout the UI, including the Live dashboard and camera selection dropdowns.",
+      "description": "Set the operating state for each camera.<br /><br /><strong>On</strong>: streams are processed normally.<br /><strong>Off</strong>: temporarily pauses processing. Does not persist across myVision restarts.<br /><strong>Disabled</strong>: stops processing and saves the change to your configuration. A restart is required to re-enable a disabled camera.<br /><br /><em>Note: Disabling does not affect go2rtc restreams.</em><br /><br />Drag the handle to reorder active cameras as they appear throughout the UI, including the Live dashboard and camera selection dropdowns.",
       "disabledSubheading": "Disabled in configuration",
       "status": {
         "on": "On",
         "off": "Off",
         "disabled": "Disabled"
       },
-      "enableSuccess": "Enabled {{cameraName}}. Restart Frigate to apply.",
+      "enableSuccess": "Enabled {{cameraName}}. Restart myVision to apply.",
       "disableSuccess": "Disabled {{cameraName}} and saved to configuration.",
       "reorderHandle": "Drag to reorder",
       "saving": "Saving…",
@@ -668,9 +669,9 @@
       "details": {
         "edit": "Edit camera details",
         "title": "Edit Camera Details",
-        "description": "Update the display name, external URL, and visibility used for this camera throughout the Frigate UI.",
+        "description": "Update the display name, external URL, and visibility used for this camera throughout the myVision UI.",
         "friendlyNameLabel": "Display Name",
-        "friendlyNameHelp": "Friendly name shown for this camera throughout the Frigate UI. Leave blank to use the camera ID.",
+        "friendlyNameHelp": "Friendly name shown for this camera throughout the myVision UI. Leave blank to use the camera ID.",
         "webuiUrlLabel": "Camera Web UI URL",
         "webuiUrlHelp": "URL to visit the camera's web UI directly from the Debug view. Leave blank to disable the link.",
         "webuiUrlInvalid": "Must be a valid URL (e.g., https://example.com).",
@@ -723,7 +724,7 @@
       "description": "Set the type for each camera. Dedicated LPR cameras are single-purpose cameras with powerful optical zoom to capture license plates on distant vehicles. Most cameras should use the normal camera type unless the camera is specifically for LPR and has a tightly focused view on license plates.",
       "normal": "Normal",
       "dedicatedLpr": "Dedicated LPR",
-      "saveSuccess": "Updated camera type for {{cameraName}}. Restart Frigate to apply the changes."
+      "saveSuccess": "Updated camera type for {{cameraName}}. Restart myVision to apply the changes."
     },
     "clone": {
       "sectionTitle": "Clone settings",
@@ -799,11 +800,11 @@
       },
       "toast": {
         "success": "Settings copied to {{cameraName}}",
-        "successWithRestart": "Settings copied to {{cameraName}}. Restart Frigate to apply all changes.",
+        "successWithRestart": "Settings copied to {{cameraName}}. Restart myVision to apply all changes.",
         "successMulti_one": "Settings copied to {{count}} camera",
         "successMulti_other": "Settings copied to {{count}} cameras",
-        "successMultiWithRestart_one": "Settings copied to {{count}} camera. Restart Frigate to apply all changes.",
-        "successMultiWithRestart_other": "Settings copied to {{count}} cameras. Restart Frigate to apply all changes.",
+        "successMultiWithRestart_one": "Settings copied to {{count}} camera. Restart myVision to apply all changes.",
+        "successMultiWithRestart_other": "Settings copied to {{count}} cameras. Restart myVision to apply all changes.",
         "partialFailure": "{{successCount}} sections applied; '{{failedSection}}' failed: {{errorMessage}}",
         "partialFailureMulti": "Copied to {{successCount}} camera(s); failed for {{failed}}: {{errorMessage}}",
         "partialFailureSummary": "Settings were not fully copied. Succeeded: {{succeeded}}. Failed: {{failed}}.",
@@ -822,21 +823,21 @@
     "title": "Camera Review Settings",
     "object_descriptions": {
       "title": "Generative AI Object Descriptions",
-      "desc": "Temporarily enable/disable Generative AI object descriptions for this camera until Frigate restarts. When disabled, AI generated descriptions will not be requested for tracked objects on this camera."
+      "desc": "Temporarily enable/disable Generative AI object descriptions for this camera until myVision restarts. When disabled, AI generated descriptions will not be requested for tracked objects on this camera."
     },
     "review_descriptions": {
       "title": "Generative AI Review Descriptions",
-      "desc": "Temporarily enable/disable Generative AI review descriptions for this camera until Frigate restarts. When disabled, AI generated descriptions will not be requested for review items on this camera."
+      "desc": "Temporarily enable/disable Generative AI review descriptions for this camera until myVision restarts. When disabled, AI generated descriptions will not be requested for review items on this camera."
     },
     "review": {
       "title": "Review",
-      "desc": "Temporarily enable/disable alerts and detections for this camera until Frigate restarts. When disabled, no new review items will be generated. ",
+      "desc": "Temporarily enable/disable alerts and detections for this camera until myVision restarts. When disabled, no new review items will be generated. ",
       "alerts": "Alerts ",
       "detections": "Detections "
     },
     "reviewClassification": {
       "title": "Review Classification",
-      "desc": "Frigate categorizes review items as Alerts and Detections. By default, all <em>person</em> and <em>car</em> objects are considered Alerts. You can refine categorization of your review items by configuring required zones for them.",
+      "desc": "myVision categorizes review items as Alerts and Detections. By default, all <em>person</em> and <em>car</em> objects are considered Alerts. You can refine categorization of your review items by configuring required zones for them.",
       "noDefinedZones": "No zones are defined for this camera.",
       "objectAlertsTips": "All {{alertsLabels}} objects on {{cameraName}} will be shown as Alerts.",
       "zoneObjectAlertsTips": "All {{alertsLabels}} objects detected in {{zone}} on {{cameraName}} will be shown as Alerts.",
@@ -851,7 +852,7 @@
       "selectDetectionsZones": "Select zones for Detections",
       "limitDetections": "Limit detections to specific zones",
       "toast": {
-        "success": "Review Classification configuration has been saved. Restart Frigate to apply changes."
+        "success": "Review Classification configuration has been saved. Restart myVision to apply changes."
       }
     },
     "fastTriage": {
@@ -998,7 +999,7 @@
     },
     "zones": {
       "label": "Zones",
-      "documentTitle": "Edit Zone - Frigate",
+      "documentTitle": "Edit Zone - myVision",
       "desc": {
         "title": "Zones allow you to define a specific area of the frame so you can determine whether or not an object is within a particular area.",
         "documentation": "Documentation"
@@ -1054,7 +1055,7 @@
     },
     "motionMasks": {
       "label": "Motion Mask",
-      "documentTitle": "Edit Motion Mask - Frigate",
+      "documentTitle": "Edit Motion Mask - myVision",
       "desc": {
         "title": "Motion masks are used to prevent unwanted types of motion from triggering detection. Over masking will make it more difficult for objects to be tracked.",
         "documentation": "Documentation"
@@ -1086,7 +1087,7 @@
     },
     "objectMasks": {
       "label": "Object Masks",
-      "documentTitle": "Edit Object Mask - Frigate",
+      "documentTitle": "Edit Object Mask - myVision",
       "desc": {
         "title": "Object filter masks are used to filter out false positives for a given object type based on location.",
         "documentation": "Documentation"
@@ -1125,7 +1126,7 @@
     "title": "Motion Detection Tuner",
     "unsavedChanges": "Unsaved Motion Tuner changes ({{camera}})",
     "desc": {
-      "title": "Frigate uses motion detection as a first line check to see if there is anything happening in the frame worth checking with object detection.",
+      "title": "myVision uses motion detection as a first line check to see if there is anything happening in the frame worth checking with object detection.",
       "documentation": "Read the Motion Tuning Guide"
     },
     "Threshold": {
@@ -1146,7 +1147,7 @@
   },
   "debug": {
     "title": "Debug",
-    "detectorDesc": "Frigate uses your detectors ({{detectors}}) to detect objects in your camera's video stream.",
+    "detectorDesc": "myVision uses your detectors ({{detectors}}) to detect objects in your camera's video stream.",
     "desc": "Debugging view shows a real-time view of tracked objects and their statistics. The object list shows a time-delayed summary of detected objects.",
     "openCameraWebUI": "Open {{camera}}'s Web UI",
     "debugging": "Debugging",
@@ -1217,7 +1218,7 @@
     "title": "Users",
     "management": {
       "title": "User Management",
-      "desc": "Manage this Frigate instance's user accounts.",
+      "desc": "Manage this myVision instance's user accounts.",
       "authDisabled": "Built-in authentication is disabled. These accounts are only used to log in once it's enabled."
     },
     "addUser": "Add User",
@@ -1284,7 +1285,7 @@
       },
       "createUser": {
         "title": "Create New User",
-        "desc": "Add a new user account and specify a role for access to areas of the Frigate UI.",
+        "desc": "Add a new user account and specify a role for access to areas of the myVision UI.",
         "usernameOnlyInclude": "Username may only include letters, numbers, . or _",
         "usernameOnlyDots": "Username cannot contain only periods",
         "confirmPassword": "Please confirm your password"
@@ -1324,7 +1325,7 @@
   "roles": {
     "management": {
       "title": "Viewer Role Management",
-      "desc": "Manage custom viewer roles and their camera access permissions for this Frigate instance."
+      "desc": "Manage custom viewer roles and their camera access permissions for this myVision instance."
     },
     "addRole": "Add Role",
     "table": {
@@ -1388,11 +1389,11 @@
     "title": "Notifications",
     "notificationSettings": {
       "title": "Notification Settings",
-      "desc": "Frigate can natively send push notifications to your device when it is running in the browser or installed as a PWA."
+      "desc": "myVision can natively send push notifications to your device when it is running in the browser or installed as a PWA."
     },
     "notificationUnavailable": {
-      "desc": "Web push notifications require a secure context (https://…). This is a browser limitation. Access Frigate securely to use notifications.",
-      "descPwa": "On iOS, web push notifications are only available when Frigate is installed to your Home Screen. Open the Share menu, choose Add to Home Screen, then open Frigate from the new icon to register this device for notifications."
+      "desc": "Web push notifications require a secure context (https://…). This is a browser limitation. Access myVision securely to use notifications.",
+      "descPwa": "On iOS, web push notifications are only available when myVision is installed to your Home Screen. Open the Share menu, choose Add to Home Screen, then open myVision from the new icon to register this device for notifications."
     },
     "globalSettings": {
       "title": "Global Settings",
@@ -1436,7 +1437,7 @@
     "cancelSuspension": "Cancel Suspension",
     "toast": {
       "success": {
-        "registered": "Successfully registered for notifications. Restarting Frigate is required before any notifications (including a test notification) can be sent.",
+        "registered": "Successfully registered for notifications. Restarting myVision is required before any notifications (including a test notification) can be sent.",
         "settingSaved": "Notification settings have been saved."
       },
       "error": {
@@ -1445,8 +1446,8 @@
     }
   },
   "frigatePlus": {
-    "title": "Frigate+ Settings",
-    "description": "Frigate+ is a subscription service that provides access to additional features and capabilities for your Frigate instance, including the ability to use custom object detection models trained on your own data. You can manage your Frigate+ model settings here.",
+    "title": "myVision+ Settings",
+    "description": "myVision+ is a subscription service that provides access to additional features and capabilities for your myVision instance, including the ability to use custom object detection models trained on your own data. You can manage your myVision+ model settings here.",
     "cardTitles": {
       "api": "API",
       "currentModel": "Current Model",
@@ -1454,20 +1455,20 @@
       "configuration": "Configuration"
     },
     "apiKey": {
-      "title": "Frigate+ API Key",
-      "formatValid": "Frigate+ API key is detected and matches the expected format",
-      "formatInvalid": "Frigate+ API key is not detected or does not match the expected format",
-      "validate": "Validate with Frigate+",
+      "title": "myVision+ API Key",
+      "formatValid": "myVision+ API key is detected and matches the expected format",
+      "formatInvalid": "myVision+ API key is not detected or does not match the expected format",
+      "validate": "Validate with myVision+",
       "validating": "Validating…",
-      "serverValid": "Frigate+ accepted this API key",
-      "serverInvalid": "Frigate+ rejected this API key",
-      "serverUnreachable": "Unable to reach Frigate+ to validate this API key",
-      "desc": "The Frigate+ API key enables integration with the Frigate+ service.",
-      "plusLink": "Read more about Frigate+"
+      "serverValid": "myVision+ accepted this API key",
+      "serverInvalid": "myVision+ rejected this API key",
+      "serverUnreachable": "Unable to reach myVision+ to validate this API key",
+      "desc": "The myVision+ API key enables integration with the myVision+ service.",
+      "plusLink": "Read more about myVision+"
     },
     "snapshotConfig": {
       "title": "Snapshot Configuration",
-      "desc": "Submitting to Frigate+ requires snapshots to be enabled in your config.",
+      "desc": "Submitting to myVision+ requires snapshots to be enabled in your config.",
       "cleanCopyWarning": "Some cameras have snapshots disabled",
       "table": {
         "camera": "Camera",
@@ -1487,8 +1488,8 @@
       "cameras": "Cameras",
       "loading": "Loading model information…",
       "error": "Failed to load model information",
-      "noModelLoaded": "No Frigate+ model is currently loaded.",
-      "availableModels": "Available Frigate+ models",
+      "noModelLoaded": "No myVision+ model is currently loaded.",
+      "availableModels": "Available myVision+ models",
       "loadingAvailableModels": "Loading available models…",
       "selectModel": "Select a model",
       "noModelsAvailable": "No models available",
@@ -1498,13 +1499,13 @@
         "baseModels": "Base Models",
         "fineTunedModels": "Fine-tuned Models"
       },
-      "modelSelect": "Your available models on Frigate+ can be selected here. Note that only models compatible with your current detector configuration can be selected."
+      "modelSelect": "Your available models on myVision+ can be selected here. Note that only models compatible with your current detector configuration can be selected."
     },
     "changeInDetectorsAndModel": "Change model",
-    "unsavedChanges": "Unsaved Frigate+ settings changes",
-    "restart_required": "Restart required (Frigate+ model changed)",
+    "unsavedChanges": "Unsaved myVision+ settings changes",
+    "restart_required": "Restart required (myVision+ model changed)",
     "toast": {
-      "success": "Frigate+ settings have been saved. Restart Frigate to apply changes.",
+      "success": "myVision+ settings have been saved. Restart myVision to apply changes.",
       "error": "Failed to save config changes: {{errorMessage}}"
     }
   },
@@ -1591,7 +1592,7 @@
         },
         "actions": {
           "title": "Actions",
-          "desc": "By default, Frigate fires an MQTT message for all triggers. Sub labels add the trigger name to the object label. Attributes are searchable metadata stored separately in the tracked object metadata.",
+          "desc": "By default, myVision fires an MQTT message for all triggers. Sub labels add the trigger name to the object label. Attributes are searchable metadata stored separately in the tracked object metadata.",
           "error": {
             "min": "At least one action must be selected."
           }
@@ -1632,7 +1633,7 @@
     "title": "Maintenance",
     "sync": {
       "title": "Media Sync",
-      "desc": "Frigate will periodically clean up media on a regular schedule according to your retention configuration. It is normal to see a few orphaned files as Frigate runs. Use this feature to remove orphaned media files from disk that are no longer referenced in the database.",
+      "desc": "myVision will periodically clean up media on a regular schedule according to your retention configuration. It is normal to see a few orphaned files as myVision runs. Use this feature to remove orphaned media files from disk that are no longer referenced in the database.",
       "started": "Media sync started.",
       "alreadyRunning": "A sync job is already running",
       "error": "Failed to start sync",
@@ -1699,10 +1700,10 @@
     },
     "regionGrid": {
       "title": "Region Grid",
-      "desc": "The region grid is an optimization that learns where objects of different sizes typically appear in each camera's field of view. Frigate uses this data to efficiently size detection regions. The grid is automatically built over time from tracked object data.",
+      "desc": "The region grid is an optimization that learns where objects of different sizes typically appear in each camera's field of view. myVision uses this data to efficiently size detection regions. The grid is automatically built over time from tracked object data.",
       "clear": "Clear region grid",
       "clearConfirmTitle": "Clear Region Grid",
-      "clearConfirmDesc": "Clearing the region grid is not recommended unless you have recently changed your detector model size or have changed your camera's physical position and are having object tracking issues. The grid will be automatically rebuilt over time as objects are tracked. A Frigate restart is required for changes to take effect.",
+      "clearConfirmDesc": "Clearing the region grid is not recommended unless you have recently changed your detector model size or have changed your camera's physical position and are having object tracking issues. The grid will be automatically rebuilt over time as objects are tracked. A myVision restart is required for changes to take effect.",
       "clearSuccess": "Region grid cleared successfully",
       "clearError": "Failed to clear region grid",
       "restartRequired": "Restart required for region grid changes to take effect"
@@ -1800,7 +1801,7 @@
       "inherit": "Inherit from camera setting",
       "default": "Default",
       "auto": "Auto",
-      "autoDescription": "Frigate detects Nvidia or VAAPI hardware. After saving, this field shows the detected preset, or Disabled if none is found. Other hardware needs a preset.",
+      "autoDescription": "myVision detects Nvidia or VAAPI hardware. After saving, this field shows the detected preset, or Disabled if none is found. Other hardware needs a preset.",
       "disabled": "Disabled",
       "sameAsFfmpeg": "Same as FFmpeg hardware acceleration",
       "sameAsRecord": "Same as record output arguments",
@@ -2044,16 +2045,16 @@
   "toast": {
     "success": "Settings saved successfully",
     "applied": "Settings applied successfully",
-    "go2rtcSyncFailed": "Saved, but go2rtc couldn't be updated. Restart Frigate to apply.",
-    "successRestartRequired": "Settings saved successfully. Restart Frigate to apply your changes.",
+    "go2rtcSyncFailed": "Saved, but go2rtc couldn't be updated. Restart myVision to apply.",
+    "successRestartRequired": "Settings saved successfully. Restart myVision to apply your changes.",
     "error": "Failed to save settings",
     "validationError": "Validation failed: {{message}}",
     "resetSuccess": "Reset to global defaults",
     "resetError": "Failed to reset settings",
     "saveAllSuccess_one": "Saved {{count}} section successfully.",
     "saveAllSuccess_other": "All {{count}} sections saved successfully.",
-    "saveAllSuccessRestartRequired_one": "Saved {{count}} section successfully. Restart Frigate to apply your changes.",
-    "saveAllSuccessRestartRequired_other": "All {{count}} sections saved successfully. Restart Frigate to apply your changes.",
+    "saveAllSuccessRestartRequired_one": "Saved {{count}} section successfully. Restart myVision to apply your changes.",
+    "saveAllSuccessRestartRequired_other": "All {{count}} sections saved successfully. Restart myVision to apply your changes.",
     "saveAllPartial_one": "{{successCount}} of {{totalCount}} section saved. {{failCount}} failed.",
     "saveAllPartial_other": "{{successCount}} of {{totalCount}} sections saved. {{failCount}} failed.",
     "saveAllFailure": "Failed to save all sections."
@@ -2311,8 +2312,8 @@
       "detectRuntimeDisabled": "Object detection is enabled in your config, but it is currently turned off for this camera. Review items require detected objects to categorize alerts and detections. Turn it back on from the camera's live view, or check whether an active profile is disabling it.",
       "allNonAlertDetections": "All non-alert activity will be included as detections.",
       "fastTriageNoDescriptionsProvider": "Fast behavior triage is enabled, but no GenAI provider with the 'descriptions' role is configured. Fast triage results will be unavailable.",
-      "genaiImageSourceRecordingsRecordDisabled": "Image source is set to 'recordings', but recording is disabled. Frigate will fall back to preview images.",
-      "genaiImageSourceRecordingsRecordRuntimeDisabled": "Image source is set to 'recordings', but recording is currently turned off for this camera even though your config enables it. Frigate will fall back to preview images."
+      "genaiImageSourceRecordingsRecordDisabled": "Image source is set to 'recordings', but recording is disabled. myVision will fall back to preview images.",
+      "genaiImageSourceRecordingsRecordRuntimeDisabled": "Image source is set to 'recordings', but recording is currently turned off for this camera even though your config enables it. myVision will fall back to preview images."
     },
     "live": {
       "noGo2rtcStream": "Live view for this camera is using a basic player with a lower frame rate and no audio. Set up a go2rtc stream for this camera to get smoother video and audio."
@@ -2327,7 +2328,7 @@
     },
     "detect": {
       "fpsGreaterThanFive": "Setting the detect FPS higher than 5 is not recommended. Higher values may cause performance issues and will not provide any benefit.",
-      "resolutionNotProbed": "Frigate could not probe the resolution of this camera's detect stream, so it is using a default of 1280x720, which may not match the camera. Set the detect width and height to match the stream.",
+      "resolutionNotProbed": "myVision could not probe the resolution of this camera's detect stream, so it is using a default of 1280x720, which may not match the camera. Set the detect width and height to match the stream.",
       "disabled": "Object detection is disabled. Snapshots, review items, and enrichments such as face recognition, license plate recognition, and Generative AI will not function.",
       "runtimeDisabled": "Object detection is enabled in your config, but it is currently turned off for this camera. Snapshots, review items, and enrichments such as face recognition, license plate recognition, and Generative AI will not function until it is turned back on from the camera's live view, or until the active profile stops disabling it.",
       "sceneWithoutModel": "No detection model is configured for this scene, so this camera falls back to the Default model. Add a model for this scene to give the camera its own.",
@@ -2339,7 +2340,7 @@
       "globalResolutionMultipleCameras": "A global detect resolution is set while multiple cameras are configured. Unless all cameras share the same resolution and aspect ratio, the detect width and height should be defined per camera to match each camera's native aspect ratio."
     },
     "model": {
-      "optimizedFor320": "Frigate is optimized for a 320x320 model, which is the best choice for most setups. A 640x640 model is slower and only helps in specific scenarios.",
+      "optimizedFor320": "myVision is optimized for a 320x320 model, which is the best choice for most setups. A 640x640 model is slower and only helps in specific scenarios.",
       "inputDimensionsNotDetectResolution": "Model input width and height are the input dimensions of the object detection model, not your camera's detect resolution. They should match the dimensions of the model you're using — typically a square size like 320x320 or 640x640."
     },
     "ffmpeg": {
@@ -2413,11 +2414,11 @@
       "unitsDescription": "Each unit runs its own detection process. A unit that can't be shared, such as a Coral, can only be used by one model."
     },
     "tabs": {
-      "plus": "Frigate+",
+      "plus": "myVision+",
       "custom": "Custom Model"
     },
     "plusModel": {
-      "noModelSelected": "Select a Frigate+ model"
+      "noModelSelected": "Select a myVision+ model"
     },
     "manage": {
       "tabs": {
@@ -2429,22 +2430,22 @@
       "readOnlyTitle": "Read-only access",
       "readOnlyDescription": "You need the admin role to import, delete, or assign detection models.",
       "libraryUnavailableTitle": "Model library unavailable",
-      "libraryUnavailableDescription": "The server did not return the imported model list, so only models from your configuration are shown. Importing and deleting are unavailable until this endpoint is available. Restart Frigate if you just updated it.",
+      "libraryUnavailableDescription": "The server did not return the imported model list, so only models from your configuration are shown. Importing and deleting are unavailable until this endpoint is available. Restart myVision if you just updated it.",
       "configErrorTitle": "Configuration unavailable",
-      "configErrorDescription": "Frigate could not load the current configuration. Reload the page or check the logs.",
+      "configErrorDescription": "myVision could not load the current configuration. Reload the page or check the logs.",
       "unknown": "Unknown",
       "speedHint": "Average inference time reported by the detector processes for this model. Lower is faster.",
       "restart": {
         "title": "Restart required",
-        "description": "These changes are saved. Restart Frigate to apply them.",
-        "action": "Restart Frigate"
+        "description": "These changes are saved. Restart myVision to apply them.",
+        "action": "Restart myVision"
       },
       "source": {
         "config": "Configuration",
         "upload": "Uploaded",
         "url": "URL",
         "imported": "Imported",
-        "plus": "Frigate+"
+        "plus": "myVision+"
       },
       "status": {
         "running": "Running",
@@ -2526,7 +2527,7 @@
         "unsavedAssignments": "Save or reset the camera assignment changes before changing the default model.",
         "confirmTitle": "Make {{scene}} the default model?",
         "confirmDescription": "{{scene}} becomes the new default model. Cameras explicitly using {{scene}} move to the default scene and keep this model. Cameras that use the current default, including cameras without a scene, run {{scene}} after a restart.",
-        "saved": "Default model updated. Restart Frigate to apply it.",
+        "saved": "Default model updated. Restart myVision to apply it.",
         "failed": "The default model could not be changed.",
         "saving": "Saving..."
       },
@@ -2556,8 +2557,8 @@
         "saveFailedTitle": "Could not save assignments",
         "saveFailed": "The camera assignments could not be saved.",
         "confirmTitle": "Save camera assignments?",
-        "confirmDescription_one": "{{count}} camera will change model. Frigate must restart to apply the change.",
-        "confirmDescription_other": "{{count}} cameras will change model. Frigate must restart to apply the change.",
+        "confirmDescription_one": "{{count}} camera will change model. myVision must restart to apply the change.",
+        "confirmDescription_other": "{{count}} cameras will change model. myVision must restart to apply the change.",
         "confirmSave": "Save assignments",
         "batchLabel_one": "{{count}} camera selected",
         "batchLabel_other": "{{count}} cameras selected",
@@ -2583,7 +2584,7 @@
         "missingFile": "The model file is missing from disk. Import it again.",
         "save": "Add model",
         "saving": "Adding...",
-        "saved": "Added the model for scene {{scene}}. Restart Frigate to apply it.",
+        "saved": "Added the model for scene {{scene}}. Restart myVision to apply it.",
         "failedTitle": "Could not add model",
         "failed": "The model could not be added to the configuration."
       },
@@ -2595,11 +2596,11 @@
         "failedTitle": "Could not delete model",
         "failed": "The model file could not be deleted.",
         "configuredTitle": "Model is in use",
-        "configuredDescription": "This model is configured for these scenes: {{scenes}}. Remove those entries in Advanced configuration, restart Frigate, and then delete the file.",
+        "configuredDescription": "This model is configured for these scenes: {{scenes}}. Remove those entries in Advanced configuration, restart myVision, and then delete the file.",
         "referencedTitle": "Cameras use this model",
         "referencedDescription": "These cameras use the model: {{cameras}}. Assign them to another model first.",
-        "plusTitle": "Frigate+ model",
-        "plusDescription": "Frigate+ models are managed by Frigate+ and cannot be deleted here."
+        "plusTitle": "myVision+ model",
+        "plusDescription": "myVision+ models are managed by myVision+ and cannot be deleted here."
       },
       "import": {
         "title": "Import detection model",
@@ -2620,7 +2621,7 @@
         "labelmapCoco80": "COCO-80 (YOLO)",
         "labelmapCustom": "Custom labelmap",
         "labelmapFile": "Labelmap file",
-        "labelmapNoneHint": "Without a labelmap Frigate cannot map class indexes to object labels.",
+        "labelmapNoneHint": "Without a labelmap myVision cannot map class indexes to object labels.",
         "labelmapUrl": "Labelmap URL (optional)",
         "labelmapUrlHint": "A text file with one class per line, or in index name format.",
         "modelUrl": "Model URL",
@@ -2664,7 +2665,7 @@
         "reviewInput": "Input",
         "reviewLicense": "License",
         "reviewValidationTitle": "Validation runs on import",
-        "reviewValidationDescription": "Frigate checks the input and output shapes, class count, and detector compatibility. A model with an end-to-end (1, 300, 6) output head is rejected; export YOLO26 without the end-to-end head.",
+        "reviewValidationDescription": "myVision checks the input and output shapes, class count, and detector compatibility. A model with an end-to-end (1, 300, 6) output head is rejected; export YOLO26 without the end-to-end head.",
         "back": "Back",
         "next": "Next",
         "importButton": "Import model",
@@ -2692,6 +2693,69 @@
         "labelmapCoco80Hint_one": "Uses the standard {{count}} COCO class names in YOLO order.",
         "labelmapCoco80Hint_other": "Uses the standard {{count}} COCO class names in YOLO order."
       }
+    }
+  },
+  "chatAgent": {
+    "title": "Assistant agent",
+    "description": "Connect the chat assistant to the agent harness and choose which skills it can use.",
+    "loading": "Loading chat agent settings...",
+    "restartHint": "Chat agent settings were saved. Restart myVision to apply all changes.",
+    "status": {
+      "title": "Runtime status",
+      "refresh": "Refresh runtime status",
+      "loading": "Checking runtime status...",
+      "loadError": "Unable to load the runtime status.",
+      "enabled": "Harness",
+      "on": "Enabled",
+      "off": "Disabled",
+      "reachable": "Connection",
+      "unknown": "Unknown",
+      "online": "Online",
+      "offline": "Offline",
+      "modelProvider": "Model provider",
+      "modelName": "Model",
+      "skillCount": "Skills",
+      "mcpUrl": "MCP URL",
+      "noModel": "No chat model is configured. Set a chat role provider in Generative AI.",
+      "builtInHint": "The harness is disabled. Chat uses the built-in tool loop with the Generative AI chat model."
+    },
+    "connection": {
+      "title": "Harness connection",
+      "description": "The harness runs the agent loop and exposes the myVision tools over MCP.",
+      "enabled": "Use the agent harness",
+      "enabledHelp": "When disabled, chat uses the built-in assistant.",
+      "url": "Harness URL",
+      "urlHelp": "Base URL of the chat agent harness, for example http://chat-agent:8000.",
+      "mcpUrl": "MCP URL",
+      "mcpUrlHelp": "URL myVision uses to reach the harness MCP server.",
+      "mcpHost": "MCP host",
+      "mcpHostHelp": "Host the harness should use to reach this myVision instance.",
+      "mcpPort": "MCP listen port",
+      "test": "Test connection",
+      "testSuccess": "Harness reachable. Model: {{model}} ({{latency}} ms)."
+    },
+    "skills": {
+      "title": "Skills",
+      "description": "Choose the skills the agent can use. Skills are discovered on each run.",
+      "refresh": "Refresh skills",
+      "all": "Enable all installed skills",
+      "loading": "Loading skills...",
+      "loadError": "Unable to load skills.",
+      "empty": "No skills are installed.",
+      "problems": "Skills that could not be loaded",
+      "missing": "These enabled skills are no longer installed: {{skills}}",
+      "source": {
+        "builtin": "Built-in",
+        "user": "Custom"
+      }
+    },
+    "errors": {
+      "url": "Use an http:// or https:// harness URL.",
+      "mcpUrl": "Enter a valid HTTP or HTTPS MCP URL.",
+      "mcpPort": "The MCP port must be between 1 and 65535.",
+      "skills": "Select at least one skill, or enable all skills.",
+      "saveFailed": "Failed to save chat agent settings.",
+      "probeFailed": "The connection test failed."
     }
   }
 }

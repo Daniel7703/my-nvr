@@ -12,12 +12,12 @@
   "explore": {
     "plus": {
       "submitToPlus": {
-        "label": "Lähetä Frigate+:lle",
+        "label": "Lähetä myVision+:lle",
         "desc": "Välttämissäsi paikoissa olevat kohteet eivät ole vääriä positiivisia. Niiden lähettäminen väärinä positiivisina sekoittaa mallia."
       },
       "review": {
         "question": {
-          "label": "Vahvista tämä nimike Frigate Plussalle",
+          "label": "Vahvista tämä nimike myVision Plussalle",
           "ask_a": "Onko kohde <code>{{label}}</code>?",
           "ask_an": "Onko tämä kohde <code>{{label}}</code>?",
           "ask_full": "Onko tämä kohde <code>{{untranslatedLabel}}</code> ({{translatedLabel}})?"
@@ -26,7 +26,7 @@
           "submitted": "Lähetetty"
         },
         "toast": {
-          "error": "Frigate+ toimitus epäonnistui. Tarkista verkkoyhteys ja yritä uudelleen."
+          "error": "myVision+ toimitus epäonnistui. Tarkista verkkoyhteys ja yritä uudelleen."
         }
       }
     },
@@ -185,7 +185,7 @@
       "description": "Jaa aikaleimattu URL soittimen nykyisestä kohdasta tai valitse oma aikaleima. Huomaa, että tämä ei ole julkinen URL, vaan saatavilla ainoastaan Frigaten ja kameran käyttäjille.",
       "custom": "Oma aikaleima",
       "button": "Jaa aikaleima URL",
-      "shareTitle": "Frigate tarkastelun aikaleima: {{camera}}"
+      "shareTitle": "myVision tarkastelun aikaleima: {{camera}}"
     },
     "confirmDelete": {
       "title": "Vahvista poisto",

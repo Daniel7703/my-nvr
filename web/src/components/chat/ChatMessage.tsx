@@ -16,6 +16,10 @@ import {
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { ChatAttachmentChip } from "@/components/chat/ChatAttachmentChip";
+import {
+  artifactIdFromHref,
+  useChatArtifactContext,
+} from "@/components/chat/chatArtifactContext";
 import { parseAttachedEvent } from "@/utils/chatUtil";
 import type { ChatStats, ShowStatsMode } from "@/types/chat";
 import { baseUrl } from "@/api/baseUrl";
@@ -62,6 +66,7 @@ export function MessageBubble({
   showStats = "while_generating",
 }: MessageBubbleProps) {
   const { t } = useTranslation(["views/chat", "common"]);
+  const artifactContext = useChatArtifactContext();
   const isUser = role === "user";
   const [isEditing, setIsEditing] = useState(false);
   const [draftContent, setDraftContent] = useState(content);
@@ -241,8 +246,21 @@ export function MessageBubble({
                   ) : (
                     <>{alt}</>
                   ),
-                a: ({ node: _n, href, ...props }) =>
-                  isSameOrigin(href) ? (
+                a: ({ node: _n, href, ...props }) => {
+                  const artifactId = artifactIdFromHref(href);
+                  if (artifactId && artifactContext) {
+                    return (
+                      <a
+                        href={href}
+                        {...props}
+                        onClick={(event) => {
+                          event.preventDefault();
+                          artifactContext.openArtifactById(artifactId);
+                        }}
+                      />
+                    );
+                  }
+                  return isSameOrigin(href) ? (
                     <a href={href} {...props} />
                   ) : (
                     <a
@@ -251,7 +269,8 @@ export function MessageBubble({
                       rel="noopener noreferrer"
                       {...props}
                     />
-                  ),
+                  );
+                },
               }}
             >
               {content}

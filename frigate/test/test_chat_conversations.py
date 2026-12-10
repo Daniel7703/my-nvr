@@ -37,6 +37,7 @@ from frigate.genai.prompts import (
     build_chat_system_prompt,
 )
 from frigate.models import (
+    ChatArtifact,
     ChatConversation,
     ChatMessage,
     ChatPendingApproval,
@@ -305,6 +306,7 @@ class TestConversationEndpoints(ChatDatabaseTestCase):
         self.migrate()
         self.db.bind(
             [
+                ChatArtifact,
                 ChatConversation,
                 ChatMessage,
                 ChatTraceBlock,
@@ -395,10 +397,33 @@ class TestConversationEndpoints(ChatDatabaseTestCase):
             created_at=self.now,
             decided_at=self.now,
         )
+        ChatArtifact.create(
+            id="artifact-1",
+            conversation_id="conversation-1",
+            message_id="message-2",
+            kind="image",
+            name="front_door-snapshot.jpg",
+            media_type="image/jpeg",
+            storage_path="",
+            size_bytes=10,
+            status="ready",
+            cameras=["front_door"],
+            preview={"image": "snapshot"},
+            created_at=self.now,
+        )
 
     def _request(self, username: str | None = "alice") -> SimpleNamespace:
         headers = {} if username is None else {"remote-user": username}
-        return SimpleNamespace(headers=headers)
+        return SimpleNamespace(
+            app=SimpleNamespace(
+                frigate_config=SimpleNamespace(
+                    chat=SimpleNamespace(
+                        artifacts=SimpleNamespace(video_pending_timeout_minutes=10),
+                    ),
+                ),
+            ),
+            headers=headers,
+        )
 
     def _payload(self, response) -> dict:
         return json.loads(response.body.decode("utf-8"))
@@ -470,7 +495,7 @@ class TestConversationEndpoints(ChatDatabaseTestCase):
 
     def test_read_returns_messages_blocks_and_pending_approvals(self) -> None:
         payload = self._payload(
-            get_conversation(self._request("alice"), "conversation-1")
+            get_conversation(self._request("alice"), "conversation-1", ["front_door"])
         )
 
         self.assertEqual(payload["conversation"]["title"], "Alice conversation")
@@ -492,12 +517,20 @@ class TestConversationEndpoints(ChatDatabaseTestCase):
             payload["pending_approvals"][0]["arguments"],
             {"camera": "front_door"},
         )
+        self.assertEqual(
+            [artifact["id"] for artifact in payload["artifacts"]],
+            ["artifact-1"],
+        )
+        self.assertEqual(payload["artifacts"][0]["kind"], "image")
+        self.assertEqual(payload["artifacts"][0]["status"], "ready")
 
     def test_read_of_foreign_or_missing_conversation_is_not_found(self) -> None:
         for conversation_id in ("conversation-1", "conversation-9"):
             with self.subTest(conversation_id=conversation_id, user="bob"):
                 with self.assertRaises(HTTPException) as raised:
-                    get_conversation(self._request("bob"), conversation_id)
+                    get_conversation(
+                        self._request("bob"), conversation_id, ["front_door"]
+                    )
 
                 self.assertEqual(raised.exception.status_code, 404)
 
@@ -568,7 +601,7 @@ class TestConversationEndpoints(ChatDatabaseTestCase):
         )
 
         with self.assertRaises(HTTPException) as raised:
-            get_conversation(self._request("alice"), "conversation-1")
+            get_conversation(self._request("alice"), "conversation-1", ["front_door"])
 
         self.assertEqual(raised.exception.status_code, 404)
 
@@ -576,7 +609,7 @@ class TestConversationEndpoints(ChatDatabaseTestCase):
         delete_conversation(self._request("alice"), "conversation-1")
 
         payload = self._payload(
-            get_conversation(self._request("bob"), "conversation-2")
+            get_conversation(self._request("bob"), "conversation-2", ["front_door"])
         )
 
         self.assertEqual(
@@ -602,7 +635,9 @@ class TestConversationEndpoints(ChatDatabaseTestCase):
         for call in (
             lambda: list_conversations(self._request(None)),
             lambda: create_conversation(self._request(None), None),
-            lambda: get_conversation(self._request(None), "conversation-1"),
+            lambda: get_conversation(
+                self._request(None), "conversation-1", ["front_door"]
+            ),
             lambda: rename_conversation(
                 self._request(None),
                 "conversation-1",
@@ -642,7 +677,13 @@ class TestChatCompletion(ChatDatabaseTestCase):
         super().setUp()
         self.migrate()
         self.db.bind(
-            [ChatConversation, ChatMessage, ChatTraceBlock, ChatPendingApproval]
+            [
+                ChatArtifact,
+                ChatConversation,
+                ChatMessage,
+                ChatTraceBlock,
+                ChatPendingApproval,
+            ]
         )
         self.client = FakeChatClient()
         self.now = datetime(2024, 1, 1, 12, 0, 0)
@@ -651,7 +692,10 @@ class TestChatCompletion(ChatDatabaseTestCase):
         headers = {} if username is None else {"remote-user": username}
         return SimpleNamespace(
             app=SimpleNamespace(
-                genai_manager=SimpleNamespace(chat_client=self.client),
+                genai_manager=SimpleNamespace(
+                    chat_client=self.client,
+                    chat_model_override=lambda model: None,
+                ),
                 frigate_config=SimpleNamespace(
                     cameras={},
                     semantic_search=SimpleNamespace(enabled=False, model="other"),
@@ -711,6 +755,43 @@ class TestChatCompletion(ChatDatabaseTestCase):
         sent = self.client.calls[0]["messages"]
         self.assertEqual([message["role"] for message in sent], ["system", "user"])
         self.assertEqual(sent[1]["content"], "hello")
+
+    def test_request_model_reaches_the_builtin_client(self) -> None:
+        self.client.responses = [{"content": "Hi there", "finish_reason": "stop"}]
+
+        self._complete(
+            ChatCompletionRequest(
+                message=WireMessage(role="user", content="hello"),
+                model="qwen-mini",
+            )
+        )
+
+        self.assertEqual(self.client.calls[0]["model"], "qwen-mini")
+
+    def test_request_without_model_uses_the_configured_model(self) -> None:
+        self.client.responses = [{"content": "Hi there", "finish_reason": "stop"}]
+
+        self._complete(
+            ChatCompletionRequest(message=WireMessage(role="user", content="hello"))
+        )
+
+        self.assertIsNone(self.client.calls[0]["model"])
+
+    def test_provider_rejected_model_returns_a_readable_error(self) -> None:
+        self.client.responses = [{"finish_reason": "error"}]
+
+        response = self._complete(
+            ChatCompletionRequest(
+                message=WireMessage(role="user", content="hello"),
+                model="missing-model",
+            )
+        )
+
+        self.assertEqual(response.status_code, 500)
+        payload = self._payload(response)
+        self.assertIn("error", payload)
+        self.assertTrue(payload["error"])
+        self.assertEqual(self.client.calls[0]["model"], "missing-model")
 
     def test_request_continues_from_server_side_history(self) -> None:
         self._create_conversation("conversation-1")
@@ -905,7 +986,13 @@ class TestChatSystemPromptPrefix(ChatDatabaseTestCase):
         super().setUp()
         self.migrate()
         self.db.bind(
-            [ChatConversation, ChatMessage, ChatTraceBlock, ChatPendingApproval]
+            [
+                ChatArtifact,
+                ChatConversation,
+                ChatMessage,
+                ChatTraceBlock,
+                ChatPendingApproval,
+            ]
         )
         self.client = FakeChatClient()
         self.now = datetime(2024, 1, 2, 3, 4, 5)
@@ -914,7 +1001,10 @@ class TestChatSystemPromptPrefix(ChatDatabaseTestCase):
         headers = {} if username is None else {"remote-user": username}
         return SimpleNamespace(
             app=SimpleNamespace(
-                genai_manager=SimpleNamespace(chat_client=self.client),
+                genai_manager=SimpleNamespace(
+                    chat_client=self.client,
+                    chat_model_override=lambda model: None,
+                ),
                 frigate_config=SimpleNamespace(
                     cameras={},
                     semantic_search=SimpleNamespace(enabled=False, model="other"),
@@ -1034,7 +1124,13 @@ class TestChatApprovalsAndTraceBlocks(ChatDatabaseTestCase):
         super().setUp()
         self.migrate()
         self.db.bind(
-            [ChatConversation, ChatMessage, ChatTraceBlock, ChatPendingApproval]
+            [
+                ChatArtifact,
+                ChatConversation,
+                ChatMessage,
+                ChatTraceBlock,
+                ChatPendingApproval,
+            ]
         )
         self.client = FakeChatClient()
         self.now = datetime(2024, 1, 1, 12, 0, 0)
@@ -1043,7 +1139,10 @@ class TestChatApprovalsAndTraceBlocks(ChatDatabaseTestCase):
         headers = {} if username is None else {"remote-user": username}
         return SimpleNamespace(
             app=SimpleNamespace(
-                genai_manager=SimpleNamespace(chat_client=self.client),
+                genai_manager=SimpleNamespace(
+                    chat_client=self.client,
+                    chat_model_override=lambda model: None,
+                ),
                 frigate_config=SimpleNamespace(
                     cameras={},
                     semantic_search=SimpleNamespace(enabled=False, model="other"),
@@ -1159,7 +1258,9 @@ class TestChatApprovalsAndTraceBlocks(ChatDatabaseTestCase):
 
         self._restart()
 
-        reopened = self._payload(get_conversation(self._request(), conversation_id))
+        reopened = self._payload(
+            get_conversation(self._request(), conversation_id, ["front_door"])
+        )
         self.assertEqual(
             [approval["call_id"] for approval in reopened["pending_approvals"]],
             [call_id],
@@ -1329,7 +1430,9 @@ class TestChatApprovalsAndTraceBlocks(ChatDatabaseTestCase):
 
         self._restart()
 
-        reopened = self._payload(get_conversation(self._request(), conversation_id))
+        reopened = self._payload(
+            get_conversation(self._request(), conversation_id, ["front_door"])
+        )
         self.assertEqual(
             [block["id"] for block in reopened["trace_blocks"]],
             [block.id for block in blocks],

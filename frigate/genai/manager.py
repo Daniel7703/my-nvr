@@ -98,6 +98,20 @@ class GenAIClientManager:
         name = self._role_map.get(GenAIRoleEnum.chat)
         return self._get_client(name) if name else None
 
+    def chat_model_override(self, model: str | None = None) -> dict[str, Any] | None:
+        """Return an OpenAI-compatible endpoint for a chat model, when supported.
+
+        The harness sidecar can only build OpenAI-compatible models, so
+        providers that need a different SDK or authentication scheme return
+        None and keep using their own environment model.
+        """
+        client = self.chat_client
+
+        if client is None:
+            return None
+
+        return client.get_chat_model_endpoint(model)
+
     @property
     def description_client(self) -> "GenAIClient | None":
         """Client configured for the descriptions role (e.g. review descriptions, object descriptions)."""
@@ -147,6 +161,7 @@ class GenAIClientManager:
                 continue
             result[name] = {
                 "models": client.list_models(),
+                "default_model": genai_cfg.model,
                 "roles": [r.value for r in genai_cfg.roles],
                 "supports_toggleable_thinking": client.supports_toggleable_thinking,
                 "supports_embeddings": client.supports_embeddings,

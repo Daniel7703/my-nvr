@@ -3,7 +3,7 @@
   "noPreviewFound": "Преглед није пронађен",
   "noPreviewFoundFor": "Преглед није пронађен за камеру {{cameraName}}",
   "submitFrigatePlus": {
-    "title": "Пошаљи овај кадар на Frigate+?",
+    "title": "Пошаљи овај кадар на myVision+?",
     "submit": "Пошаљи",
     "previewError": "Није могуће учитати преглед снимка кадра. Снимак можда тренутно није доступан."
   },
@@ -36,10 +36,10 @@
   },
   "toast": {
     "success": {
-      "submittedFrigatePlus": "Кадар је успешно послат на Frigate+"
+      "submittedFrigatePlus": "Кадар је успешно послат на myVision+"
     },
     "error": {
-      "submitFrigatePlusFailed": "Слање кадра на Frigate+ није успело",
+      "submitFrigatePlusFailed": "Слање кадра на myVision+ није успело",
       "playRecordingsFailed": "Репродукција снимака није успела (грешка {{code}}): {{message}}"
     }
   },

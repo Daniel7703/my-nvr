@@ -1,72 +1,128 @@
 {
-    "documentTitle": "聊天 - Frigate",
-    "title": "Frigate 聊天",
-    "subtitle": "你的攝影機管理與智慧分析 AI 助手",
-    "placeholder": "嘗試問我任何事…",
-    "error": "出現錯誤，請稍後重試。",
-    "processing": "進行中…",
-    "toolsUsed": "使用：{{tools}}",
-    "showTools": "顯示工具（{{count}}）",
-    "hideTools": "隱藏工具",
-    "call": "呼叫",
-    "result": "結果",
-    "arguments": "引數：",
-    "response": "回應：",
-    "attachment_chip_label": "在 {{camera}} 的 {{label}}",
-    "attachment_chip_remove": "移除附件",
-    "open_in_explore": "從瀏覽中開啟",
-    "attach_event_aria": "關聯事件 {{eventId}}",
-    "attachment_picker_paste_label": "或貼上事件 ID",
-    "attachment_picker_attach": "關聯",
-    "attachment_picker_placeholder": "關聯一個事件",
-    "quick_reply_find_similar": "尋找相似偵測結果",
-    "quick_reply_tell_me_more": "瞭解更多詳情",
-    "quick_reply_when_else": "還在哪些時段出現過？",
-    "quick_reply_find_similar_text": "尋找與此相似的偵測紀錄。",
-    "quick_reply_tell_me_more_text": "瞭解此條更多詳情。",
-    "quick_reply_when_else_text": "還在哪些時間出現過？",
-    "anchor": "來源",
-    "similarity_score": "相似度",
-    "no_similar_objects_found": "未找到相似物件。",
-    "semantic_search_required": "必須啟用語意搜尋才能查詢相似物件。",
-    "send": "傳送",
-    "suggested_requests": "嘗試問問：",
-    "starting_requests": {
-        "show_recent_events": "檢視近期事件",
-        "show_camera_status": "顯示攝影機狀態",
-        "recap": "我不在的時候發生了什麼事？",
-        "watch_camera": "監視攝影機活動"
+  "documentTitle": "聊天 - myVision",
+  "title": "myVision 聊天",
+  "subtitle": "你的攝影機管理與智慧分析 AI 助手",
+  "placeholder": "嘗試問我任何事…",
+  "error": "出現錯誤，請稍後重試。",
+  "processing": "進行中…",
+  "toolsUsed": "使用：{{tools}}",
+  "showTools": "顯示工具（{{count}}）",
+  "hideTools": "隱藏工具",
+  "call": "呼叫",
+  "result": "結果",
+  "arguments": "引數：",
+  "response": "回應：",
+  "attachment_chip_label": "在 {{camera}} 的 {{label}}",
+  "attachment_chip_remove": "移除附件",
+  "open_in_explore": "從瀏覽中開啟",
+  "attach_event_aria": "關聯事件 {{eventId}}",
+  "attachment_picker_paste_label": "或貼上事件 ID",
+  "attachment_picker_attach": "關聯",
+  "attachment_picker_placeholder": "關聯一個事件",
+  "quick_reply_find_similar": "尋找相似偵測結果",
+  "quick_reply_tell_me_more": "瞭解更多詳情",
+  "quick_reply_when_else": "還在哪些時段出現過？",
+  "quick_reply_find_similar_text": "尋找與此相似的偵測紀錄。",
+  "quick_reply_tell_me_more_text": "瞭解此條更多詳情。",
+  "quick_reply_when_else_text": "還在哪些時間出現過？",
+  "anchor": "來源",
+  "similarity_score": "相似度",
+  "no_similar_objects_found": "未找到相似物件。",
+  "semantic_search_required": "必須啟用語意搜尋才能查詢相似物件。",
+  "send": "傳送",
+  "suggested_requests": "嘗試問問：",
+  "starting_requests": {
+    "show_recent_events": "檢視近期事件",
+    "show_camera_status": "顯示攝影機狀態",
+    "recap": "我不在的時候發生了什麼事？",
+    "watch_camera": "監視攝影機活動"
+  },
+  "starting_requests_prompts": {
+    "show_recent_events": "顯示最近一小時的事件",
+    "show_camera_status": "我的攝影機目前狀態如何？",
+    "recap": "我不在的時候發生了什麼事？",
+    "watch_camera": "監控前門，有人出現就通知我"
+  },
+  "new_chat": "新對話",
+  "settings": {
+    "title": "對話設定",
+    "show_stats": {
+      "title": "顯示統計",
+      "desc": "顯示對話回應的產生速度與上下文大小。",
+      "while_generating": "產生時",
+      "always": "一律顯示"
     },
-    "starting_requests_prompts": {
-        "show_recent_events": "顯示最近一小時的事件",
-        "show_camera_status": "我的攝影機目前狀態如何？",
-        "recap": "我不在的時候發生了什麼事？",
-        "watch_camera": "監控前門，有人出現就通知我"
-    },
-    "new_chat": "新對話",
-    "settings": {
-        "title": "對話設定",
-        "show_stats": {
-            "title": "顯示統計",
-            "desc": "顯示對話回應的產生速度與上下文大小。",
-            "while_generating": "產生時",
-            "always": "一律顯示"
-        },
-        "auto_scroll": {
-            "title": "自動捲動",
-            "desc": "隨新訊息到來自動跟進。"
-        }
-    },
-    "stats": {
-        "context": "{{tokens}} 個 token",
-        "tokens_per_second": "{{rate}} tokens/秒"
-    },
-    "reasoning": {
-        "active": "推論中…",
-        "show": "顯示推論過程",
-        "hide": "隱藏推論過程"
-    },
-    "thinking": {
-        "toggle": "切換顯示推論"
+    "auto_scroll": {
+      "title": "自動捲動",
+      "desc": "隨新訊息到來自動跟進。"
     }
+  },
+  "stats": {
+    "context": "{{tokens}} 個 token",
+    "tokens_per_second": "{{rate}} tokens/秒"
+  },
+  "reasoning": {
+    "active": "推論中…",
+    "show": "顯示推論過程",
+    "hide": "隱藏推論過程"
+  },
+  "thinking": {
+    "toggle": "切換顯示推論"
+  },
+  "model": {
+    "select": "選擇聊天模型"
+  },
+  "artifact": {
+    "list_label": "本回答產生的檔案",
+    "open_aria": "開啟 {{name}}（{{status}}）",
+    "kind_label": "類型",
+    "status_label": "狀態",
+    "size_label": "大小",
+    "queued_hint": "準備中",
+    "failed_hint": "無法使用",
+    "preview_pending": "此檔案仍在準備中，匯出完成後即可檢視。",
+    "preview_unavailable": "目前無法預覽此檔案。",
+    "preview_truncated": "預覽內容已截斷，請下載檔案查看完整內容。",
+    "video_unsupported": "你的瀏覽器無法播放此影片，請下載後觀看。",
+    "download": "下載",
+    "delete": "刪除",
+    "delete_confirm_title": "刪除此檔案？",
+    "delete_confirm_body": "{{name}} 將從本次對話中移除，且無法復原。",
+    "cancel": "取消",
+    "delete_failed": "無法刪除此檔案，請重試。",
+    "patch_rationale": "調整原因",
+    "patch_changes_title": "建議的變更",
+    "patch_path": "設定項",
+    "patch_before": "目前值",
+    "patch_after": "建議值",
+    "patch_reason": "原因",
+    "patch_observations": "實測資料",
+    "patch_restart_required": "變更 {{fields}} 後需要重新啟動攝影機才能生效。",
+    "patch_hot_applied": "這些設定無需重新啟動攝影機即可生效。",
+    "patch_apply": "套用調整",
+    "patch_apply_aria": "套用調整 {{name}}",
+    "patch_applying": "套用中",
+    "patch_applied": "已套用",
+    "patch_applied_at": "套用時間：{{time}}",
+    "patch_backup": "備份：{{path}}",
+    "patch_pending": "此調整尚未套用。",
+    "patch_apply_conflict": "建立此調整後攝影機設定已變更，未套用任何變更。",
+    "patch_apply_failed": "無法套用此調整，設定未變更。",
+    "patch_drift_path": "{{path}}：預期 {{expected}}，目前 {{current}}",
+    "kind": {
+      "video": "影片",
+      "image": "圖片",
+      "docx": "Word 文件",
+      "xlsx": "Excel 活頁簿",
+      "pdf": "PDF",
+      "markdown": "Markdown",
+      "yaml": "YAML",
+      "json": "JSON"
+    },
+    "status": {
+      "queued": "準備中",
+      "ready": "已就緒",
+      "failed": "失敗"
+    }
+  }
 }

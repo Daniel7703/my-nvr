@@ -15,6 +15,7 @@ crashing message conversion.
 import asyncio
 import base64
 import json
+import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -23,10 +24,12 @@ import httpx
 import requests
 
 from frigate.config import GenAIConfig, GenAIProviderEnum
+from frigate.data_processing.post.types import ReviewMetadata
 from frigate.genai import (
     OBJECT_DESCRIPTION_MAX_RETRIES,
     OBJECT_DESCRIPTION_TIMEOUT,
     PROVIDERS,
+    GenAIClientManager,
     load_providers,
 )
 
@@ -100,13 +103,13 @@ def _make_client(provider: str, **cfg_overrides):
     return cls(cfg, timeout=5, validate_model=False)
 
 
-def _collect(client, messages, tools=TOOLS):
+def _collect(client, messages, tools=TOOLS, model=None):
     """Drain chat_with_tools_stream into a list of (kind, value) events."""
 
     async def _run():
         events = []
         async for event in client.chat_with_tools_stream(
-            messages=messages, tools=tools, tool_choice="auto"
+            messages=messages, tools=tools, tool_choice="auto", model=model
         ):
             events.append(event)
         return events
@@ -350,6 +353,91 @@ class TestOpenAIProvider(unittest.TestCase):
         self.assertIsNone(result)
         self.assertNotIn("timeout", send.call_args.kwargs)
         self.assertNotIn("max_retries", send.call_args.kwargs)
+
+    def test_generate_review_description_sets_server_completion_time(self):
+        client = self._client()
+        review_data = {
+            "id": "review",
+            "camera": "front",
+            "start": "Monday, 09:30 AM",
+            "unified_objects": [],
+        }
+        response = json.dumps(
+            {
+                "observations": [
+                    "A person walks along the driveway toward the front door.",
+                    "The person places a package beside the front door and steps back.",
+                    "The person leaves the porch without opening the door.",
+                ],
+                "scene": (
+                    "A delivery worker walks up the driveway carrying a package, "
+                    "places it beside the front door, steps back briefly, and then "
+                    "returns to the sidewalk without entering the property."
+                ),
+                "title": "Package delivered",
+                "shortSummary": (
+                    "A delivery worker leaves a package by the front door and "
+                    "walks away without entering."
+                ),
+                "confidence": 0.92,
+                "potential_threat_level": 0,
+                "generated_at": 1.0,
+            }
+        )
+        before = time.time()
+
+        with (
+            patch(
+                "frigate.genai.build_review_description_prompt",
+                return_value="prompt",
+            ),
+            patch(
+                "frigate.genai.build_review_description_response_format",
+                return_value=None,
+            ),
+            patch.object(client, "_send", return_value=response),
+        ):
+            metadata = client.generate_review_description(
+                review_data,
+                [b"a"],
+                [],
+                None,
+                False,
+                "",
+            )
+
+        after = time.time()
+        self.assertIsNotNone(metadata)
+        self.assertGreaterEqual(metadata.generated_at, before)
+        self.assertLessEqual(metadata.generated_at, after)
+        self.assertEqual(metadata.time, review_data["start"])
+
+    def test_review_metadata_without_completion_time_is_valid(self):
+        metadata = ReviewMetadata.model_validate(
+            {
+                "observations": [
+                    "A person walks along the driveway toward the front door.",
+                    "The person places a package beside the front door and steps back.",
+                    "The person leaves the porch without opening the door.",
+                ],
+                "scene": (
+                    "A delivery worker walks up the driveway carrying a package, "
+                    "places it beside the front door, steps back briefly, and then "
+                    "returns to the sidewalk without entering the property."
+                ),
+                "title": "Package delivered",
+                "shortSummary": (
+                    "A delivery worker leaves a package by the front door and "
+                    "walks away without entering."
+                ),
+                "confidence": 0.92,
+                "potential_threat_level": 0,
+                "time": "Monday, 09:30 AM",
+            }
+        )
+
+        self.assertIsNone(metadata.generated_at)
+        self.assertIn("generated_at", metadata.model_dump())
 
     def test_async_client_uses_configured_options(self):
         from openai import AsyncOpenAI
@@ -1769,6 +1857,166 @@ class TestBaseClientTranscribe(unittest.TestCase):
         client = _make_client("ollama", model="llava", base_url="http://localhost:9999")
         self.assertFalse(client.supports_transcription)
         self.assertIsNone(client.transcribe(WAV_BYTES, language="en"))
+
+
+class TestChatModelEndpoint(unittest.TestCase):
+    def test_openai_default_endpoint_uses_the_selected_model(self):
+        client = _make_client("openai", model="gpt-4o", api_key="secret")
+
+        endpoint = client.get_chat_model_endpoint("gpt-4o-mini")
+
+        self.assertEqual(endpoint["base_url"], "https://api.openai.com/v1")
+        self.assertEqual(endpoint["model"], "gpt-4o-mini")
+        self.assertEqual(endpoint["api_key"], "secret")
+
+    def test_openai_custom_endpoint_strips_a_trailing_slash(self):
+        client = _make_client(
+            "openai",
+            model="gpt-4o",
+            api_key="secret",
+            base_url="https://llm.example/v1/",
+        )
+
+        endpoint = client.get_chat_model_endpoint(None)
+
+        self.assertEqual(endpoint["base_url"], "https://llm.example/v1")
+        self.assertEqual(endpoint["model"], "gpt-4o")
+
+    def test_openai_endpoint_needs_a_key(self):
+        client = _make_client("openai", model="gpt-4o", api_key="k")
+        client.genai_config.api_key = None
+
+        self.assertIsNone(client.get_chat_model_endpoint(None))
+
+    def test_ollama_endpoint_adds_v1_and_a_placeholder_key(self):
+        client = _make_client("ollama", model="llama3", base_url="http://ollama:11434/")
+
+        endpoint = client.get_chat_model_endpoint("qwen")
+
+        self.assertEqual(endpoint["base_url"], "http://ollama:11434/v1")
+        self.assertEqual(endpoint["model"], "qwen")
+        self.assertEqual(endpoint["api_key"], "ollama")
+
+    def test_llamacpp_endpoint_adds_v1_and_a_placeholder_key(self):
+        client = _make_client("llamacpp", model="m", base_url="http://llama:8080/v1")
+
+        endpoint = client.get_chat_model_endpoint(None)
+
+        self.assertEqual(endpoint["base_url"], "http://llama:8080/v1")
+        self.assertEqual(endpoint["model"], "m")
+        self.assertEqual(endpoint["api_key"], "llamacpp")
+
+    def test_gemini_and_azure_do_not_expose_an_endpoint(self):
+        gemini = _make_client("gemini", model="gemini-2.5-flash", api_key="k")
+        azure = _make_client(
+            "azure_openai",
+            model="deployment",
+            api_key="k",
+            base_url="https://example.openai.azure.com/?api-version=2024-06-01",
+        )
+
+        self.assertIsNone(gemini.get_chat_model_endpoint(None))
+        self.assertIsNone(azure.get_chat_model_endpoint(None))
+
+
+class TestChatModelOverride(unittest.TestCase):
+    def test_openai_chat_uses_the_request_model(self):
+        client = TestOpenAIProvider()._client()
+        client.provider = MagicMock()
+        client.provider.chat.completions.create.return_value = SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(
+                        content="ok", tool_calls=None, reasoning_content=None
+                    ),
+                    finish_reason="stop",
+                )
+            ]
+        )
+
+        result = client.chat_with_tools(SIMPLE_MESSAGES, model="gpt-4o-mini")
+
+        self.assertEqual(result["content"], "ok")
+        self.assertEqual(
+            client.provider.chat.completions.create.call_args.kwargs["model"],
+            "gpt-4o-mini",
+        )
+
+    def test_openai_stream_uses_the_request_model(self):
+        stream = _FakeAsyncOpenAIStream(
+            [_openai_chunk(content="ok", finish_reason="stop")]
+        )
+        create = AsyncMock(return_value=stream)
+        client, _ = TestOpenAIProvider()._streaming_client(create)
+
+        _collect(client, SIMPLE_MESSAGES, model="gpt-4o-mini")
+
+        self.assertEqual(create.await_args.kwargs["model"], "gpt-4o-mini")
+
+    def test_ollama_request_params_use_the_request_model(self):
+        client = _make_client("ollama", model="llama3", base_url="http://localhost:1")
+
+        params = client._build_request_params(SIMPLE_MESSAGES, None, None, model="qwen")
+
+        self.assertEqual(params["model"], "qwen")
+
+    def test_llamacpp_payload_uses_the_request_model(self):
+        client = _make_client("llamacpp", model="m", base_url="http://localhost:1")
+
+        payload = client._build_payload(SIMPLE_MESSAGES, None, None, model="qwen")
+
+        self.assertEqual(payload["model"], "qwen")
+
+    def test_gemini_chat_uses_the_request_model(self):
+        client = TestGeminiProvider()._client()
+        client.provider = MagicMock()
+        client.provider.models.generate_content.return_value = SimpleNamespace(
+            candidates=[
+                SimpleNamespace(
+                    content=SimpleNamespace(
+                        parts=[
+                            SimpleNamespace(
+                                text="ok", thought=False, function_call=None
+                            )
+                        ]
+                    ),
+                    finish_reason=None,
+                )
+            ],
+            usage_metadata=None,
+        )
+
+        result = client.chat_with_tools(SIMPLE_MESSAGES, model="gemini-2.5-pro")
+
+        self.assertEqual(result["content"], "ok")
+        self.assertEqual(
+            client.provider.models.generate_content.call_args.kwargs["model"],
+            "gemini-2.5-pro",
+        )
+
+
+class TestGenAIModelCatalog(unittest.TestCase):
+    def test_list_models_reports_the_configured_default_model(self):
+        manager = object.__new__(GenAIClientManager)
+        manager._configs = {
+            "llm": SimpleNamespace(model="qwen", roles=[SimpleNamespace(value="chat")])
+        }
+        manager._role_map = {}
+        manager._clients = {
+            "llm": SimpleNamespace(
+                ensure_provider=lambda: True,
+                list_models=lambda: ["qwen", "qwen-mini"],
+                supports_toggleable_thinking=False,
+                supports_embeddings=False,
+                supports_transcription=False,
+                list_model_capabilities=lambda: {},
+            )
+        }
+
+        result = manager.list_models()
+
+        self.assertEqual(result["llm"]["default_model"], "qwen")
+        self.assertEqual(result["llm"]["models"], ["qwen", "qwen-mini"])
 
 
 if __name__ == "__main__":

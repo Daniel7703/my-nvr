@@ -117,6 +117,21 @@ class LlamaCppClient(GenAIClient):
 
         return self.genai_config.base_url.rstrip("/").removesuffix("/v1")
 
+    def get_chat_model_endpoint(
+        self, model: str | None = None
+    ) -> dict[str, Any] | None:
+        """Expose the llama.cpp OpenAI-compatible endpoint to the harness sidecar."""
+        base_url = self._server_url()
+
+        if base_url is None:
+            return None
+
+        return {
+            "base_url": f"{base_url}/v1",
+            "model": model or self.genai_config.model,
+            "api_key": str(self.genai_config.api_key or "llamacpp"),
+        }
+
     def _fetch_llama_props(self, base_url: str, model: str) -> dict[str, Any]:
         """Fetch /props from a llama.cpp server, with llama-swap fallback.
 
@@ -625,6 +640,7 @@ class LlamaCppClient(GenAIClient):
         tool_choice: str | None,
         stream: bool = False,
         enable_thinking: bool | None = None,
+        model: str | None = None,
     ) -> dict[str, Any]:
         """Build request payload for chat completions (sync or stream)."""
         openai_tool_choice = None
@@ -638,7 +654,7 @@ class LlamaCppClient(GenAIClient):
 
         payload: dict[str, Any] = {
             "messages": messages,
-            "model": self.genai_config.model,
+            "model": model or self.genai_config.model,
         }
 
         if stream:
@@ -825,6 +841,7 @@ class LlamaCppClient(GenAIClient):
         tools: list[dict[str, Any]] | None = None,
         tool_choice: str | None = "auto",
         enable_thinking: bool | None = None,
+        model: str | None = None,
     ) -> dict[str, Any]:
         """
         Send chat messages to llama.cpp server with optional tool definitions.
@@ -848,6 +865,7 @@ class LlamaCppClient(GenAIClient):
                 tool_choice,
                 stream=False,
                 enable_thinking=enable_thinking,
+                model=model,
             )
             response = self._post(
                 f"{self.provider}/v1/chat/completions",
@@ -897,6 +915,7 @@ class LlamaCppClient(GenAIClient):
         tools: list[dict[str, Any]] | None = None,
         tool_choice: str | None = "auto",
         enable_thinking: bool | None = None,
+        model: str | None = None,
     ) -> AsyncGenerator[tuple[str, Any], None]:
         """Stream chat with tools via OpenAI-compatible streaming API."""
         if self.provider is None:
@@ -919,6 +938,7 @@ class LlamaCppClient(GenAIClient):
                 tool_choice,
                 stream=True,
                 enable_thinking=enable_thinking,
+                model=model,
             )
             content_parts: list[str] = []
             reasoning_parts: list[str] = []

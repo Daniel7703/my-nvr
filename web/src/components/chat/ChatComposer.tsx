@@ -13,6 +13,13 @@ import {
 import { ChatAttachmentChip } from "@/components/chat/ChatAttachmentChip";
 import { ChatQuickReplies } from "@/components/chat/ChatQuickReplies";
 import { ChatPaperclipButton } from "@/components/chat/ChatPaperclipButton";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 type ChatComposerProps = {
   input: string;
@@ -23,6 +30,11 @@ type ChatComposerProps = {
   supportsThinking: boolean;
   thinkingEnabled: boolean;
   setThinkingEnabled: (value: boolean | undefined) => void;
+
+  /** Chat-role models and the browser's current choice. Hidden when empty. */
+  models?: string[];
+  model?: string;
+  setModel?: (value: string) => void;
 
   isLoading?: boolean;
   onStop?: () => void;
@@ -46,6 +58,9 @@ export function ChatComposer({
   supportsThinking,
   thinkingEnabled,
   setThinkingEnabled,
+  models,
+  model,
+  setModel,
   isLoading = false,
   onStop,
   disabled = false,
@@ -116,6 +131,27 @@ export function ChatComposer({
               <TooltipContent>{t("thinking.toggle")}</TooltipContent>
             </Tooltip>
           </TooltipProvider>
+        )}
+        {models && models.length > 0 && setModel && model && (
+          <Select
+            value={model}
+            onValueChange={setModel}
+            disabled={inputBlocked}
+          >
+            <SelectTrigger
+              aria-label={t("model.select")}
+              className="h-9 w-auto max-w-[10rem] shrink-0 gap-1 rounded-full border-transparent bg-transparent px-2 text-xs shadow-none dark:bg-transparent"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {models.map((name) => (
+                <SelectItem key={name} value={name} className="text-xs">
+                  {name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         )}
         <Input
           className={cn(

@@ -1,9 +1,11 @@
 """Utilities for generating and migrating local video loop playlists."""
 
+import json
 import math
 import os
 import re
 from collections.abc import Iterable
+from datetime import UTC, datetime
 from pathlib import Path
 
 from frigate.const import CONFIG_DIR
@@ -13,6 +15,9 @@ LOCAL_VIDEO_GAP_SECONDS = 5
 LOCAL_VIDEO_LOOP_TARGET_SECONDS = 7 * 24 * 60 * 60
 LOCAL_VIDEO_LOOP_MAX_REPETITIONS = 100_000
 LOCAL_VIDEO_LOOP_MIGRATION_REPETITIONS = 5_000
+LOCAL_VIDEO_SOURCE_NAME = "source.json"
+LOCAL_VIDEO_SOURCE_VERSION = 1
+LOCAL_VIDEO_SOURCE_TYPES = ("file", "directory")
 
 _STREAM_LOOP_PATTERN = re.compile(
     r"(?:^|\s)-stream_loop(?:\s+(?:\"[^\"]*\"|'[^']*'|\S+))?(?=\s|$)"
@@ -197,6 +202,135 @@ def managed_loop_camera(path: str | Path, loop_root: Path | None = None) -> str 
         return None
 
     return candidate.parent.name
+
+
+def write_source_metadata(directory: Path, source_path: Path, source_type: str) -> Path:
+    """Write the original local video source metadata into a loop directory.
+
+    The metadata is written atomically so a directory replaced or deleted by
+    the loop generation flow never exposes a partially written file.
+    """
+    if source_type not in LOCAL_VIDEO_SOURCE_TYPES:
+        raise ValueError("source_type must be file or directory")
+
+    destination = directory / LOCAL_VIDEO_SOURCE_NAME
+    payload = {
+        "version": LOCAL_VIDEO_SOURCE_VERSION,
+        "source_path": str(source_path),
+        "source_type": source_type,
+        "created_at": datetime.now(UTC).isoformat(),
+    }
+    temp_path = destination.with_name(f".{destination.name}.tmp")
+
+    try:
+        with temp_path.open("w", encoding="utf-8") as metadata_file:
+            json.dump(payload, metadata_file, indent=2, sort_keys=True)
+            metadata_file.write("\n")
+            metadata_file.flush()
+            os.fsync(metadata_file.fileno())
+        os.replace(temp_path, destination)
+    except OSError:
+        temp_path.unlink(missing_ok=True)
+        raise
+
+    return destination
+
+
+def read_source_metadata(directory: Path) -> dict | None:
+    """Read valid local video source metadata, or return None."""
+    try:
+        with (directory / LOCAL_VIDEO_SOURCE_NAME).open(encoding="utf-8") as file:
+            data = json.load(file)
+    except (OSError, ValueError):
+        return None
+
+    if not isinstance(data, dict):
+        return None
+
+    version = data.get("version", LOCAL_VIDEO_SOURCE_VERSION)
+    if isinstance(version, bool) or version != LOCAL_VIDEO_SOURCE_VERSION:
+        return None
+
+    source_path = data.get("source_path")
+    if (
+        not isinstance(source_path, str)
+        or not source_path
+        or not os.path.isabs(source_path)
+    ):
+        return None
+
+    source_type = data.get("source_type")
+    if source_type not in LOCAL_VIDEO_SOURCE_TYPES:
+        return None
+
+    created_at = data.get("created_at")
+
+    return {
+        "source_path": source_path,
+        "source_type": source_type,
+        "created_at": created_at if isinstance(created_at, str) else None,
+    }
+
+
+def _unquote_concat_path(value: str) -> str:
+    """Remove ffconcat single quoting from a file entry."""
+    if len(value) >= 2 and value.startswith("'") and value.endswith("'"):
+        return value[1:-1].replace("'\\''", "'")
+
+    return value
+
+
+def infer_source_from_playlist(playlist_path: Path) -> dict | None:
+    """Infer a single-file source path from a legacy managed playlist.
+
+    Only playlists that reference one unique non-gap file are treated as
+    single-file sources. Directory playlists reference multiple intermediates,
+    and guessing one of them would misreport the original source folder.
+    """
+    try:
+        lines = playlist_path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+
+    if not lines or lines[0].strip() != "ffconcat version 1.0":
+        return None
+
+    entries: list[Path] = []
+
+    for line in lines[1:]:
+        stripped = line.strip()
+        if not stripped.startswith("file "):
+            continue
+
+        raw_path = _unquote_concat_path(stripped[5:].strip())
+        if not raw_path:
+            continue
+
+        try:
+            entry_path = Path(raw_path)
+            if not entry_path.is_absolute():
+                entry_path = playlist_path.parent / entry_path
+            entry = entry_path.resolve(strict=False)
+        except (OSError, RuntimeError):
+            continue
+
+        if entry.parent == playlist_path.parent and entry.name.startswith("gap."):
+            continue
+
+        if entry.parent.name == "media" and entry.parent.parent == playlist_path.parent:
+            return None
+
+        entries.append(entry)
+
+    unique = list(dict.fromkeys(entries))
+    if len(unique) != 1:
+        return None
+
+    return {
+        "source_path": str(unique[0]),
+        "source_type": "file",
+        "created_at": None,
+    }
 
 
 def has_stream_loop_arg(input_args: str) -> bool:

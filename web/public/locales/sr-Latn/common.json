@@ -1,7 +1,7 @@
 {
   "time": {
     "untilForTime": "Do {{time}}",
-    "untilForRestart": "Dok se Frigate ne ponovo pokrene.",
+    "untilForRestart": "Dok se myVision ne ponovo pokrene.",
     "untilRestart": "Do ponovnog pokretanja",
     "never": "Nikada",
     "ago": "Pre {{timeAgo}}",
@@ -145,7 +145,7 @@
   },
   "field": {
     "optional": "Opciono",
-    "internalID": "Interni ID koji Frigate koristi u konfiguraciji i bazi podataka"
+    "internalID": "Interni ID koji myVision koristi u konfiguraciji i bazi podataka"
   },
   "button": {
     "add": "Dodaj",
@@ -282,9 +282,9 @@
     "help": "Pomoć",
     "documentation": {
       "title": "Dokumentacija",
-      "label": "Frigate dokumentacija"
+      "label": "myVision dokumentacija"
     },
-    "restart": "Ponovo pokreni Frigate",
+    "restart": "Ponovo pokreni myVision",
     "live": {
       "title": "Uživo",
       "allCameras": "Sve kamere",
@@ -328,7 +328,7 @@
     "title": "Uloga",
     "admin": "Administrator",
     "viewer": "Posmatrač",
-    "desc": "Administratori imaju potpun pristup svim funkcijama u Frigate korisničkom interfejsu. Gledaci su ograničeni na gledanje kamera, pregled stavki i istorijskih snimaka u korisničkom interfejsu."
+    "desc": "Administratori imaju potpun pristup svim funkcijama u myVision korisničkom interfejsu. Gledaci su ograničeni na gledanje kamera, pregled stavki i istorijskih snimaka u korisničkom interfejsu."
   },
   "pagination": {
     "label": "straničenje",
@@ -343,12 +343,12 @@
     "more": "Više stranica"
   },
   "accessDenied": {
-    "documentTitle": "Pristup odbijen - Frigate",
+    "documentTitle": "Pristup odbijen - myVision",
     "title": "Pristup odbijen",
     "desc": "Nemate dozvolu za pregled ove stranice."
   },
   "notFound": {
-    "documentTitle": "Nije pronađeno - Frigate",
+    "documentTitle": "Nije pronađeno - myVision",
     "title": "404",
     "desc": "Stranica nije pronađena"
   },
@@ -356,7 +356,7 @@
     "title": "Ova stranica je prestala sa radom",
     "desc": "Došlo je do neočekivane greške na stranici. Osvežavanje obično rešava problem. Ako se greška ponavlja, kopirajte detalje i priložite ih diskusiji na GitHub-u.",
     "staleTitle": "Potrebno je osvežavanje",
-    "staleDesc": "Deo aplikacije nije mogao da se učita, što obično znači da je Frigate ažuriran dok je ova kartica bila otvorena. Osvežite stranicu da biste prešli na novu verziju.",
+    "staleDesc": "Deo aplikacije nije mogao da se učita, što obično znači da je myVision ažuriran dok je ova kartica bila otvorena. Osvežite stranicu da biste prešli na novu verziju.",
     "partial": "Deo aplikacije je prestao sa radom.",
     "copyDetails": "Kopiraj detalje",
     "copyFailed": "Neuspešno kopiranje detalja u privremenu memoriju"
@@ -368,7 +368,7 @@
   },
   "no_items": "Nema elemenata",
   "plusRateLimited": {
-    "retryIn": "Frigate+ ograničava broj zahteva. Pokušajte ponovo za {{duration}}.",
-    "retryLater": "Frigate+ ograničava broj zahteva. Pokušajte ponovo kasnije."
+    "retryIn": "myVision+ ograničava broj zahteva. Pokušajte ponovo za {{duration}}.",
+    "retryLater": "myVision+ ograničava broj zahteva. Pokušajte ponovo kasnije."
   }
 }

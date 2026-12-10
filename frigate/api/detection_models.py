@@ -530,7 +530,7 @@ def read_openvino_model(
         model = ov.Core().read_model(path)
     except ImportError as err:
         raise DetectionModelError(
-            "OpenVINO is not available in this Frigate build, so OpenVINO IR "
+            "OpenVINO is not available in this myVision build, so OpenVINO IR "
             "models cannot be validated."
         ) from err
     except Exception as err:
@@ -1775,7 +1775,7 @@ def delete_model(request: Request, model_id: str):
 
         if model_id in plus_ids:
             raise DetectionModelConflict(
-                "Frigate+ models cannot be deleted from the model manager."
+                "myVision+ models cannot be deleted from the model manager."
             )
 
         asset_dir, _metadata = _imported_metadata(model_id, config)

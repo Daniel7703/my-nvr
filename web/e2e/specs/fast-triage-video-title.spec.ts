@@ -16,6 +16,7 @@ type VideoTitleScenario = {
   fastTriage: Record<string, unknown>;
   summaryTitle?: string;
   expectedTitle?: string;
+  legacyTimestamp?: boolean;
 };
 
 const baseData = {
@@ -115,7 +116,6 @@ const scenarios: VideoTitleScenario[] = [
     fastTriage: {
       status: "success",
       source: "preview",
-      generated_at: NOW,
       elapsed_ms: 5800,
       frames: 4,
       needs_review: true,
@@ -130,6 +130,7 @@ const scenarios: VideoTitleScenario[] = [
       reason: null,
     },
     expectedTitle: "Historical fight result.",
+    legacyTimestamp: true,
   },
 ];
 
@@ -238,6 +239,14 @@ test.describe("Fast behavior triage video title @high @mobile", () => {
         await expect(
           frigateApp.page.getByTestId("fast-triage-dialog"),
         ).toBeVisible();
+        const completedAt = frigateApp.page.getByTestId(
+          "fast-triage-completed-at",
+        );
+        if (scenario.legacyTimestamp) {
+          await expect(completedAt).toHaveCount(0);
+        } else {
+          await expect(completedAt).toContainText("Analysis completed");
+        }
       } else if (scenario.summaryTitle) {
         await expect(title).toHaveCount(0);
         await expect(

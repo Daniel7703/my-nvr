@@ -367,7 +367,7 @@ test.describe("Explore — Frigate+ submission (desktop) @high", () => {
 
     await expect(
       page.getByText(
-        "Frigate+ is rate limiting requests. Try again in 1 minute, 30 seconds.",
+        "myVision+ is rate limiting requests. Try again in 1 minute, 30 seconds.",
       ),
     ).toBeVisible();
     // the object can be submitted again once the wait is over

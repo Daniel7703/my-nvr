@@ -1,4 +1,13 @@
 import type {
+  ChatArtifact,
+  ChatArtifactKind,
+  ChatArtifactPreview,
+  ChatArtifactPreviewBlock,
+  ChatArtifactPreviewSheet,
+  ChatArtifactStatus,
+  ChatArtifactStreamChunk,
+} from "@/types/artifact";
+import type {
   ChatAgentType,
   ChatConversationResponse,
   ChatMessage,
@@ -33,6 +42,8 @@ export type StreamChatCallbacks = {
   onNotice?: (notice: ChatNotice) => void;
   /** A block of the agent's work started, grew or finished. */
   onTraceChunk?: (chunk: TraceStreamChunk) => void;
+  /** An artifact was created during the turn. */
+  onArtifact?: (artifact: ChatArtifact) => void;
   /** Called when the stream sends an error or fetch fails. */
   onError: (message: string) => void;
   /** Called when the stream finishes (success or error). */
@@ -68,6 +79,7 @@ type StreamChunk =
   | { type: "content"; delta: string }
   | { type: "reasoning"; delta: string }
   | TraceStreamChunk
+  | ChatArtifactStreamChunk
   | StatsChunk;
 
 /**
@@ -86,6 +98,8 @@ export type StreamChatOptions = {
   agent?: ChatAgentType;
   /** What this request may do. Omit it to use the configured mode. */
   mode?: ChatPermissionMode;
+  /** Model for this request. Omit it to use the configured chat model. */
+  model?: string;
 };
 
 /** Drop the client-only fields the backend does not accept. */
@@ -93,6 +107,7 @@ const toWireMessage = ({
   reasoning: _reasoning,
   stats: _stats,
   trace_blocks: _traceBlocks,
+  artifacts: _artifacts,
   ...rest
 }: ChatMessage): ChatMessage => rest;
 
@@ -112,6 +127,7 @@ export async function streamChatCompletion(
     onConversation,
     onNotice,
     onTraceChunk,
+    onArtifact,
     onError,
     onDone,
     defaultErrorMessage = "Something went wrong. Please try again.",
@@ -138,6 +154,9 @@ export async function streamChatCompletion(
     }
     if (options.mode) {
       body.mode = options.mode;
+    }
+    if (options.model) {
+      body.model = options.model;
     }
     const res = await fetch(url, {
       method: "POST",
@@ -203,6 +222,11 @@ export async function streamChatCompletion(
         });
         return "continue";
       }
+      if (data.type === "artifact") {
+        const artifact = normalizeChatArtifact(data.artifact);
+        if (artifact) onArtifact?.(artifact);
+        return "continue";
+      }
       if (
         data.type === "trace" ||
         data.type === "trace_delta" ||
@@ -266,10 +290,32 @@ export async function streamChatCompletion(
 export function restoreConversation(data: ChatConversationResponse): {
   messages: ChatMessage[];
   pendingApprovals: PendingToolCall[];
+  artifacts: ChatArtifact[];
 } {
   const reasoningByMessage = new Map<string, string>();
   const blocksByMessage = new Map<string, ChatTraceBlock[]>();
   const orphans: ChatTraceBlock[] = [];
+  const storedMessages = data.messages ?? [];
+  const storedMessageIds = new Set(storedMessages.map((message) => message.id));
+  const artifactsById = new Map<string, ChatArtifact>();
+  const artifactsByMessage = new Map<string, ChatArtifact[]>();
+  const orphanArtifacts: ChatArtifact[] = [];
+
+  for (const raw of data.artifacts ?? []) {
+    const artifact = normalizeChatArtifact(raw);
+    if (!artifact || artifactsById.has(artifact.id)) continue;
+
+    artifactsById.set(artifact.id, artifact);
+
+    if (!artifact.message_id || !storedMessageIds.has(artifact.message_id)) {
+      orphanArtifacts.push(artifact);
+      continue;
+    }
+
+    const stored = artifactsByMessage.get(artifact.message_id) ?? [];
+    stored.push(artifact);
+    artifactsByMessage.set(artifact.message_id, stored);
+  }
 
   for (const block of data.trace_blocks ?? []) {
     const normalized = normalizeTraceBlock(block);
@@ -293,32 +339,44 @@ export function restoreConversation(data: ChatConversationResponse): {
     }
   }
 
-  const messages = (data.messages ?? []).map((stored) => {
+  const messages = storedMessages.map((stored) => {
     const { id: _id, seq: _seq, created_at: _createdAt, ...message } = stored;
     const reasoning = reasoningByMessage.get(stored.id);
     const traceBlocks = blocksByMessage.get(stored.id);
+    const artifacts = artifactsByMessage.get(stored.id);
     return {
       ...message,
       ...(reasoning ? { reasoning } : {}),
       ...(traceBlocks ? { trace_blocks: traceBlocks } : {}),
+      ...(artifacts ? { artifacts } : {}),
     };
   });
 
-  // Blocks stored without a message (a run that failed or was cut short) are
-  // shown with the last assistant turn so they are not lost.
-  if (orphans.length) {
-    let target = -1;
+  const lastAssistant = () => {
     for (let i = messages.length - 1; i >= 0; i--) {
-      if (messages[i].role === "assistant") {
-        target = i;
-        break;
-      }
+      if (messages[i].role === "assistant") return i;
     }
-    if (target === -1) target = messages.length - 1;
+    return messages.length - 1;
+  };
+
+  // Blocks and artifacts stored without a message (a run that failed or was
+  // cut short) are shown with the last assistant turn so they are not lost.
+  if (orphans.length) {
+    const target = lastAssistant();
     if (target >= 0) {
       messages[target] = {
         ...messages[target],
         trace_blocks: [...(messages[target].trace_blocks ?? []), ...orphans],
+      };
+    }
+  }
+
+  if (orphanArtifacts.length) {
+    const target = lastAssistant();
+    if (target >= 0) {
+      messages[target] = {
+        ...messages[target],
+        artifacts: [...(messages[target].artifacts ?? []), ...orphanArtifacts],
       };
     }
   }
@@ -329,7 +387,11 @@ export function restoreConversation(data: ChatConversationResponse): {
     arguments: approval.arguments ?? {},
   }));
 
-  return { messages, pendingApprovals };
+  return {
+    messages,
+    pendingApprovals,
+    artifacts: [...artifactsById.values()],
+  };
 }
 
 const TRACE_BLOCK_KINDS: string[] = [
@@ -364,6 +426,181 @@ const asRecord = (value: unknown): Record<string, unknown> | null =>
 
 const optionalString = (value: unknown): string | null =>
   typeof value === "string" ? value : null;
+
+const ARTIFACT_KINDS: ChatArtifactKind[] = [
+  "video",
+  "image",
+  "docx",
+  "xlsx",
+  "pdf",
+  "markdown",
+  "yaml",
+  "json",
+];
+
+const ARTIFACT_STATUSES: ChatArtifactStatus[] = ["queued", "ready", "failed"];
+
+const PREVIEW_BLOCK_TYPES: ChatArtifactPreviewBlock["type"][] = [
+  "heading",
+  "paragraph",
+  "bullets",
+  "table",
+  "code",
+];
+
+const isArtifactKind = (value: unknown): value is ChatArtifactKind =>
+  typeof value === "string" &&
+  ARTIFACT_KINDS.includes(value as ChatArtifactKind);
+
+const isArtifactStatus = (value: unknown): value is ChatArtifactStatus =>
+  typeof value === "string" &&
+  ARTIFACT_STATUSES.includes(value as ChatArtifactStatus);
+
+const stringArray = (value: unknown): string[] | undefined => {
+  if (!Array.isArray(value)) return undefined;
+  return value.filter((item): item is string => typeof item === "string");
+};
+
+const stringRows = (value: unknown): string[][] | undefined => {
+  if (!Array.isArray(value)) return undefined;
+  const rows: string[][] = [];
+  for (const row of value) {
+    if (!Array.isArray(row)) continue;
+    rows.push(row.filter((cell): cell is string => typeof cell === "string"));
+  }
+  return rows;
+};
+
+const normalizePreviewBlock = (
+  raw: unknown,
+): ChatArtifactPreviewBlock | null => {
+  const record = asRecord(raw);
+  if (!record) return null;
+
+  const type = record.type;
+  if (
+    typeof type !== "string" ||
+    !PREVIEW_BLOCK_TYPES.includes(type as ChatArtifactPreviewBlock["type"])
+  ) {
+    return null;
+  }
+
+  const block: ChatArtifactPreviewBlock = {
+    type: type as ChatArtifactPreviewBlock["type"],
+  };
+  if (typeof record.text === "string") block.text = record.text;
+  if (typeof record.level === "number" && Number.isFinite(record.level)) {
+    block.level = record.level;
+  }
+  const items = stringArray(record.items);
+  if (items) block.items = items;
+  const columns = stringArray(record.columns);
+  if (columns) block.columns = columns;
+  const rows = stringRows(record.rows);
+  if (rows) block.rows = rows;
+  if (typeof record.language === "string") block.language = record.language;
+
+  return block;
+};
+
+const normalizePreviewSheet = (
+  raw: unknown,
+): ChatArtifactPreviewSheet | null => {
+  const record = asRecord(raw);
+  if (!record) return null;
+
+  const name = optionalString(record.name);
+  if (!name) return null;
+
+  return {
+    name,
+    columns: stringArray(record.columns) ?? [],
+    rows: stringRows(record.rows) ?? [],
+  };
+};
+
+const normalizeArtifactPreview = (raw: unknown): ChatArtifactPreview | null => {
+  const record = asRecord(raw);
+  if (!record) return null;
+
+  const preview: ChatArtifactPreview = {};
+  if (typeof record.format === "string") preview.format = record.format;
+  if (typeof record.title === "string") preview.title = record.title;
+  if (typeof record.text === "string") preview.text = record.text;
+  if (record.truncated === true) preview.truncated = true;
+  if (typeof record.export_id === "string")
+    preview.export_id = record.export_id;
+
+  if (Array.isArray(record.blocks)) {
+    const blocks: ChatArtifactPreviewBlock[] = [];
+    for (const block of record.blocks) {
+      const normalized = normalizePreviewBlock(block);
+      if (normalized) blocks.push(normalized);
+    }
+    if (blocks.length) preview.blocks = blocks;
+  }
+
+  if (Array.isArray(record.sheets)) {
+    const sheets: ChatArtifactPreviewSheet[] = [];
+    for (const sheet of record.sheets) {
+      const normalized = normalizePreviewSheet(sheet);
+      if (normalized) sheets.push(normalized);
+    }
+    if (sheets.length) preview.sheets = sheets;
+  }
+
+  return Object.keys(preview).length ? preview : null;
+};
+
+/**
+ * Parse an artifact summary from a stream chunk or a stored conversation.
+ * Unknown fields and malformed preview data are dropped.
+ */
+export function normalizeChatArtifact(raw: unknown): ChatArtifact | null {
+  const record = asRecord(raw);
+  if (!record) return null;
+
+  const id = optionalString(record.id);
+  const name = optionalString(record.name);
+  const kind = record.kind;
+  if (!id || !name || !isArtifactKind(kind)) return null;
+
+  const artifact: ChatArtifact = {
+    id,
+    name,
+    kind,
+    status: isArtifactStatus(record.status) ? record.status : "failed",
+  };
+
+  const conversationId = optionalString(record.conversation_id);
+  if (conversationId) artifact.conversation_id = conversationId;
+
+  if (record.message_id === null || typeof record.message_id === "string") {
+    artifact.message_id = record.message_id;
+  }
+
+  const mediaType = optionalString(record.media_type);
+  if (mediaType) artifact.media_type = mediaType;
+
+  if (
+    typeof record.size_bytes === "number" &&
+    Number.isFinite(record.size_bytes) &&
+    record.size_bytes >= 0
+  ) {
+    artifact.size_bytes = record.size_bytes;
+  }
+
+  const createdAt = optionalString(record.created_at);
+  if (createdAt) artifact.created_at = createdAt;
+
+  const expiresAt = optionalString(record.expires_at);
+  if (expiresAt) artifact.expires_at = expiresAt;
+
+  const preview = normalizeArtifactPreview(record.preview);
+  if (preview) artifact.preview = preview;
+
+  return artifact;
+}
 
 /** Parse a block payload. Returns null when it has no usable id. */
 export function normalizeTraceBlock(raw: unknown): ChatTraceBlock | null {

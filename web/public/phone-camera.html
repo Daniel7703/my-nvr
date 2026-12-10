@@ -6,16 +6,24 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
-    <title>Frigate Phone Camera</title>
+    <title>myVision Phone Camera</title>
+    <link
+      rel="icon"
+      href="/images/android-chrome-192x192.png?v=3"
+      type="image/png"
+    />
+    <link rel="apple-touch-icon" href="/images/apple-touch-icon.png?v=3" />
+    <meta name="application-name" content="myVision" />
+    <meta name="apple-mobile-web-app-title" content="myVision" />
     <link rel="stylesheet" href="phone-camera.css" />
   </head>
   <body>
     <main class="app">
       <header class="header">
-        <p class="eyebrow">Frigate</p>
+        <p class="eyebrow">myVision</p>
         <h1>Phone Camera</h1>
         <p class="muted">
-          Publish this phone's camera to Frigate. Keep this page open and the
+          Publish this phone's camera to myVision. Keep this page open and the
           screen on while publishing.
         </p>
       </header>
@@ -23,7 +31,7 @@
       <section id="pair-panel" class="panel">
         <h2>Pair this phone</h2>
         <p class="muted">
-          Open the pairing link from Frigate, or enter the camera name and
+          Open the pairing link from myVision, or enter the camera name and
           one-time pairing code below.
         </p>
         <form id="pair-form" class="form">
@@ -130,7 +138,7 @@
             Locking the phone or switching apps stops publishing. Background and
             24/7 streaming are not supported.
           </li>
-          <li>Open Frigate over HTTPS with a certificate the phone trusts.</li>
+          <li>Open myVision over HTTPS with a certificate the phone trusts.</li>
           <li>The phone must reach WebRTC port 8555 over TCP and UDP.</li>
           <li>The session must negotiate H.264; VP8/VP9-only is rejected.</li>
         </ul>

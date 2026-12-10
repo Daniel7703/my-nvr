@@ -54,6 +54,18 @@ Frigate sends the names of the skills a run may use with every run. The gateway
 enables exactly those names, so a run never sees a skill Frigate did not
 validate.
 
+The agent can also create, update, and delete skills when an admin asks it to.
+Frigate writes those skills under `<config>/chat_skills` and never writes the
+shipped `skills/` directory. Mount the same user directory at the first path in
+`FRIGATE_HARNESS_SKILLS_DIRS` so the sidecar sees a skill on the next run; the
+mount can stay read only because Frigate performs the write. If the configured
+sidecar path differs from the Frigate path, the tool result tells the operator
+both paths so the mount can be corrected.
+
+The create, update, and delete tools are write tools: read only mode does not
+expose them, and full mode shows the approval prompt unless the operator
+configured always allow. The admin role is still required when the tool runs.
+
 ### Network assumptions
 
 - The sidecar must be able to reach the Frigate MCP endpoint, and nothing else
@@ -82,6 +94,21 @@ The model variables are required unless the stub model is on. The gateway still
 starts without them and answers `503` with a readable reason, so a
 misconfiguration shows up as "agent mode unavailable" instead of a crash loop.
 
+myVision sends the Generative AI chat model with each run. A run-level model
+takes precedence over the environment variables, so the model selected in the
+chat window is the one that run uses. A run-level runtime replaces the
+generation defaults for that run; myVision normally omits it, leaving the
+gateway defaults in place. When a run sends neither, the gateway keeps using
+the environment model and its own defaults. Model instances are cached by a
+fingerprint that excludes the API key, so repeated runs against the same model
+reuse the instance while a different model or key still gets its own. Keys are
+never written to logs or checkpoints.
+
+myVision only sends a run-level model for OpenAI-compatible chat providers. An
+Azure OpenAI or native Gemini chat provider stays on the environment model.
+The old `chat.harness.model` and `chat.harness.runtime` configuration fields are
+ignored.
+
 ## Contract
 
 Frigate defines the contract; the sidecar only implements it. A different agent
@@ -90,7 +117,8 @@ framework can be dropped in behind the same endpoints.
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /healthz` | `200` with `{"status": "ready", "instances": [...], "model": ...}` when the agents are built, `503` with a reason otherwise |
-| `POST /v1/runs` | Create a run. Body: `run_id`, `conversation_id`, `agent` (`react` or `deep`), `mode` (`readonly` or `full`), `mcp_url`, `run_token`, `system_prompt`, `messages`, `enabled_skills`, `auto_approve`. Returns `201` with the run summary |
+| `POST /v1/runs` | Create a run. Body: `run_id`, `conversation_id`, `agent` (`react` or `deep`), `mode` (`readonly` or `full`), `mcp_url`, `run_token`, `system_prompt`, `messages`, `enabled_skills`, `auto_approve`, optional `model`, optional `runtime`. Returns `201` with the run summary |
+| `POST /v1/model/probe` | Build or reuse a model and send it a minimal request. Body: optional `model` and `runtime`. Returns `success`, `reachable`, `model`, `latency_ms`, and a readable `error` without echoing a key. It does not create a run or write a checkpoint |
 | `GET /v1/runs/{run_id}` | Run summary: status, pending approval, terminal reason, last event sequence |
 | `GET /v1/runs/{run_id}/events?after=N` | Newline delimited JSON events with `seq > N`. The stream ends when the run is quiescent: waiting for an approval decision, or ended |
 | `POST /v1/runs/{run_id}/resume` | Body: `decisions`, a list of `call_id` and `decision` (`approve` or `deny`) pairs, one for every approval the run is paused on. Continues a paused run |
@@ -123,6 +151,12 @@ in `full` mode and as a read tool in `readonly` mode.
 tool name in `tool`, and the `arguments` the call would run with. The run
 summary repeats them as `pending`, so an approval can be rendered without
 replaying the stream.
+
+A paused run keeps its agent instance reserved, because the tool calls and the
+framework state of the run stay attached to it. An approval that is never
+answered therefore blocks that instance. Starting another run on the same agent
+and mode supersedes the paused run: its approval can no longer be resumed, and
+the new run takes the instance.
 
 A tool call over MCP is bounded. The framework asks for no timeout of its own, so
 the gateway gives every call 15 seconds: a call that times out reconnects the MCP

@@ -174,6 +174,12 @@ export function FastTriageDialog({
   const reasonKey = result.reason ? REASON_KEYS[result.reason] : undefined;
   const title =
     result.title ?? (result.titleKey ? t(result.titleKey) : undefined);
+  const completedAt =
+    result.generated_at &&
+    Number.isFinite(result.generated_at) &&
+    result.generated_at > 0
+      ? result.generated_at
+      : undefined;
 
   return (
     <Overlay open={open} onOpenChange={setOpen}>
@@ -239,6 +245,15 @@ export function FastTriageDialog({
               </AnalysisField>
             )}
           </>
+        )}
+
+        {completedAt && (
+          <AnalysisField
+            label={t("dialog.completedAt")}
+            testId="fast-triage-completed-at"
+          >
+            {new Date(completedAt * 1000).toLocaleString()}
+          </AnalysisField>
         )}
 
         <div className="text-xs text-muted-foreground">

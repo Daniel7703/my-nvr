@@ -1,6 +1,6 @@
 {
-  "documentTitle": "Chat - Frigate",
-  "title": "Frigate Chat",
+  "documentTitle": "Chat - myVision",
+  "title": "myVision Chat",
   "subtitle": "Your AI assistant for camera management and insights",
   "placeholder": "Ask anything...",
   "error": "Something went wrong. Please try again.",
@@ -78,6 +78,59 @@
       "reset": "Reset"
     }
   },
+  "artifact": {
+    "list_label": "Artifacts from this answer",
+    "open_aria": "Open {{name}} ({{status}})",
+    "kind_label": "Type",
+    "status_label": "Status",
+    "size_label": "Size",
+    "queued_hint": "Preparing",
+    "failed_hint": "Unavailable",
+    "preview_pending": "This artifact is still being prepared. It will be available once the export finishes.",
+    "preview_unavailable": "This artifact cannot be previewed right now.",
+    "preview_truncated": "Preview truncated. Download the file to see all of it.",
+    "video_unsupported": "Your browser cannot play this video. Download it instead.",
+    "download": "Download",
+    "delete": "Delete",
+    "delete_confirm_title": "Delete this artifact?",
+    "delete_confirm_body": "{{name}} will be removed from this conversation. This cannot be undone.",
+    "cancel": "Cancel",
+    "delete_failed": "The artifact could not be deleted. Try again.",
+    "patch_rationale": "Why this patch",
+    "patch_changes_title": "Proposed changes",
+    "patch_path": "Setting",
+    "patch_before": "Current",
+    "patch_after": "Proposed",
+    "patch_reason": "Reason",
+    "patch_observations": "Measured evidence",
+    "patch_restart_required": "Changing {{fields}} requires a camera restart before it takes effect.",
+    "patch_hot_applied": "These settings apply without a camera restart.",
+    "patch_apply": "Apply patch",
+    "patch_apply_aria": "Apply patch {{name}}",
+    "patch_applying": "Applying",
+    "patch_applied": "Applied",
+    "patch_applied_at": "Applied at {{time}}",
+    "patch_backup": "Backup: {{path}}",
+    "patch_pending": "This patch has not been applied yet.",
+    "patch_apply_conflict": "The camera configuration changed since this patch was created. Nothing was applied.",
+    "patch_apply_failed": "The patch could not be applied. The configuration was not changed.",
+    "patch_drift_path": "{{path}}: expected {{expected}}, current {{current}}",
+    "kind": {
+      "video": "Video",
+      "image": "Image",
+      "docx": "Word document",
+      "xlsx": "Excel workbook",
+      "pdf": "PDF",
+      "markdown": "Markdown",
+      "yaml": "YAML",
+      "json": "JSON"
+    },
+    "status": {
+      "queued": "Preparing",
+      "ready": "Ready",
+      "failed": "Failed"
+    }
+  },
   "stats": {
     "context": "{{tokens}} tokens",
     "tokens_per_second": "{{rate}} t/s"
@@ -113,12 +166,15 @@
   },
   "approval": {
     "title": "Approve {{tool}}?",
-    "desc": "This action changes something in Frigate. Review the details before approving.",
+    "desc": "This action changes something in myVision. Review the details before approving.",
     "approve": "Approve",
     "always_allow": "Always allow",
     "reject": "Reject",
     "approved": "Approved",
     "rejected": "Rejected",
     "placeholder": "Approve or reject the pending action to continue"
+  },
+  "model": {
+    "select": "Select chat model"
   }
 }

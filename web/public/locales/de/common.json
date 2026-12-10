@@ -2,7 +2,7 @@
   "time": {
     "untilForTime": "Bis {{time}}",
     "last7": "Letzte 7 Tage",
-    "untilForRestart": "Bis Frigate neu startet ist.",
+    "untilForRestart": "Bis myVision neu startet ist.",
     "today": "Heute",
     "yesterday": "Gestern",
     "thisWeek": "Diese Woche",
@@ -207,7 +207,7 @@
     "help": "Hilfe",
     "documentation": {
       "title": "Dokumentation",
-      "label": "Frigate Dokumentation"
+      "label": "myVision Dokumentation"
     },
     "live": {
       "allCameras": "Alle Kameras",
@@ -219,7 +219,7 @@
       "title": "Live"
     },
     "review": "Überprüfen",
-    "restart": "Frigate neu starten",
+    "restart": "myVision neu starten",
     "darkMode": {
       "light": "Hell",
       "label": "Dunkler Modus",
@@ -285,7 +285,7 @@
     "title": "Rolle",
     "admin": "Administrator",
     "viewer": "Zuschauer",
-    "desc": "Administratoren haben vollen Zugang zu allen Funktionen der Frigate Benutzeroberfläche. Zuschauer können nur Kameras betrachten, erkannte Objekte überprüfen und historische Aufnahmen durchsehen."
+    "desc": "Administratoren haben vollen Zugang zu allen Funktionen der myVision Benutzeroberfläche. Zuschauer können nur Kameras betrachten, erkannte Objekte überprüfen und historische Aufnahmen durchsehen."
   },
   "pagination": {
     "previous": {
@@ -302,13 +302,13 @@
   "notFound": {
     "title": "404",
     "desc": "Seite nicht gefunden",
-    "documentTitle": "Nicht gefunden - Frigate"
+    "documentTitle": "Nicht gefunden - myVision"
   },
   "selectItem": "Wähle {{item}}",
   "readTheDocumentation": "Dokumentation lesen",
   "accessDenied": {
     "desc": "Du hast keine Berechtigung diese Seite anzuzeigen.",
-    "documentTitle": "Zugang verweigert - Frigate",
+    "documentTitle": "Zugang verweigert - myVision",
     "title": "Zugang verweigert"
   },
   "information": {
@@ -316,7 +316,7 @@
   },
   "field": {
     "optional": "Optional",
-    "internalID": "Die interne ID, die Frigate in der Konfiguration und Datenbank verwendet"
+    "internalID": "Die interne ID, die myVision in der Konfiguration und Datenbank verwendet"
   },
   "list": {
     "two": "{{0}} und {{1}}",
@@ -332,7 +332,7 @@
     "title": "Seite arbeitet nicht mehr",
     "desc": "Die Seite erzeugt einen unerwarteten Fehler. Ein Reload löst das Problem meist. Wenn der Fehler weiter besteht, dann kopiere die Details und füge diese in einen Github-Diskussions-Eintrag hinzu.",
     "staleTitle": "Neu laden erforderlich",
-    "staleDesc": "Ein Teil des Interface konnte nicht geladen werden, welches meist die Ursache hat, das Frigate eine Aktualisierung durchgeführt hat während das Tab offen war. Bitte neuladen.",
+    "staleDesc": "Ein Teil des Interface konnte nicht geladen werden, welches meist die Ursache hat, das myVision eine Aktualisierung durchgeführt hat während das Tab offen war. Bitte neuladen.",
     "partial": "Ein Teil der Oberfläche funktioniert nicht mehr.",
     "copyDetails": "Kopiere Details",
     "copyFailed": "Kann die Details nicht in die Zwischenablage kopieren"
@@ -360,7 +360,7 @@
     "hint": "{{key}} oder / zum Öffnen, Enter zum Ausführen"
   },
   "plusRateLimited": {
-    "retryIn": "Frigate+ begrenzt derzeit die Anfragen. Versuche es in {{duration}} erneut.",
-    "retryLater": "Frigate+ begrenzt derzeit die Anfragen. Versuche es später erneut."
+    "retryIn": "myVision+ begrenzt derzeit die Anfragen. Versuche es in {{duration}} erneut.",
+    "retryLater": "myVision+ begrenzt derzeit die Anfragen. Versuche es später erneut."
   }
 }

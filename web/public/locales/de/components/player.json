@@ -2,7 +2,7 @@
   "noRecordingsFoundForThisTime": "Keine Aufnahmen für diesen Zeitpunkt gefunden",
   "noPreviewFound": "Keine Vorschau gefunden",
   "submitFrigatePlus": {
-    "title": "Dieses Bild an Frigate+ senden?",
+    "title": "Dieses Bild an myVision+ senden?",
     "submit": "Absenden",
     "previewError": "Schnappschuss Vorschau konnte nicht geladen werden. Die Aufnahme ist möglicherweise derzeit nicht verfügbar."
   },
@@ -35,11 +35,11 @@
   },
   "toast": {
     "error": {
-      "submitFrigatePlusFailed": "Bild an Frigate+ senden gescheitert",
+      "submitFrigatePlusFailed": "Bild an myVision+ senden gescheitert",
       "playRecordingsFailed": "Wiedergabe der Aufnahmen fehlgeschlagen (Fehler {{code}}): {{message}}"
     },
     "success": {
-      "submittedFrigatePlus": "Bild erfolgreich an Frigate+ gesendet"
+      "submittedFrigatePlus": "Bild erfolgreich an myVision+ gesendet"
     }
   },
   "noPreviewFoundFor": "Keine Vorschau für {{cameraName}} gefunden",

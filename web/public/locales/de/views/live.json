@@ -58,9 +58,9 @@
     }
   },
   "documentTitle": {
-    "default": "Live - Frigate"
+    "default": "Live - myVision"
   },
-  "documentTitle.withCamera": "{{camera}} - Live - Frigate",
+  "documentTitle.withCamera": "{{camera}} - Live - myVision",
   "muteCameras": {
     "disable": "Stumm aller Kameras aufheben",
     "enable": "Alle Kameras auf stumm"
@@ -122,7 +122,7 @@
       "resetStream": "Stream zurücksetzen",
       "force": {
         "label": "Modus für niedrige Bandbreite erzwingen",
-        "desc": "Immer den integrierten Feed für niedrige Bandbreite von Frigate statt des ausgewählten Streams abspielen. Funktioniert mit jeder Verbindung, bietet aber geringere Qualität und kein Audio."
+        "desc": "Immer den integrierten Feed für niedrige Bandbreite von myVision statt des ausgewählten Streams abspielen. Funktioniert mit jeder Verbindung, bietet aber geringere Qualität und kein Audio."
       }
     },
     "title": "Stream",
@@ -136,7 +136,7 @@
     },
     "mode": "Streaming-Technologie",
     "technology": {
-      "description": "Wähle deine bevorzugte Streaming-Technologie. Bei Wiedergabe- oder Netzwerkfehlern kann Frigate trotzdem auf den Modus für niedrige Bandbreite zurückfallen.",
+      "description": "Wähle deine bevorzugte Streaming-Technologie. Bei Wiedergabe- oder Netzwerkfehlern kann myVision trotzdem auf den Modus für niedrige Bandbreite zurückfallen.",
       "unavailable": {
         "not-configured": "Füge zum Aktivieren IP:8555 dieses Servers unter go2rtc → webrtc → candidates hinzu.",
         "browser": "Dein Browser unterstützt WebRTC nicht.",
@@ -230,7 +230,7 @@
     },
     "default": {
       "title": "Keine Kameras konfiguriert",
-      "description": "Zum Start eine Kamera mit Frigate verbinden.",
+      "description": "Zum Start eine Kamera mit myVision verbinden.",
       "buttonText": "Kamera hinzufügen"
     },
     "group": {

@@ -510,6 +510,57 @@ class TestSaveThumbnailFromPreviewFrames(unittest.TestCase):
             assert f.read() == src.read()
 
 
+class TestThumbnailFfmpegSelection(unittest.TestCase):
+    """The bundled ffmpeg is not present in dev and source installs."""
+
+    def test_prefers_the_bundled_ffmpeg(self) -> None:
+        exporter = _make_exporter()
+        exporter.config.ffmpeg.ffmpeg_path = "/usr/bin/ffmpeg"
+
+        with patch("frigate.record.export.os.path.isfile", return_value=True):
+            assert exporter._thumbnail_ffmpeg() == "/usr/lib/ffmpeg/8.0/bin/ffmpeg"
+
+    def test_falls_back_to_the_configured_ffmpeg(self) -> None:
+        exporter = _make_exporter()
+        exporter.config.ffmpeg.ffmpeg_path = "/usr/bin/ffmpeg"
+
+        def isfile(path: str) -> bool:
+            return path == "/usr/bin/ffmpeg"
+
+        with patch("frigate.record.export.os.path.isfile", side_effect=isfile):
+            assert exporter._thumbnail_ffmpeg() == "/usr/bin/ffmpeg"
+
+    def test_falls_back_to_the_path_lookup(self) -> None:
+        exporter = _make_exporter()
+        exporter.config.ffmpeg.ffmpeg_path = "/missing/ffmpeg"
+
+        with (
+            patch("frigate.record.export.os.path.isfile", return_value=False),
+            patch(
+                "frigate.record.export.shutil.which",
+                return_value="/usr/local/bin/ffmpeg",
+            ),
+        ):
+            assert exporter._thumbnail_ffmpeg() == "/usr/local/bin/ffmpeg"
+
+    def test_a_missing_ffmpeg_does_not_fail_the_export(self) -> None:
+        exporter = _make_exporter()
+        preview = MagicMock(start_time=900.0, path="/media/frigate/preview.mp4")
+        query = MagicMock()
+        query.where.return_value = query
+        query.limit.return_value = query
+        query.get.return_value = preview
+
+        with (
+            patch("frigate.record.export.Previews.select", return_value=query),
+            patch(
+                "frigate.record.export.sp.run",
+                side_effect=FileNotFoundError("ffmpeg"),
+            ),
+        ):
+            assert exporter.save_thumbnail(exporter.export_id) == ""
+
+
 class TestSchedulesCleanup(unittest.TestCase):
     def test_schedule_job_cleanup_removes_after_delay(self) -> None:
         config = MagicMock()

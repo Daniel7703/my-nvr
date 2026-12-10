@@ -242,6 +242,7 @@ class GenAIClient:
 
                 metadata.title = metadata.title[0].upper() + metadata.title[1:]
                 metadata.time = review_data["start"]
+                metadata.generated_at = time.time()
                 return metadata
             except Exception as e:
                 logger.error(f"Failed to post-process review metadata: {e}")
@@ -454,6 +455,23 @@ class GenAIClient:
         """
         return {}
 
+    def get_chat_model_endpoint(
+        self, model: str | None = None
+    ) -> dict[str, Any] | None:
+        """Return an OpenAI-compatible endpoint for a chat model, when supported.
+
+        The chat harness sidecar builds OpenAI-compatible models only. A
+        provider that needs a different SDK or authentication scheme returns
+        None so the sidecar keeps using its environment model.
+
+        Args:
+            model: The model to use. None uses the configured model.
+
+        Returns:
+            ``{base_url, model, api_key}``, or None when unsupported.
+        """
+        return None
+
     def get_context_size(self) -> int:
         """Get the context window size for this provider in tokens."""
         return 4096
@@ -571,6 +589,7 @@ class GenAIClient:
         tools: list[dict[str, Any]] | None = None,
         tool_choice: str | None = "auto",
         enable_thinking: bool | None = None,
+        model: str | None = None,
     ) -> dict[str, Any]:
         """
         Send chat messages to LLM with optional tool definitions.
@@ -597,6 +616,8 @@ class GenAIClient:
             enable_thinking: Per-request thinking toggle. None means use the
                 provider default. Ignored by providers without a per-request
                 toggle (see `supports_toggleable_thinking`).
+            model: Model to use for this request. None uses the configured
+                model.
 
         Returns:
             Dictionary with:
@@ -645,6 +666,7 @@ class GenAIClient:
         tools: list[dict[str, Any]] | None = None,
         tool_choice: str | None = "auto",
         enable_thinking: bool | None = None,
+        model: str | None = None,
     ) -> AsyncGenerator[tuple[str, Any], None]:
         """Streaming counterpart to `chat_with_tools`.
 

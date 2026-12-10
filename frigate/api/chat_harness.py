@@ -130,6 +130,8 @@ class HarnessSettings:
     mcp_url: str = ""
     mcp_host: str = DEFAULT_MCP_HOST
     mcp_port: int = DEFAULT_MCP_PORT
+    model: dict[str, Any] | None = None
+    runtime: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -174,17 +176,24 @@ class _RunState:
     awaiting: list[dict[str, Any]] = field(default_factory=list)
     finished: list[TraceBlock] = field(default_factory=list)
     stored: set[str] = field(default_factory=set)
+    sent_artifacts: set[str] = field(default_factory=set)
+    artifact_ids: list[str] = field(default_factory=list)
     cursor: int = 0
     status: str | None = None
     error: str | None = None
     stopped: bool = False
+    request: Any = None
 
 
-def resolve_harness_settings(config: Any) -> HarnessSettings | None:
+def resolve_harness_settings(
+    config: Any, model: dict[str, Any] | None = None
+) -> HarnessSettings | None:
     """Return the harness settings of a config, when a harness is configured.
 
     Args:
         config: The Frigate config.
+        model: OpenAI-compatible model settings to use for harness runs. None
+            lets the sidecar use its environment model.
 
     Returns:
         The settings, or None when no harness is configured or enabled.
@@ -223,6 +232,8 @@ def resolve_harness_settings(config: Any) -> HarnessSettings | None:
         mcp_url=mcp_url,
         mcp_host=mcp_host,
         mcp_port=mcp_port,
+        model=model,
+        runtime=None,
     )
 
 
@@ -450,6 +461,35 @@ class HarnessClient:
 
         return payload if isinstance(payload, dict) else {}
 
+    async def probe_model(
+        self, model: dict[str, Any], runtime: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Ask the harness to build and use a temporary model.
+
+        Args:
+            model: The base URL, model name, and API key to probe.
+            runtime: Optional runtime parameters for the probe.
+
+        Returns:
+            The probe result, including the model name and latency.
+
+        Raises:
+            HarnessUnavailable: If the harness cannot serve the probe.
+            HarnessRejected: If the harness refused the model.
+        """
+        response = await self._request(
+            "POST",
+            "/v1/model/probe",
+            json={"model": model, "runtime": runtime},
+        )
+
+        if response.status_code != 200:
+            _fail(response)
+
+        payload = response.json()
+
+        return payload if isinstance(payload, dict) else {}
+
     async def create_run(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Ask the harness to start a run.
 
@@ -661,6 +701,8 @@ def _run_payload(
         "messages": messages,
         "auto_approve": _auto_approve(username),
         "enabled_skills": enabled_skills,
+        "model": settings.model,
+        "runtime": settings.runtime,
     }
 
 
@@ -810,6 +852,32 @@ def _attach_blocks(conversation_id: str, message_id: str) -> None:
     ).execute()
 
 
+def _drain_artifacts(state: _RunState) -> list[dict[str, Any]]:
+    """Return the artifact chunks the tools of a run produced since the last drain.
+
+    The MCP server queues artifacts per run because the harness calls the tools
+    over MCP. The queue is drained here, next to the events that triggered the
+    calls, and an artifact is sent once per run even when a tool result is
+    repeated.
+    """
+    from frigate.api.mcp_server import take_artifacts
+    from frigate.genai.artifacts import artifact_chunk_from_payload
+
+    chunks: list[dict[str, Any]] = []
+
+    for payload in take_artifacts(state.run_id):
+        artifact_id = payload.get("id") if isinstance(payload, dict) else None
+
+        if not isinstance(artifact_id, str) or artifact_id in state.sent_artifacts:
+            continue
+
+        state.sent_artifacts.add(artifact_id)
+        state.artifact_ids.append(artifact_id)
+        chunks.append(artifact_chunk_from_payload(payload))
+
+    return chunks
+
+
 def _close_open_blocks(state: _RunState, status: str) -> list[dict[str, Any]]:
     """Close the blocks a run left open and return the chunks that close them."""
     chunks: list[dict[str, Any]] = []
@@ -842,13 +910,24 @@ async def _store_blocks(state: _RunState) -> None:
         await asyncio.to_thread(store_trace_blocks, state.conversation_id, fresh, None)
 
 
+async def _rollback_trials(state: _RunState) -> None:
+    """Roll back camera trials a finished run still owns."""
+    from frigate.api.chat import _rollback_trials_for_run
+
+    if state.request is not None:
+        await asyncio.to_thread(_rollback_trials_for_run, state.request, state.run_id)
+
+
 async def _stop(client: HarnessClient, registry: RunRegistry, state: _RunState) -> None:
     """Cancel a run that cannot continue and release what it holds."""
     from frigate.api.chat import _record_approval_failures
+    from frigate.api.mcp_server import clear_artifacts
 
     state.stopped = True
     registry.finish(state.run_id)
     await client.cancel(state.run_id)
+    clear_artifacts(state.run_id)
+    await _rollback_trials(state)
 
     if state.awaiting:
         await asyncio.to_thread(
@@ -876,6 +955,9 @@ async def _events(
         The chunks to send, in order.
     """
     try:
+        for chunk in _drain_artifacts(state):
+            yield chunk
+
         async for event in client.events(state.run_id, after=state.cursor):
             seq = event.get("seq")
 
@@ -888,6 +970,9 @@ async def _events(
                 return
 
             for chunk in _translate(event, state):
+                yield chunk
+
+            for chunk in _drain_artifacts(state):
                 yield chunk
 
             await _store_blocks(state)
@@ -912,9 +997,12 @@ async def _finish(
 ) -> list[dict[str, Any]]:
     """Return the closing chunks of a run and store what it produced."""
     from frigate.api.chat import _append_messages, _store_pending_approvals
+    from frigate.genai.artifacts import bind_artifacts_to_message
 
     if state.stopped:
         return []
+
+    artifact_chunks = _drain_artifacts(state)
 
     if state.awaiting:
         await asyncio.to_thread(
@@ -923,12 +1011,13 @@ async def _finish(
             state.run_id,
             state.awaiting,
         )
-        return [
+        return artifact_chunks + [
             {"type": "messages", "messages": conversation},
             {"type": "approval_required", "tool_calls": state.awaiting},
             {"type": "done"},
         ]
 
+    await _rollback_trials(state)
     closing = _close_open_blocks(
         state, "complete" if state.status == TERMINAL_COMPLETED else "failed"
     )
@@ -945,18 +1034,31 @@ async def _finish(
                 _attach_blocks, state.conversation_id, message_ids[0]
             )
 
-        return closing + [
-            {"type": "messages", "messages": conversation + [final]},
-            {"type": "done"},
-        ]
+            if state.artifact_ids:
+                await asyncio.to_thread(
+                    bind_artifacts_to_message, state.artifact_ids, message_ids[0]
+                )
+
+        return (
+            closing
+            + artifact_chunks
+            + [
+                {"type": "messages", "messages": conversation + [final]},
+                {"type": "done"},
+            ]
+        )
 
     if state.status == TERMINAL_CANCELLED:
-        return closing + [{"type": "done"}]
+        return closing + artifact_chunks + [{"type": "done"}]
 
-    return closing + [
-        {"type": "error", "error": state.error or UNKNOWN_ANSWER},
-        {"type": "done"},
-    ]
+    return (
+        closing
+        + artifact_chunks
+        + [
+            {"type": "error", "error": state.error or UNKNOWN_ANSWER},
+            {"type": "done"},
+        ]
+    )
 
 
 async def _stream(
@@ -1176,7 +1278,12 @@ async def _resume(
 
     await asyncio.to_thread(_record_approval_decisions, conversation_id, statuses)
 
-    state = _RunState(run_id=run_id, conversation_id=conversation_id, cursor=cursor)
+    state = _RunState(
+        run_id=run_id,
+        conversation_id=conversation_id,
+        cursor=cursor,
+        request=request,
+    )
 
     return await _respond(client, registry, state, request, body, conversation)
 
@@ -1260,7 +1367,11 @@ async def _start(
         await asyncio.to_thread(_append_messages, conversation_id, [new_message])
         conversation.append(new_message)
 
-    state = _RunState(run_id=run_id, conversation_id=conversation_id)
+    state = _RunState(
+        run_id=run_id,
+        conversation_id=conversation_id,
+        request=request,
+    )
 
     return await _respond(client, registry, state, request, body, conversation)
 

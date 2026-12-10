@@ -63,6 +63,7 @@ export type ReviewData = {
     confidence: number;
     potential_threat_level?: number;
     other_concerns?: string[];
+    generated_at?: number;
   };
   fast_triage?: FastTriageResult;
 };

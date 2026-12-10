@@ -1,7 +1,7 @@
 {
   "time": {
     "untilForTime": "Indtil {{time}}",
-    "untilForRestart": "Indtil Frigate genstarter.",
+    "untilForRestart": "Indtil myVision genstarter.",
     "untilRestart": "Indtil genstart",
     "ago": "{{timeAgo}} siden",
     "justNow": "Lige nu",
@@ -239,9 +239,9 @@
     "help": "Hjælp",
     "documentation": {
       "title": "Dokumentation",
-      "label": "Frigate dokumentation"
+      "label": "myVision dokumentation"
     },
-    "restart": "Genstart Frigate",
+    "restart": "Genstart myVision",
     "live": {
       "title": "Direkte",
       "allCameras": "Alle kameraer",
@@ -285,7 +285,7 @@
     "title": "Rolle",
     "admin": "Admin",
     "viewer": "Seer",
-    "desc": "Admins har fuld adgang til Frigate UI. Viewers er begrænset til at se kameraer, gennemse items, og historik i UI."
+    "desc": "Admins har fuld adgang til myVision UI. Viewers er begrænset til at se kameraer, gennemse items, og historik i UI."
   },
   "pagination": {
     "label": "sideinddeling",
@@ -300,12 +300,12 @@
     "more": "Flere sider"
   },
   "accessDenied": {
-    "documentTitle": "Adgang nægtet - Frigate",
+    "documentTitle": "Adgang nægtet - myVision",
     "title": "Adgang nægtet",
     "desc": "Du har ikke rettigheder til at se denne side."
   },
   "notFound": {
-    "documentTitle": "Ikke fundet - Frigate",
+    "documentTitle": "Ikke fundet - myVision",
     "title": "404",
     "desc": "Siden blev ikke fundet"
   },
@@ -318,7 +318,7 @@
   },
   "field": {
     "optional": "Valgfrit",
-    "internalID": "Det interne ID som Frigate bruger i konfigurationen og databasen"
+    "internalID": "Det interne ID som myVision bruger i konfigurationen og databasen"
   },
   "information": {
     "pixels": "{{area}}px"
@@ -354,7 +354,7 @@
     "title": "Siden holdt op med at virke",
     "desc": "Siden stødte på en uventet fejl. Det hjælper som regel at genindlæse siden. Hvis fejlen fortsætter, kan du kopiere detaljerne og vedhæfte dem i en diskussion på GitHub.",
     "staleTitle": "Genindlæsning påkrævet",
-    "staleDesc": "En del af brugerfladen kunne ikke indlæses, hvilket normalt betyder, at Frigate er blevet opdateret, mens denne fane var åben. Genindlæs siden for at hente den nye version.",
+    "staleDesc": "En del af brugerfladen kunne ikke indlæses, hvilket normalt betyder, at myVision er blevet opdateret, mens denne fane var åben. Genindlæs siden for at hente den nye version.",
     "partial": "En del af brugerfladen holdt op med at virke.",
     "copyDetails": "Kopier detaljer",
     "copyFailed": "Kunne ikke kopiere detaljer til udklipsholderen"
